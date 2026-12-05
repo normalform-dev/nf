@@ -4,6 +4,16 @@
   "private": true,
   "description": "Normal Form: an agent writes one script per question; the database side answers with one evidence envelope",
   "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./spec/*": "./spec/*",
+    "./package.json": "./package.json"
+  },
   "license": "UNLICENSED",
   "bin": {
     "nf": "dist/src/cli/main.js"
@@ -30,6 +40,7 @@
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "ajv": "^8.20.0",
+    "jose": "^6.3.0",
     "pg": "^8.23.1",
     "pg-connection-string": "^2.14.1",
     "pg-cursor": "^2.22.1",

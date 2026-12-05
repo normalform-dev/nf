@@ -55,6 +55,7 @@ export const STOP_EXIT: Record<string, Exit> = {
   CHANGE_DRIFTED: EXIT.approval,
   REPLAY_MISS: EXIT.query,
   SIGN_ON_FAILED: EXIT.signOn,
+  AUTH_REQUIRED: EXIT.signOn,
 };
 
 /**
@@ -108,6 +109,8 @@ export const CODES = {
   NOT_SEEDED: EXIT.usage,
   // Sign-on.
   IDENTITY_UNSAFE: EXIT.signOn,
+  /** A named tool needs a verified token the run does not have, or a token of the run's identity failed verification. */
+  AUTH_REQUIRED: EXIT.signOn,
   IDENTITY_MAY_WRITE: EXIT.signOn,
 } as const satisfies Record<string, Exit>;
 export type Code = keyof typeof CODES;

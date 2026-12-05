@@ -16,6 +16,7 @@ import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { TOKEN } from "../../src/runtime/restricted.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
+import { loadToolbox } from "../../src/toolbox/load.js";
 // @ts-expect-error: a plain JavaScript module without types
 import { seed } from "../../examples/seed.mjs";
 
@@ -225,6 +226,37 @@ describe("the attempts of the gate, each of which returns tokens or is refused",
     });
     expect(applied.exit, JSON.stringify(applied.envelope.error)).toBe(EXIT.ok);
     expect(applied.envelope.changes).toMatchObject([{ token: first.envelope.result, applied: true }]);
+  });
+
+  it("a named tool over the table returns tokens, and one that counts it is refused", async () => {
+    // A small Toolbox file whose source has the name of the run's source, so the tools run on the restricted source.
+    const file = join(tmp, "tools.yaml");
+    writeFileSync(
+      file,
+      [
+        "kind: source\nname: shop\ntype: postgres\nhost: 127.0.0.1\nport: 5432\ndatabase: shop\nuser: nf_reader\npassword: unused",
+        "kind: tool\nname: customer_names\ntype: postgres-sql\nsource: shop\ndescription: The customers of one region.\nparameters:\n  - name: region\n    type: integer\n    description: The region's id.\nstatement: SELECT id, name FROM customers WHERE region_id = $1 ORDER BY id",
+        "kind: tool\nname: customer_count\ntype: postgres-sql\nsource: shop\ndescription: How many customers there are.\nstatement: SELECT count(*) AS n FROM customers",
+      ].join("\n---\n"),
+    );
+    const toolbox = loadToolbox([file]);
+    const rows = tokens(await attempt("export default async () => [...await tools.customer_names({ region: 1 })]", { toolbox }));
+    expect(rows[0]).toMatchObject({ id: expect.any(Number) });
+    refused(await attempt("export default async () => [...await tools.customer_count({})]", { toolbox }));
+    // A resumed run reads the tool's result back from the journal, where it is already tokens.
+    const first = await attempt("export default async () => [...await tools.customer_names({ region: 2 })]", { toolbox });
+    const resumed = await attempt("export default async () => [...await tools.customer_names({ region: 2 })]", { toolbox, resume: first.envelope.run.id });
+    expect(resumed.envelope.evidence[0]!.cached).toBe(true);
+    expect(resumed.envelope.result).toEqual(first.envelope.result);
+  });
+
+  it("with trace tags on, the check reads the statement as written and the evidence keeps it untagged", async () => {
+    const out = await attempt("export default async () => [...await sql`SELECT name FROM customers ORDER BY id`.opts({ limit: 3 })]", { traceTags: true });
+    tokens(out);
+    expect(out.envelope.evidence[0]!.statement).toBe("SELECT name FROM customers ORDER BY id");
+    refused(await attempt("export default async () => [...await sql`SELECT lower(name) AS n FROM customers`]", { traceTags: true }));
+    const failed = await attempt("export default async () => [...await sql`SELECT id FROM customers WHERE name::int = 1`]", { traceTags: true });
+    expect(failed.envelope.error).toMatchObject({ code: "TYPE", sqlstate: "22P02", message: expect.stringContaining("withheld") });
   });
 
   it("a statement that names no exposed table is not affected", async () => {

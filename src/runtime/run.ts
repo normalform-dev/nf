@@ -11,6 +11,9 @@ import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "
 import { render, type Rendered } from "./render.js";
 import { type Restricted, restrictResult, restrictSource } from "./restricted.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
+import { untagError, withTraceTag } from "./trace.js";
+import type { Toolbox } from "../toolbox/load.js";
+import { bindTools, type BoundTools, type CatalogReader, offeredTools } from "../toolbox/tools.js";
 
 export type Mode = "observe" | "propose" | "apply";
 
@@ -63,6 +66,22 @@ export interface RunOptions {
   progress?: (line: string) => void;
   /** The project's token key, created with mode 600 the first time a source with restricted columns needs it. */
   tokenKeyFile?: string;
+  /**
+   * Add a trace comment, nf_run and nf_ref in the sqlcommenter format, to each statement sent to a source after the
+   * guard has read it (see trace.ts). The evidence and the journal keep the statement without it. Default false.
+   */
+  traceTags?: boolean;
+  /**
+   * A second JSON Schema that the args are checked against, after meta.args, with BAD_ARGS when they do not match.
+   * A saved script's @param lines give it (src/scripts/).
+   */
+  argsSchema?: Record<string, unknown>;
+  /** Named tools from MCP Toolbox files (src/toolbox), which the script calls as tools.<name>({...}). */
+  toolbox?: Toolbox;
+  /** The run's identity: a token for each auth service of the toolbox, verified before the script starts. */
+  identity?: Record<string, string>;
+  /** Offer the script only the tools of this toolset. */
+  toolset?: string;
 }
 
 /** The package, version and proof of level of a custom connector, which src/cli/connector.ts records on its adapter. */
@@ -102,6 +121,8 @@ export interface EvidenceEntry {
   label: string;
   kind: string;
   source: string;
+  /** For kind tool: the named tool that ran. */
+  tool?: string;
   statement?: string;
   portable?: string;
   params?: unknown[];
@@ -161,8 +182,8 @@ export interface RunOutcome {
 const sha = (x: unknown) => createHash("sha256").update(typeof x === "string" ? x : JSON.stringify(x)).digest("hex");
 /** A digest of a set of rows that does not depend on their order. */
 const rowsDigest = (rows: Record<string, unknown>[]) => sha(rows.map((row) => JSON.stringify(row)).sort());
-const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply"]);
-const CACHEABLE = new Set(["sql", "describe", "explain", "catalog"]);
+const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply", "tool"]);
+const CACHEABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
 const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys"]);
 const SAMPLE = 3;
 /** Keys per statement when a change reads its rows by primary key: far below any engine's parameter limit. */
@@ -187,12 +208,15 @@ export function checkContract(source: string, contract: unknown): void {
   if (Number(m[1]) !== CONTRACT_MAJOR) throw new UsageError(`source ${source}: the adapter implements contract ${contract}, and ${supported}`, "ADAPTER_CONTRACT");
 }
 
-/** Read and check a script's meta without connecting to anything. Every call is refused. */
-export async function readMeta(script: string, sourceNames: string[] = ["default"]): Promise<Meta> {
+/**
+ * Read and check a script's meta without connecting to anything. Every call is refused. `tools` are the named tools
+ * the run offers, so that a script that reads one at module scope loads as it will when it runs.
+ */
+export async function readMeta(script: string, sourceNames: string[] = ["default"], tools?: { name: string; source: string }[]): Promise<Meta> {
   const js = strip(script);
   const refuse = async () => ({ error: { code: "REFUSED", message: "reading meta: no call is sent", stop: true } });
   const sandbox = await createSandbox(js, {
-    info: { defaultSource: sourceNames[0], sources: sourceNames.map((name) => ({ name, card: null })) },
+    info: { defaultSource: sourceNames[0], sources: sourceNames.map((name) => ({ name, card: null })), ...(tools ? { tools } : {}) },
     call: refuse,
     budget: () => ({}),
     phase: () => {},
@@ -423,9 +447,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const defaultSource = opts.defaultSource ?? sourceNames[0]!;
     if (!sourceNames.includes(defaultSource)) throw new UsageError(`default source ${defaultSource} is not configured`);
 
-    meta = await readMeta(opts.script, sourceNames);
+    // meta is read without the args, as nf check reads it, because meta.args is what the args are checked against.
+    // The tools the run offers depend on the toolset and the sources only, so the meta is read with them before
+    // the identity is verified, which may reach an authorization server.
+    const offered = opts.toolbox ? offeredTools(opts.toolbox, { ...(opts.toolset !== undefined ? { toolset: opts.toolset } : {}), sources: sourceNames }).map((t) => ({ name: t.name, source: t.source })) : undefined;
+    meta = await readMeta(opts.script, sourceNames, offered);
     const argErrors = schemaErrors(meta.args, opts.args ?? {});
     if (argErrors.length) throw new UsageError(`args do not match meta.args: ${argErrors.join("; ")}`, "BAD_ARGS");
+    const paramErrors = opts.argsSchema ? schemaErrors(opts.argsSchema, opts.args ?? {}) : [];
+    if (paramErrors.length) throw new UsageError(`args do not match the script's @param lines: ${paramErrors.join("; ")}`, "BAD_ARGS");
     if (meta.sources !== "many" && sourceNames.length > 1)
       throw new UsageError(`this script reads one source and ${sourceNames.length} are configured: pick one, or set meta.sources to "many"`, "TOO_MANY_SOURCES");
     limits = resolveLimits(opts.budget, meta);
@@ -435,6 +465,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       folder = new RunFolder(opts.runsDir, runId);
       folder.write("script.ts", opts.script);
     }
+    // The identity is verified before any source signs on. A replay verifies it too, because the values that
+    // claims fill are part of each tool call's journal key.
+    const tools: BoundTools | undefined = opts.toolbox ? await bindTools(opts.toolbox, { identity: opts.identity ?? {}, ...(opts.toolset !== undefined ? { toolset: opts.toolset } : {}), sources: sourceNames }) : undefined;
+    if (tools) warnings.push(...tools.warnings);
     if (earlier && opts.resume) for (const e of earlier.entries) if (!e.error && CACHEABLE.has(e.kind)) cache.set(e.key, e);
     if (earlier && opts.replay) for (const e of earlier.entries) replayed.set(e.key, e);
 
@@ -484,6 +518,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       return `${base}:${n}`;
     };
     const remainingMs = () => Math.max(MIN_STATEMENT_MS, Math.floor(deadline - performance.now()));
+    /** The text each call's trace comment was added to, by ref, so that an engine's error on it can be read back without the comment. */
+    const taggedText = new Map<string, string>();
+    /** A statement as it is sent: with its trace comment when the run adds them. The evidence keeps it without. */
+    const tagged = (adapter: Adapter, text: string, ref: string) => {
+      if (!opts.traceTags) return text;
+      const sent = withTraceTag(text, runId, ref, { quote: adapter.card.identifiers.quote, dollarQuotes: adapter.card.parameters.style === "numbered" });
+      if (sent !== text) taggedText.set(ref, text);
+      return sent;
+    };
     /**
      * Spend statements in the same synchronous step as the check, before the await they pay for, so
      * that calls running in parallel cannot all pass the check before any of them counts.
@@ -512,6 +555,26 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
     };
 
+    /**
+     * The catalog reads that check a named tool's template parameters. They are not evidence, but each spends one
+     * statement of the budget, as a catalog call does, after the time budget is checked, and holds the source's slot.
+     */
+    const catalogReader = (adapter: Adapter, sourceName: string): CatalogReader => {
+      const read = async <T>(f: () => Promise<T>): Promise<T> => {
+        if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+        if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
+        takeStatements(1);
+        const sem = semaphores.get(sourceName)!;
+        await sem.acquire();
+        try {
+          return await f();
+        } finally {
+          sem.release();
+        }
+      };
+      return { tables: () => read(() => adapter.catalog.tables()), columns: (table) => read(() => adapter.catalog.columns(table)) };
+    };
+
     // A column's origin stays on the host: the sandbox gets the column without it.
     const reply = (ev: EvidenceEntry, res: ExecuteResult, cached: boolean, elapsedMs: number) => ({
       ref: ev.ref, label: ev.label, columns: res.columns.map(({ origin: _, ...c }) => c), rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached,
@@ -520,6 +583,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const call = async (c: Record<string, unknown>): Promise<unknown> => {
       const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown; limit?: number };
       const kind = String(c.kind);
+      /** A named tool runs like a sql call once the toolbox has made its statement. */
+      const isSql = kind === "sql" || kind === "tool";
       const sourceName = String(c.source);
       const ref = `q${evidence.length + 1}`;
       // Only a string reaches the evidence: a phase or label of another type is refused below.
@@ -554,6 +619,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         } else if (kind === "apply") {
           ev.token = String(c.token);
           keyParts = [sourceName, kind, ev.token];
+        } else if (kind === "tool") {
+          if (!tools) throw new UsageError("this run has no named tools", "SCRIPT_BAD_STATEMENT");
+          ev.tool = String(c.tool);
+          const prepared = await tools.prepare(ev.tool, sourceName, c.args, cards.get(sourceName)!, adapter ? catalogReader(adapter, sourceName) : undefined);
+          r = { text: prepared.text, canonical: prepared.text, params: prepared.params };
+          Object.assign(ev, { statement: r.text, params: r.params });
+          ev.label ||= `tools.${ev.tool}`;
+          keyParts = [sourceName, kind, ev.tool, r.text, r.params, options.limit ?? null];
         } else {
           r = render(adapter ?? null, c.parts);
           if (adapter) {
@@ -569,7 +642,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // The guard of observe mode: a statement that calls a routine with side effects, or that is a
         // session statement, from the card's lists is refused before it is sent. A replay sends nothing and
         // gets the refusal from the journal, where the original run recorded it.
-        if (kind === "sql" && mode === "observe" && !opts.replay) {
+        if (isSql && mode === "observe" && !opts.replay) {
           const refusal = guardRefusal(cards.get(sourceName)!, r!.text);
           if (refusal) throw new GuardError(refusalMessage(refusal));
         }
@@ -595,7 +668,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "describe") {
           const hit = cache.get(key);
           if (!hit) takeStatements(1);
-          const columns = hit ? (hit.columns as Column[]) : await adapter!.describe(r!.text);
+          const columns = hit ? (hit.columns as Column[]) : await adapter!.describe(tagged(adapter!, r!.text, ref));
           Object.assign(ev, { columns: columns.length, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
           folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, columns });
           return { columns };
@@ -603,7 +676,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "explain") {
           const hit = cache.get(key);
           if (!hit) takeStatements(1);
-          const explain = hit ? (hit.explain as { estimatedRows: number | null; plan: string }) : await adapter!.explain(r!.text, r!.params);
+          const explain = hit ? (hit.explain as { estimatedRows: number | null; plan: string }) : await adapter!.explain(tagged(adapter!, r!.text, ref), r!.params);
           Object.assign(ev, { estimated_rows: explain.estimatedRows, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
           folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, explain });
           return { explain };
@@ -612,11 +685,12 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "apply") return await applyChange(adapter!, ev, key, t);
 
         // sql and catalog: these run on the source and spend the budget
-        const limit = kind === "sql" ? (options.limit ?? defaultLimit) : Infinity;
-        if (kind === "sql" && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
+        const limit = isSql ? (options.limit ?? defaultLimit) : Infinity;
+        if (isSql && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
         const cached = cache.get(key);
-        // A journaled result passes through the restricted columns again, in case the earlier run had none.
-        const hit = cached && kind === "sql" ? restrictResult(restricted.get(sourceName), r!.text, cached as unknown as ExecuteResult & JournalEntry, true) : cached;
+        // A journaled result passes through the restricted columns again, in case the earlier run had none. A named
+        // tool's result is a statement's result too, so it passes through them as a sql call's does.
+        const hit = cached && isSql ? restrictResult(restricted.get(sourceName), r!.text, cached as unknown as ExecuteResult & JournalEntry, true) : cached;
         if (hit) {
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
           folder?.append({ ...hit, ref });
@@ -625,9 +699,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         let reserved = 0;
         try {
           if (spent.rows >= limits.rows) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
-          if (kind === "sql" && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
+          if (isSql && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
             takeStatements(1);
-            const est = (await adapter!.explain(r!.text, r!.params)).estimatedRows;
+            const est = (await adapter!.explain(tagged(adapter!, r!.text, ref), r!.params)).estimatedRows;
             ev.estimated_rows = est;
             if (est !== null && est > limits.estimatedRows)
               stop("ESTIMATE_EXCEEDED", `the optimizer expects ${est} rows; this run allows ${limits.estimatedRows} per statement. The statement was not run`);
@@ -651,10 +725,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
               left = free - reservedRows;
               // A catalog call reads its rows whole, so they are counted when they arrive instead, and it
               // needs only one row free to start.
-              if (left >= (kind === "sql" ? Math.min(limit, free) : 1)) break;
+              if (left >= (isSql ? Math.min(limit, free) : 1)) break;
               await new Promise<void>((resolve) => rowWaiters.push(resolve));
             }
-            if (kind === "sql") reservedRows += maxRows = reserved = Math.min(limit, left);
+            if (isSql) reservedRows += maxRows = reserved = Math.min(limit, left);
             takeStatements(1);
             if (kind === "catalog") {
               const rows = (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
@@ -666,7 +740,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
               const timeoutMs = remainingMs();
               const timer = setTimeout(() => void adapter!.cancel(ref).catch(() => {}), timeoutMs + CALL_CANCEL_GRACE_MS);
               try {
-                res = await adapter!.execute(r!.text, r!.params, { maxRows, timeoutMs, callId: ref });
+                res = await adapter!.execute(tagged(adapter!, r!.text, ref), r!.params, { maxRows, timeoutMs, callId: ref });
               } finally {
                 clearTimeout(timer);
               }
@@ -676,8 +750,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           }
           // The one point where a statement's rows arrive: restricted values become tokens here, and an exposed
           // statement with a column that has no origin is refused, before the rows reach the meters, the
-          // evidence, the journal or the sandbox.
-          if (kind === "sql") res = restrictResult(restricted.get(sourceName), r!.text, res);
+          // evidence, the journal or the sandbox. A named tool's statement passes here as a sql call's does. The
+          // check reads r.text, the statement without the trace comment that only the copy sent to the source carries.
+          if (isSql) res = restrictResult(restricted.get(sourceName), r!.text, res);
           spent.rows += res.rows.length;
           const ranAt = new Date().toISOString();
           const ms = Math.round(performance.now() - t);
@@ -794,7 +869,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       takeStatements(1);
       let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card.identifiers.unquotedFold))).find((k) => k.kind === "primary")?.columns ?? []) : [];
       // The write runs in a transaction on the writer identity, and the transaction is rolled back.
-      const res = await writerTx(adapter, ev.source, (tx) => touch(tx, adapter, { source: ev.source, text, params: r.params, verb, table, pk }), false);
+      const res = await writerTx(adapter, ev.source, (tx) => touch(tx, adapter, { source: ev.source, text: tagged(adapter, text, ev.ref), params: r.params, verb, table, pk }), false);
       const affected = res.affected;
       const order = (a: Record<string, unknown>, b: Record<string, unknown>) => {
         for (const k of pk) {
@@ -876,7 +951,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           adapter,
           ev.source,
           async (tx) => {
-            const out = await touch(tx, adapter, p!, p!.affected);
+            const out = await touch(tx, adapter, { ...p!, text: tagged(adapter, p!.text, ev.ref) }, p!.affected);
             if (out.affected !== p!.affected) stop("CHANGE_DRIFTED", `the change touched ${out.affected} rows and ${p!.affected} were proposed; it was rolled back`);
             if (p!.pre !== null && rowsDigest(out.before) !== p!.pre) stop("CHANGE_DRIFTED", "the rows the change touches have changed since it was proposed; it was rolled back");
             if (p!.post !== null && rowsDigest(out.after) !== p!.post) stop("CHANGE_DRIFTED", "the change leaves its rows other than it did when it was proposed; it was rolled back");
@@ -908,9 +983,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       let isStop: boolean;
       if (e instanceof DbError) {
         // The engine's message on an exposed statement may quote a restricted value, so only its code and SQLSTATE remain.
+        // The check reads the statement without its trace comment, as the evidence keeps it.
         const scrub = ev.statement ? restricted.get(ev.source) : undefined;
         const message = scrub?.exposure(ev.statement!) ? scrub.withheldMessage(e.code, e.sqlstate) : e.message;
         err = { code: e.code, message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...(e.position !== undefined ? { position: e.position } : {}), ...(e.candidates ? { candidates: e.candidates } : {}) };
+        // The engine's message and position may quote the statement as it was sent, trace comment and all.
+        const sentText = taggedText.get(ev.ref);
+        if (sentText !== undefined) err = untagError(err, sentText, runId, ev.ref);
         if ((e.code === "UNKNOWN_COLUMN" || e.code === "UNKNOWN_TABLE") && adapter && r) {
           const more = await candidatesFor(adapter, e.code, r.text);
           if (more?.length) err.candidates = [...new Set([...(err.candidates ?? []), ...more])];
@@ -968,7 +1047,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     };
 
     const host: Host = {
-      info: { defaultSource, sources: sourceNames.map((name) => ({ name, card: cards.get(name) })) },
+      info: { defaultSource, sources: sourceNames.map((name) => ({ name, card: cards.get(name) })), args: opts.args ?? {}, ...(tools ? { tools: tools.visible } : {}) },
       call: (op, payload) => {
         // Once the script has settled, a call it did not await sends nothing new.
         if (closed) return Promise.resolve({ error: { code: "REFUSED", message: "the script has finished: a call it did not await is not sent", stop: true } });
@@ -988,7 +1067,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
 
     // ---------------------------------------------------------------- the script
     sandbox = await createSandbox(strip(opts.script), host);
-    sandbox.load();
+    try {
+      sandbox.load();
+    } catch (e) {
+      // The module loads again here, now with the run's args, which readMeta did not give it. A throw while it
+      // loads is still a bad script, as it is in readMeta.
+      if (e instanceof UsageError && e.code === "SCRIPT_ERROR") throw new UsageError(e.message, "BAD_SCRIPT");
+      throw e;
+    }
     let timer: NodeJS.Timeout | undefined;
     const timeUp = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, Math.max(0, deadline - performance.now()));
@@ -1027,6 +1113,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   } catch (e) {
     // Before the script starts: usage, or sign-on. A database error here can only come from signing on.
     if (e instanceof SignOnError || e instanceof UsageError) return failWith(e.code as Code, e.message);
+    // A token of the run's identity that failed verification (AUTH_REQUIRED).
+    if (e instanceof StopError) return failWith(e.code as Code, e.message);
     if (e instanceof DbError) return failWith("SIGN_ON_FAILED", e.message, e.sqlstate ? { sqlstate: e.sqlstate } : {});
     return failWith("INTERNAL", (e as Error)?.stack ?? String(e));
   } finally {

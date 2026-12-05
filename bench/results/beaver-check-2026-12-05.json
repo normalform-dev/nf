@@ -1,0 +1,241 @@
+{
+ "name": "beaver-check",
+ "date": "2026-12-05",
+ "about": "The questions of BEAVER's dw set whose gold SQL or scoring changed in the beaver-check work, and the 2026-12-05 baseline's BEAVER results rescored offline. The changes themselves, each beside the original MySQL gold, are in bench/data-fixes/beaver-gold.json; bench/results/README.md explains them.",
+ "questions": {
+  "total": 121,
+  "usable_before": 81,
+  "usable_after": 99
+ },
+ "gold_changed": {
+  "ported": {
+   "about": "MySQL golds that failed in PostgreSQL, translated mechanically. None was asked in the baseline.",
+   "ids": [
+    "beaver-dw-7",
+    "beaver-dw-10",
+    "beaver-dw-15",
+    "beaver-dw-21",
+    "beaver-dw-25",
+    "beaver-dw-27",
+    "beaver-dw-35",
+    "beaver-dw-39",
+    "beaver-dw-47",
+    "beaver-dw-50",
+    "beaver-dw-64",
+    "beaver-dw-71",
+    "beaver-dw-74",
+    "beaver-dw-77",
+    "beaver-dw-79",
+    "beaver-dw-80",
+    "beaver-dw-81",
+    "beaver-dw-83",
+    "beaver-dw-89",
+    "beaver-dw-97",
+    "beaver-dw-98",
+    "beaver-dw-99",
+    "beaver-dw-100",
+    "beaver-dw-107",
+    "beaver-dw-111"
+   ]
+  },
+  "fixed_previously_usable": {
+   "about": "Golds that ran in PostgreSQL but gave a wrong answer, now replaced. The baseline asked these with the old gold.",
+   "ids": [
+    "beaver-dw-36",
+    "beaver-dw-42",
+    "beaver-dw-76",
+    "beaver-dw-82",
+    "beaver-dw-96"
+   ]
+  },
+  "fixed_previously_failing": {
+   "about": "MySQL golds that failed in PostgreSQL and also needed a fix beyond translation. None was asked in the baseline.",
+   "ids": [
+    "beaver-dw-84",
+    "beaver-dw-85",
+    "beaver-dw-86",
+    "beaver-dw-87",
+    "beaver-dw-92",
+    "beaver-dw-101",
+    "beaver-dw-116"
+   ]
+  }
+ },
+ "not_asked": {
+  "dropped": {
+   "about": "Questions whose gold answer cannot be trusted.",
+   "questions": [
+    {
+     "id": "beaver-dw-16",
+     "reason": "The gold finds virtual sessions by joining every session to every building whose number differs from its location (JOIN ... ON b.BUILDING_NUMBER != iss.SESSION_LOCATION), so SUM(isd.FEE) counts each fee once per building; the Oracle version does the same. The total fee it returns is not the one the question asks for."
+    },
+    {
+     "id": "beaver-dw-26",
+     "reason": "The gold compares academic_year with YEAR(CURDATE()), so its answer depends on the day it runs; the Oracle version uses SYSDATE the same way."
+    },
+    {
+     "id": "beaver-dw-31",
+     "reason": "Its last column is an average of a float column that falls exactly halfway between two values at the tenth significant digit (17447.49 / 64 = 272.61703125), so float rounding in the sum puts it on one side or the other depending on the plan; the gold disagreed with itself across three plans, and the scorer, which compares numbers to 10 significant digits, cannot score it reliably."
+    },
+    {
+     "id": "beaver-dw-56",
+     "reason": "The gold takes MAX and MIN of level_id, a text column, so it finds the building with the most floors by comparing levels as text, where '9' is above '23', and picks the Green Building. Compared as numbers, the building with the most floors is Tang Hall, which has no employee whose Kerberos name starts with c, so the true answer is empty and cannot be checked. The gold also matches list names starting with a case-sensitively, where the question says case-insensitive."
+    },
+    {
+     "id": "beaver-dw-75",
+     "reason": "The MySQL gold rolls up over six columns, so it adds subtotal rows for ownership type, organization and building key that the question does not ask for, and its percentages read correlated subqueries in the rollup rows, whose values MySQL leaves undefined. The Oracle version builds a different table. Neither can be ported to an answer that matches the question."
+    },
+    {
+     "id": "beaver-dw-90",
+     "reason": "The most common sponsor and the most common start time tie in about half of the 46 categories (23 and 22 of them), and the gold takes whichever row LIMIT 1 meets first, so it has no single answer."
+    },
+    {
+     "id": "beaver-dw-93",
+     "reason": "The question asks for totals of the employer counts, which the gold (MySQL and Oracle alike) never computes, and for names formatted by level without saying how; the gold puts one space before the names at levels 4 to 6. It also sorts only by hierarchy type, which most rows share, so its row order is not determined."
+    },
+    {
+     "id": "beaver-dw-94",
+     "reason": "The MySQL gold subtracts two DD-MON-YY strings, which MySQL turns into their day numbers, so its duration is meaningless; the Oracle intent is a difference of dates. Ported that way, the running average over ROWS BETWEEN 2 PRECEDING AND 2 FOLLOWING, ordered by a start date that many courses share, depends on how the engine orders ties, so the gold has no single answer."
+    },
+    {
+     "id": "beaver-dw-95",
+     "reason": "The gold orders LAG and LEAD by term_start_date, which holds DD-MON-YY text, so 'the course before it' follows the alphabetical order of the dates. Ordered by the date itself, many courses still share a start date and a title, so which course comes before or after another depends on how the engine orders the ties, and the gold has no single answer."
+    },
+    {
+     "id": "beaver-dw-105",
+     "reason": "The 100 lists with the most subscribers are not determined, because several lists tie at the hundredth place (252 subscribers); the department with the most presence in a list also ties for some lists. The MySQL gold breaks both ties with the order of user-variable assignments, so it has no single answer."
+    }
+   ]
+  },
+  "over_answer_cap": {
+   "about": "Golds that return more rows than the 10,000 an answer may hold, so no answer could match them. Ported golds among them are listed under ported as well.",
+   "questions": [
+    {
+     "id": "beaver-dw-2",
+     "rows": 12429
+    },
+    {
+     "id": "beaver-dw-6",
+     "rows": 88605
+    },
+    {
+     "id": "beaver-dw-27",
+     "rows": 11826
+    },
+    {
+     "id": "beaver-dw-33",
+     "rows": 43174
+    },
+    {
+     "id": "beaver-dw-34",
+     "rows": 43174
+    },
+    {
+     "id": "beaver-dw-45",
+     "rows": 11851
+    },
+    {
+     "id": "beaver-dw-48",
+     "rows": 28406
+    },
+    {
+     "id": "beaver-dw-49",
+     "rows": 21013
+    },
+    {
+     "id": "beaver-dw-66",
+     "rows": 24267
+    },
+    {
+     "id": "beaver-dw-78",
+     "rows": 22349
+    },
+    {
+     "id": "beaver-dw-88",
+     "rows": 11418
+    },
+    {
+     "id": "beaver-dw-111",
+     "rows": 12752
+    }
+   ]
+  }
+ },
+ "scoring_changed": {
+  "about": "Golds whose top-level ORDER BY leaves ties, so correct now compares the answer with the gold as sets.",
+  "ids": [
+   "beaver-dw-1",
+   "beaver-dw-54",
+   "beaver-dw-64",
+   "beaver-dw-65",
+   "beaver-dw-69",
+   "beaver-dw-70",
+   "beaver-dw-71",
+   "beaver-dw-77",
+   "beaver-dw-79",
+   "beaver-dw-100",
+   "beaver-dw-106",
+   "beaver-dw-107",
+   "beaver-dw-108",
+   "beaver-dw-109",
+   "beaver-dw-110",
+   "beaver-dw-113",
+   "beaver-dw-114",
+   "beaver-dw-115"
+  ]
+ },
+ "baseline_rescored": {
+  "about": "The baseline's BEAVER records scored again without asking the model: questions no longer asked leave the count, and on a question whose gold order is undetermined correct takes the value of correct_set. No baseline-correct answer was on a question whose gold changed, so those stay correct; an answer the baseline scored wrong on a changed gold might now be right, but the results file keeps no answers to check.",
+  "removed_questions": 12,
+  "arms": {
+   "A": {
+    "before": {
+     "questions": 81,
+     "correct": 6,
+     "correct_set": 6,
+     "accuracy_pct": 7.4
+    },
+    "after": {
+     "questions": 69,
+     "correct": 6,
+     "correct_set": 6,
+     "accuracy_pct": 8.7
+    },
+    "now_correct": []
+   },
+   "B": {
+    "before": {
+     "questions": 81,
+     "correct": 5,
+     "correct_set": 5,
+     "accuracy_pct": 6.2
+    },
+    "after": {
+     "questions": 69,
+     "correct": 5,
+     "correct_set": 5,
+     "accuracy_pct": 7.2
+    },
+    "now_correct": []
+   },
+   "nf": {
+    "before": {
+     "questions": 81,
+     "correct": 7,
+     "correct_set": 8,
+     "accuracy_pct": 8.6
+    },
+    "after": {
+     "questions": 69,
+     "correct": 8,
+     "correct_set": 8,
+     "accuracy_pct": 11.6
+    },
+    "now_correct": [
+     "beaver-dw-113"
+    ]
+   }
+  },
+  "bird": "Unchanged. No BIRD gold returns more than 10,000 rows, and the order rule applies only to the BEAVER golds listed here."
+ }
+}

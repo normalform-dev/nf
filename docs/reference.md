@@ -7,17 +7,24 @@ This page lists every command, option, setting, limit and code of `nf` 0.1.0. Fo
 | Command | What it does | What it prints on stdout |
 |---|---|---|
 | `nf run <script.ts>` | Runs a script and prints its envelope. Use `-` to read the script from stdin | The [envelope](#the-envelope) |
-| `nf check <script.ts>` | Reads the script's `meta`, and checks `--args` against `meta.args`. It connects to nothing | `{"ok": true, "script": <path>, "meta": {...}}` |
+| `nf check <script.ts>` | Reads the script's `meta`, and checks `--args` against `meta.args`. It connects to nothing. It reads no `nf.yaml`, so a script that reads a named tool at module scope needs that tool's file passed with `--tools-file` | `{"ok": true, "script": <path>, "meta": {...}}` |
 | `nf catalog` | Signs on to one source and reads its catalog | `source`, `card`, `identity`, `schemas`, and the `tables` of one schema |
 | `nf catalog <table>` | Reads the columns and keys of one table. Write the table as `schema.table` to name a schema; `--schema` does not apply here | `source`, `columns`, `keys` |
 | `nf types` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder. Each field of a table's interface is named as the key the column has in a row, which on Db2 for i is `order_date` for the column `ORDER_DATE` | `{"ok": true, "wrote": [<three paths>]}` |
 | `nf adapter test [source]` | Runs the [conformance suite](#the-conformance-suite) against one source, which must hold the seeded shop, and keeps its report in `.nf/conformance/<source>.json` beside `nf.yaml`. The source is the argument, or `--source`, or the first source in the file | The [report](#the-conformance-suite) |
+| `nf run --script <name>` | Runs the [saved script](#saved-scripts) `scripts/<name>.ts` beside `nf.yaml`, with its arguments checked against its `@param` lines as well as `meta.args` | The [envelope](#the-envelope) |
+| `nf sources` | Lists the sources of `nf.yaml` and of its [MCP Toolbox files](#mcp-toolbox-files) with their type, engine and conformance level, read from the [conformance report](#the-conformance-suite) beside `nf.yaml`. It connects to nothing and fills in no environment variable, so it prints no connection field and needs no password set. See [Listing sources](#listing-sources) | `{"sources": [{name, from, type, engine, level, conformance}, ...]}` |
+| `nf sources --check` | Also signs on to each source in turn and makes the identity check that a run makes before its script starts. One source that fails does not stop the others. It exits 0 when every source passes, and otherwise with the exit code of the first failure's error code, such as 5 for `SIGN_ON_FAILED` | The same, with a `check` on each source |
+| `nf runs` | Lists the runs in the runs folder, newest first. It needs no `nf.yaml` when `--runs-dir` or `NF_RUNS_DIR` names the folder, or when there is no `nf.yaml` to read. See [Listing runs](#listing-runs) | `{"runsDir": <path>, "runs": [{id, time, mode, exit, firstLine}, ...]}` |
+| `nf runs show <run id>` | Prints the envelope a run kept in its `result.json` | The run's [envelope](#the-envelope). `nf` itself exits 0, whatever the run's own exit code was |
+| `nf scripts` | Lists the [saved scripts](#saved-scripts) in `scripts/` beside `nf.yaml`, each with its description, parameters and the JSON Schema of its arguments. A script that cannot be read is listed with its `error` instead of stopping the list | `{"dir": <path>, "scripts": [{name, path, description, params, inputSchema}, ...]}` |
+| `nf scripts save <name> --from-run <run id>` | Saves the script of an earlier run as `scripts/<name>.ts`, with a header written from its `meta` unless the script already starts with one. It never replaces a file that exists | `{"ok": true, "name": <name>, "path": <path>}` |
 | `nf --version`, `nf -v` | Prints the version | `{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact` |
 | `nf --help`, `nf -h`, `nf help` | Prints the usage to stderr and exits 0 | Nothing |
 
-Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the five commands.
+Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the commands.
 
-When `check`, `catalog`, `types` or `adapter test` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
+When `check`, `catalog`, `types`, `adapter test`, `sources`, `runs` or `scripts` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, a `--script` name with no saved script, a saved script whose comment has a malformed `@param` line, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
 
 ```json
 { "ok": false, "error": { "code": "USAGE", "message": "..." } }
@@ -29,23 +36,30 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 
 | Option | Commands | Default | Meaning |
 |---|---|---|---|
-| `--config <file>` | `run`, `catalog`, `types`, `adapter test` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml` |
+| `--config <file>` | `run`, `catalog`, `types`, `adapter test`, `sources`, `runs`, `scripts` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml` |
 | `--source <a,b>` | `run`, `catalog`, `types`, `adapter test` | The first source in the file | The sources the run may use. The first is the one `sql` and `catalog` use. `catalog`, `types` and `adapter test` take exactly one, and `adapter test` takes it either here or as its argument, not both |
 | `--args <json \| @file>` | `run`, `check` | `{}` | The script's arguments as JSON, or `@` and a file that holds them. They are checked against `meta.args` before anything is sent |
 | `--mode <mode>` | `run` | `observe` | `observe`, `propose` or `apply` |
 | `--approve <t1,t2>` | `run` | None | Change tokens that may be applied. Only `apply` mode uses them |
 | `--budget <k=v,...>` | `run` | See [Budgets](#budgets) | Sets limits. Each item is `key=value` with a key from the budget table. Values are whole numbers of 0 or more, except `seconds`, which may have a fractional part such as `0.5` |
-| `--resume <run id>` | `run` | None | Answers each `sql`, `describe`, `explain` and `catalog` call that succeeded in the earlier run from its journal, and sends the rest. `propose` and `apply` always run again |
-| `--replay <run id>` | `run` | None | Connects to nothing and sends nothing. It answers every call from the earlier run's journal and stops with `REPLAY_MISS` on a call the journal does not have |
-| `--runs-dir <dir>` | `run` | `$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `~/.nf/runs` | Where run folders are kept. `--runs-dir` wins over all three |
+| `--resume <run id>` | `run` | None | Answers each `sql`, named tool, `describe`, `explain` and `catalog` call that succeeded in the earlier run from its journal, and sends the rest. `propose` and `apply` always run again. A named tool call is answered from the journal only when the values a token's claims fill are the same |
+| `--replay <run id>` | `run` | None | Connects to no database and sends nothing. It answers every call from the earlier run's journal and stops with `REPLAY_MISS` on a call the journal does not have. A run with `--auth` still verifies its tokens, which reads the authorization server's keys, because the values a token fills are part of each named tool call |
+| `--runs-dir <dir>` | `run`, `runs`, `scripts save` | `$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `~/.nf/runs` | Where run folders are kept. `--runs-dir` wins over all three |
 | `--no-journal` | `run` | Off | Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused |
 | `--quiet` | `run` | Off | Prints no progress lines |
+| `--script <name>` | `run` | None | Runs the [saved script](#saved-scripts) `scripts/<name>.ts` beside `nf.yaml` in place of a script file. Giving both a script file and `--script` stops with `USAGE`, and so does a name that is not a saved script |
+| `--sql-commenter` | `run` | Off, unless `traceTags: true` is set in `nf.yaml` | Adds a [trace tag](#trace-tags) to each statement the run sends |
+| `--check` | `sources` | Off | Signs on to each source and makes a run's identity check |
+| `--from-run <run id>` | `scripts save` | None | The run whose script `nf scripts save` saves. It is required |
 | `--compact` | All | Off | Prints the JSON document on one line. It applies to every document `nf` prints: the envelope, the output of `check`, `catalog`, `types` and `--version`, and the failure document, including a failure in the options themselves |
 | `--schema <s>` | `catalog`, `types` | The source's default schema | The schema whose tables `nf catalog` lists and `nf types` writes |
 | `--out <dir>` | `types` | `.nf/types` | Where `nf types` writes its three files |
 | `--scripts <dir>` | `types` | `scripts` | The folder of scripts that the generated `tsconfig.json` checks |
+| `--tools-file <file>` | `run`, `check`, `catalog`, `types`, `adapter test` | None | An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use. Repeat it for several files. When neither `--config` nor `NF_CONFIG` names a file and the current folder has no `nf.yaml` or `nf.yml`, the Toolbox files are the whole configuration, and the default source is their first source. `nf check` uses only the files' tools, so that it reads `meta` with the tools a run would offer |
+| `--toolset <name>` | `run`, `check` | All tools | Offers the script only the named tools of this Toolbox toolset or group. An unknown toolset stops the run with `USAGE` |
+| `--auth <service>=<file>` | `run` | None | A token for the Toolbox `authService` named `<service>`, read from the file with white space trimmed. Repeat it for several services. `nf` verifies each token before the script starts |
 
-`--resume` and `--replay` cannot be used together, and neither works with `--no-journal`. `nf run` checks `--mode`, `--args` and `--budget` before it creates the runs folder, so a mistyped option leaves no folder behind.
+`--resume` and `--replay` cannot be used together, and neither works with `--no-journal`. `--toolset` and `--auth` need a Toolbox file, from `--tools-file` or from `toolbox:` in `nf.yaml`, and stop the run with `USAGE` without one. `nf run` checks `--mode`, `--args` and `--budget` before it creates the runs folder, so a mistyped option leaves no folder behind.
 
 ## nf.yaml
 
@@ -77,8 +91,10 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. A `db2i` source needs it, because `nf` reports every Db2 for i profile as one that may write. See [security](security.md#allowwritablereader) |
 | `sources.<name>.allowSpecialAuthorities` | `false` | No | For `type: mapepire` with `engine: db2i`, the literal `true` lets the reading profile hold `*ALLOBJ`, `*SECADM` or `*SERVICE`, which `nf` otherwise refuses with `IDENTITY_UNSAFE`. The envelope's `warnings` then names the authorities. Any other source with this field stops the command with `BAD_CONFIG`. See [security](security.md#db2-for-i) |
 | `sources.<name>.restricted` | None | No | A list of [restricted columns](#restricted-columns), each written as `schema.table.column` with the names as the catalog stores them, such as `public.customers.email`. An entry that is not three parts separated by dots stops the command with `BAD_CONFIG` when `nf.yaml` loads. At sign-on, a column that the catalog does not have, or a source whose adapter's card does not state `features.columnOrigin`, stops the run with `BAD_CONFIG` before the script starts |
+| `toolbox` | None | No | A path, or a list of paths, to [MCP Toolbox files](#mcp-toolbox-files), relative to the file. Their sources join `sources`, and their tools become named tools. With `toolbox`, the file needs no `sources` |
 | `runsDir` | None | No | Where run folders are kept, relative to the file |
 | `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
+| `traceTags` | `false` | No | The literal `true` makes every `nf run` add a [trace tag](#trace-tags) to each statement it sends, as `--sql-commenter` does. Any value other than `true` or `false` stops the command with `BAD_CONFIG` |
 
 A value under `sources.<name>` other than `type`, `engine`, `allowWritableReader`, `allowSpecialAuthorities`, `readOnlyAccount` and `restricted` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string. `nf` converts `port` to a number and turns the strings `true` and `false` in `ssl` into booleans, but it converts no other field, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
 
@@ -97,11 +113,53 @@ A value under `sources.<name>` other than `type`, `engine`, `allowWritableReader
 
 `nf` reads `meta` as JSON. A `meta` that has no JSON form, such as a function, counts as missing.
 
+### The global args
+
+A script can read its arguments from the global `args` as well as from its default function's parameter, because both hold the same value: the arguments of the run, after `nf` has checked them against `meta.args` and, for a saved script, against its `@param` lines. A run without arguments has `args` set to `{}`. Read `args` inside the default function. The global exists while the module loads, but `nf run`, `nf check`, `nf scripts` and `nf scripts save` all read `meta` with `args` set to `{}`, so a `meta` cannot depend on the arguments it checks. Code at the top of the module that uses an argument fails while `meta` is read, and `nf scripts` lists such a script with an error. A saved script reads its values here, as [Saved scripts](#saved-scripts) describes.
+
+## Saved scripts
+
+A saved script is a file `scripts/<name>.ts` in the folder that holds `nf.yaml`. Its name may hold letters, digits, `_` and `-`, and starts with a letter, so that it is also a valid MCP tool name. The file is an ordinary script, with `meta` and a default function, whose text starts with a block comment. The comment's first line that does not start with `@` is the script's description, and each `@param` line declares one argument:
+
+```ts
+/**
+ * Revenue by region and month for one year
+ * @param year integer The year to report
+ * @param region? string Only this region
+ */
+export const meta = { name: "revenue-by-region", description: "Revenue by region and month" };
+export default async function () {
+  const year = args.year;
+  // ...
+}
+```
+
+A `@param` line is `@param <name> <type> <description>`, where the description may be left out and a `?` after the name marks an argument the caller may leave out. The type is one of `string`, `integer`, `float`, `boolean`, `array` and `object`. A line with another type, a malformed `@param` line, or a name given twice makes the script fail with `BAD_SCRIPT`. `nf run --script` reads the comment before the run starts, so it prints that `BAD_SCRIPT` as a failure document rather than an envelope, as it does for a name with no saved script, which is `USAGE`.
+
+When a run starts a saved script, `nf` checks its arguments against `meta.args` and then against the `@param` lines, which accept no argument they do not list. A mismatch ends the run with `BAD_ARGS` in its envelope before anything is sent. A saved script without `@param` lines is checked against `meta.args` alone, and `nf scripts` then gives `meta.args` as its `inputSchema`, and `meta.description` when the comment has no description.
+
+`nf scripts save <name> --from-run <run id>` copies the `script.ts` of a run in the runs folder to `scripts/<name>.ts`. When the script already starts with a block comment, such as the script of a run of a saved script, `nf` keeps that comment as the header and copies the script unchanged, because a second comment in front of it would hide its `@param` lines. Otherwise it writes the comment from the script's `meta`: `meta.description`, and one `@param` line for each property of `meta.args`, marked optional unless `meta.args.required` lists it. A property whose JSON Schema type is not one of `string`, `integer`, `number` (written as `float`), `boolean`, `array` and `object` cannot be written as a `@param` line, so the command stops with `USAGE` and saves nothing.
+
+The functions behind these commands are in `src/scripts/`: `listSavedScripts(configPath)` lists the scripts with each one's `inputSchema`, a JSON Schema of its arguments, and `runSavedScript(configPath, name, options)` runs one with the options `run()` takes. A name with no saved script, or a comment with a malformed `@param` line, makes `runSavedScript` reject with that error before the run starts, rather than resolve to an envelope.
+
+## Trace tags
+
+With `--sql-commenter`, or `traceTags: true` in `nf.yaml`, a run adds a comment in the [sqlcommenter](https://google.github.io/sqlcommenter/) format to each statement it sends to a source, so that a database administrator can tie a statement in the server's views and logs, such as PostgreSQL's `pg_stat_activity`, to the run and the evidence entry behind it:
+
+```sql
+SELECT region, SUM(amount) FROM orders GROUP BY region
+/*nf_run='run_4f1c9a2b7d3e',nf_ref='q1'*/
+```
+
+`nf_run` is the run id and `nf_ref` is the call's evidence ref. Each value is URL-encoded and written in single quotes, with `'` and `*` encoded as well, so that a value can close neither its quotes nor the comment. The comment goes on a line of its own after the statement, so that a trailing `--` comment cannot swallow it, and before a trailing semicolon when the statement ends with one. `nf` adds it after the [guard of observe mode](#the-guard-of-observe-mode) has read the statement, to every `sql` call, `describe()` and `explain()`, to the `EXPLAIN` that `estimatedRows` runs, and to the write of `propose` and `apply`. The statements `nf` sends for its own work, such as savepoints and the read of an `UPDATE`'s rows by key, carry no tag. The evidence, the journal and the change token keep the statement as the script wrote it, so they are the same with tags on and off, and a change proposed without tags can be applied with them. When the engine rejects a tagged statement, `nf` takes the comment out of its error message and moves the error's `position` back to where it would be without the comment, so a failed call's evidence is the same too. A statement that ends inside a string, a quoted name or a `/*` comment that it never closes is sent without the tag, because the engine would read the tag as part of that text and report an error about text the script never wrote. Tags are off by default.
+
+The keys come in the order the design gives, `nf_run` before `nf_ref`. The sqlcommenter specification sorts keys by name, which would put `nf_ref` first, but a sqlcommenter parser reads the pairs in any order.
+
 ## Budgets
 
 | Key | Default | What it counts |
 |---|---|---|
-| `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`, except when the `propose` warned that the `UPDATE` alters the primary key: `apply` then costs 1, because it does not read the rows by key. A call answered from the journal costs nothing |
+| `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. A named tool call costs 1 like a `sql` call, and the catalog reads that check its [template parameters](#mcp-toolbox-files) cost 1 each, once per run. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`, except when the `propose` warned that the `UPDATE` alters the primary key: `apply` then costs 1, because it does not read the rows by key. A call answered from the journal costs nothing |
 | `rows` | 100000 | Rows read across the run by `sql` and `catalog` calls. A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. When the rows that other calls hold leave a call less than that, it waits for those calls to finish and checks again. A call stops with `BUDGET_EXCEEDED` only when the rows already read leave none, or when its statement has more rows than were left. Rows that `propose` and `apply` touch are not counted |
 | `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements in flight on the server. Each statement is given the time left as its deadline, and the source cancels a statement that reaches it. If a statement is still running a second after its deadline, `nf` asks the source to cancel that statement alone, by its evidence ref |
 | `estimatedRows` | None | Refuses a `sql` call whose optimizer estimate is larger, before it runs |
@@ -275,6 +333,8 @@ A source's `restricted` list names columns whose values `nf` never passes on as 
 
 To count, group or join on a restricted column, select the column itself and work on the tokens, or load the table into the workspace, where the column holds tokens.
 
+A [named tool](#mcp-toolbox-files) call is checked as a `sql` call is, so the rows of a tool whose statement selects a restricted column hold tokens, and a tool whose statement counts or transforms the column is refused with `RESTRICTED`. `nf` checks the statement as the tool or the script wrote it, not the copy with a [trace comment](#trace-tags) that it sends to the source. A source that comes from an MCP Toolbox file has no `restricted` list, because `nf.yaml` cannot name it, so restricted columns apply to a named tool only when a program that calls `run()` gives the tool's source a `restricted` list.
+
 When an exposed statement fails on the engine, `nf` replaces the engine's message with its code and SQLSTATE, because some engines quote the value that caused the error. This also applies when an approved change whose statement is exposed fails while it is applied. On a source with restricted columns, a proposed change's token is the first 16 hexadecimal digits of HMAC-SHA256 under the project's key, not of plain SHA-256, because the token is bound to the raw rows the change touches and a plain digest would let anyone who holds the token and the rest of a row test a guessed value. Deleting `.nf/token.key` therefore also changes the token of every change, so a token that was approved before then no longer matches its proposal. A proposed change on a source with restricted columns has the target table's restricted columns tokenized in its before sample. When the change's statement is exposed, its after sample is withheld and the envelope carries a warning, because the write may have copied a restricted value into another column, where no origin marks it. A resumed run passes the rows it takes from the earlier run's journal through the same step, so it also tokenizes rows that an earlier run without restricted columns journaled. A replay answers from the journal as it was written.
 
 On PostgreSQL the card's `exposing.routines` holds the routines that run SQL text or read a table named in a string: the XML mappings `query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `cursor_to_xml`, `cursor_to_xmlschema`, `table_to_xml`, `table_to_xmlschema`, `table_to_xml_and_xmlschema`, `schema_to_xml`, `schema_to_xmlschema`, `schema_to_xml_and_xmlschema`, `database_to_xml`, `database_to_xmlschema` and `database_to_xml_and_xmlschema`; `ts_stat` and `ts_rewrite`; `crosstab`, `crosstab2`, `crosstab3`, `crosstab4` and `connectby`; and `dblink`, `dblink_exec`, `dblink_open`, `dblink_fetch`, `dblink_send_query`, `dblink_get_result`, `dblink_build_sql_insert`, `dblink_build_sql_update` and `dblink_build_sql_delete`. It also holds routines that read a whole row or many values as one: `row_to_json`, `to_json`, `to_jsonb`, `hstore`, `json_agg`, `jsonb_agg`, `json_object_agg`, `jsonb_object_agg`, `array_agg`, `string_agg` and `xmlagg`. Its `exposing.relations` holds the statistics views and tables, `pg_stats`, `pg_stats_ext`, `pg_stats_ext_exprs`, `pg_statistic` and `pg_statistic_ext_data`, whose most common values and histogram bounds are stored values. Its `exposing.statements` holds `EXECUTE`, because a prepared statement outlives the rollback after each statement, so `EXECUTE` can run a query that an earlier statement named, and `DO`, whose code is a string that can raise an error quoting any value. [Security](security.md#restricted-columns) says what this does and does not guarantee.
@@ -288,7 +348,7 @@ On PostgreSQL the card's `exposing.routines` holds the routines that run SQL tex
 | 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id, or a source whose adapter implements a contract version that `nf` does not support. A call option of the wrong type, which the bridge finds while the script runs, also exits 2 |
 | 3 | A query failed and the script did not handle it, or a replay met a call its journal does not have |
 | 4 | A statement or action was refused by the run mode, the guard of observe mode, the engine's read-only mode, the identity's privileges or a restricted column |
-| 5 | Sign-on failed, or the identity was refused |
+| 5 | Sign-on failed, the identity was refused, or a named tool needs a verified token that the run does not have |
 | 6 | A budget was spent |
 | 7 | An approval is missing, the token was already applied or tried in this run, the ledger shows that an earlier run applied it, or the change no longer matches its proposal |
 
@@ -313,24 +373,25 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, its `url` cannot be parsed, or a connector's `connect` threw. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
 | `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files`, or on Db2 for i a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` on a source without `allowSpecialAuthorities` | Before the script starts |
 | `IDENTITY_MAY_WRITE` | 5 | The reading identity holds a write privilege and `allowWritableReader` is not set | Before the script starts |
+| `AUTH_REQUIRED` | 5 | A named tool needs a verified token that the run does not have: its `authRequired` names services the run has no token for, or a parameter is filled from a claim of such a service, or the token lacks that claim or holds a value that fails the parameter's type, `allowedValues`, `excludedValues`, `minValue` or `maxValue`, which the message names without the value. Before the script starts, a token passed with `--auth` or `identity` that fails verification also stops the run with this code, and the message says which check failed | Yes |
 | `BUDGET_EXCEEDED`, `ESTIMATE_EXCEEDED`, `TIME_EXCEEDED` | 6 | A budget is spent | Yes |
 | `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, an `apply()` of the same token already started in this run, whether it committed, failed or is still running, or the [ledger](#the-ledger-of-applied-tokens) shows that an earlier run applied the token or may have | Yes |
 | `CHANGE_DRIFTED` | 7 | At apply, the change touched a different number of rows, or the rows held other values before or after it than when it was proposed, so it was rolled back | Yes |
-| `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })` or `sql.id()` with no name | Yes |
+| `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })`, `sql.id()` with no name, or a named tool on a source other than its own | Yes |
 | `BAD_ARTIFACT_NAME` | 1 | `save()` was given a name that is not a plain file name of letters, digits, `_` and `-` | Yes |
 | `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, and the message reads `<name>: <message>`. An error the script makes itself counts here even when it is named `StopError` or `CallError`, so a script cannot choose the run's error code: `nf` reports a call's own code only for a failure that the evidence records for that call | Yes |
 | `SCRIPT_UNKNOWN_COLUMN` | 1 | The script read a column that the row does not have | Yes |
 | `SCRIPT_CPU_LIMIT`, `SCRIPT_MEMORY_LIMIT`, `SCRIPT_STACK_LIMIT` | 1 | The script reached a [sandbox limit](#the-sandbox). `SCRIPT_CPU_LIMIT` can also come before the script starts, while its module loads or while `nf` reads `meta`, and its message then reads `the script ran 2 s without awaiting a call while it loaded`, with the line when QuickJS knows it. `nf run` and `nf check` both exit 1 for it | Yes |
 | `RESULT_INVALID` | 1 | The return value has no JSON form, or does not match `meta.returns` | Yes |
 | `INTERNAL` | 1 | A fault in `nf` itself | Yes |
-| `USAGE` | 2 | No command, an unknown one or an option placed before it, an unknown option or one without its value, a bad `--mode` or `--budget`, `--resume` with `--replay`, `--resume` or `--replay` with `--no-journal`, a script file that cannot be read, `catalog` or `types` given more than one source, or a folder that cannot be created | Before the script starts |
-| `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded. A CPU limit reached while it loaded is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
+| `USAGE` | 2 | No command, an unknown one or an option placed before it, an unknown option or one without its value, a bad `--mode` or `--budget`, `--resume` with `--replay`, `--resume` or `--replay` with `--no-journal`, a script file that cannot be read, `catalog` or `types` given more than one source, a folder that cannot be created, a saved script name that is not one, `--script` together with a script file, or `nf scripts save` with a name whose file exists or a script whose `meta.args` cannot be written as `@param` lines | Before the script starts |
+| `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded. A CPU limit reached while it loaded is `SCRIPT_CPU_LIMIT` instead. A [saved script](#saved-scripts) whose comment has a malformed `@param` line, an unknown type or a name given twice fails with it too | Before the script starts |
 | `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
 | `BAD_META` | 2 | `meta` is missing or invalid. A CPU limit reached while `nf` reads it, in a getter or a `toJSON`, is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
-| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args`. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase | Yes |
-| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, a level 1 connector whose source does not set `readOnlyAccount: true`, a `restricted` entry that is not `schema.table.column` or names a column the catalog does not have, a source with restricted columns whose adapter's card does not state `features.columnOrigin`, and a token key file that is not 64 hexadecimal digits | Before the script starts |
+| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args` or a saved script's `@param` lines. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase. A [named tool](#mcp-toolbox-files) call also ends the run with `BAD_ARGS` before anything is sent when its parameters are not one object, name a parameter the tool does not have, pass a parameter that the run's identity fills, leave out a required parameter, or give a value of the wrong type or outside its `allowedValues`, `excludedValues`, `minValue` or `maxValue`, and when a template parameter is not a table of the source or a column of a table the call reads | Yes |
+| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, a level 1 connector whose source does not set `readOnlyAccount: true`, a `restricted` entry that is not `schema.table.column` or names a column the catalog does not have, a source with restricted columns whose adapter's card does not state `features.columnOrigin`, a token key file that is not 64 hexadecimal digits, and a Toolbox file that `nf` refuses, as [MCP Toolbox files](#mcp-toolbox-files) lists | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
-| `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
+| `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume`, `--replay`, `nf runs show` or `nf scripts save --from-run` is malformed or not in the runs folder, or `nf runs show` found the run without an envelope | Before the script starts |
 | `NOT_SEEDED` | 2 | `nf adapter test` found that the source's database does not hold the seeded shop, so it sent nothing that could write. The message lists what differs, such as a table's row count or the status of order 7 | Before the suite's cases start |
 | `ADAPTER_CONTRACT` | 2 | A source's adapter states no contract version in its card, states one that is not `MAJOR.MINOR`, or implements a major version other than 1. `nf` accepts any minor version of contract 1, because a minor version only adds optional members. The message names the source and both versions. `nf catalog` and `nf types` refuse such an adapter in the same way | Before the script starts |
 
@@ -347,7 +408,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
 | `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `"proven"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `"declared"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name |
 | `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
-| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
+| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: "tool"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
 | `artifacts` | Files the script saved with `save()` |
 | `warnings` | Things the caller should know, such as a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run |
@@ -355,9 +416,43 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 
 When the script returns or is stopped, `nf` sends no new call, and every call already in flight finishes before the envelope is built. The envelope on stdout and `result.json` in the run folder therefore always agree.
 
+## MCP Toolbox files
+
+`nf` reads an MCP Toolbox `tools.yaml` in Toolbox's flat format, one YAML document per resource, unchanged. [Use an MCP Toolbox tools.yaml](toolbox.md) shows how. In each document `nf` fills in `${NAME}`, and `${NAME:default}` with a default, as Toolbox does: a variable that is unset or empty takes the default, `${NAME:}` has the empty string as its default, and a variable with no default that is unset or empty stops the command with `BAD_CONFIG`. `nf` fills in each value after it reads the YAML, so a value from the environment cannot add fields to the file. A document's `kind` and `name` are filled in before `nf` checks them, so a name such as `${SRC_NAME:shop-pg}` works. The other values of a document that `nf` skips, such as a `prompt`, are not filled in, so their variables need not be set. Names are unique per kind across all the files.
+
+| Kind | What `nf` reads | What it refuses with `BAD_CONFIG` |
+|---|---|---|
+| `source` | `type: postgres` with `host`, `port`, `database`, `user` and `password`, which become a source of the PostgreSQL adapter. `queryParams` become the query of a connection URL, so `sslmode` and the like apply, and `connectTimeout` is in seconds. `readOnly` is accepted, because every source is read-only. `queryExecMode` and `sqlCommenter` are ignored with a warning | Any other `type`, named in the message; an unknown field; a name that does not start with a letter or `_` |
+| `tool` | `type: postgres-sql` with `source`, `description`, `statement`, `parameters`, `templateParameters` and `authRequired`. `$1`, `$2` and so on bind the parameters in the order `parameters` lists them. One trailing semicolon is dropped. `annotations` and `ui` are ignored | Any other `type`, named in the message; a statement that does not start with `SELECT`, `WITH`, `VALUES` or `TABLE`, holds more than one statement, or uses `INSERT`, `UPDATE` (other than `FOR UPDATE`), `DELETE`, `MERGE` or `INTO` outside strings and comments; `scopesRequired`; an unknown field; a source, auth service or template parameter that is not defined |
+| Parameter | `name`, `type` (`string`, `integer`, `float`, `boolean` or `array` with `items`), `description`, `required`, `default`, `allowedValues`, `excludedValues`, `minValue`, `maxValue`, and `authServices: [{ name, field }]` for a value filled from a token claim | `type: map`; `secure: true`; `escape`; a default of the wrong type; a claim-filled parameter that is optional or has a default; an unknown field |
+| Template parameter | `type: string`, written in the statement as `{{.name}}`. At the call, the value must be the name of a table or `schema.table` in the source's default schema, or a column of a table the call reads, which is a table that another template parameter names or whose name the statement holds. `nf` writes it as a quoted name, as `sql.id` does. To check it, `nf` reads the source's tables and, for a column, the columns of the tables the call reads, each at most once per run, and each read costs one statement of the budget. A template parameter that the statement uses and that has no default is required, even when the file says `required: false` | Any other type, and any other use of `{{ }}` in the statement, such as `{{array .columns}}` |
+| `toolset`, `group` | The `tools` list. A group's prompts and resources are skipped with a warning | A tool that is not defined |
+| `authService` | `type: generic` with `audience`, `authorizationServer` and optional `scopesRequired`; `type: google` with `clientId` | `mcpEnabled: true`; any other `type`; an unknown field |
+| `prompt`, `resource`, `resourceTemplate`, `embeddingModel`, and unknown kinds | Nothing: each is skipped, and the envelope's `warnings` names it | |
+
+A document without `kind`, such as a file in Toolbox's older format with a `sources:` map, stops the command with `BAD_CONFIG`.
+
+A value of `allowedValues` or `excludedValues` matches a parameter's value when it equals it, or when, read as a regular expression, it matches the whole value. In a script, `tools.<name>(args)` checks the values against the declared types before anything is sent, and fills a missing optional parameter with its default, or with `NULL` when it has none.
+
+A token for an auth service, from `--auth` or the library's `identity`, is verified before the script starts. For `type: generic`, `nf` reads `<authorizationServer>/.well-known/openid-configuration`, takes the key set from its `jwks_uri`, and checks the token's signature, that its `aud` holds `audience`, that it has an `exp` that has not passed, and that its `scope` holds every scope of `scopesRequired`. For `type: google`, it checks the signature against Google's keys, that `aud` is `clientId`, that `iss` is Google, and the expiry. An `authorizationServer` that uses `http://` works, and the envelope's `warnings` says so. A tool with `authRequired` needs a verified token of one of the services it names, and a claim-filled parameter takes the claim from the first service in its list that the run holds a token for. The claim's value must pass every check the parameter declares, its type, `allowedValues`, `excludedValues`, `minValue` and `maxValue`, as a value from the script must, and a value that fails one stops the run with `AUTH_REQUIRED` before anything is sent.
+
+The library exports `loadToolbox`, `listTools`, which gives each tool's name, description, source, parameters as a JSON Schema without the claim-filled ones, toolsets and auth services, `invokeTool`, which runs one tool by name as a run of its own, and `identityFromEnv`, which reads the tokens from the variables `NF_AUTH_<SERVICE>`, the service's name in upper case with every character other than a letter, digit or `_` written as `_`. All are in `src/toolbox/`.
+
 ## Run folders
 
 The runs directory also holds `ledger.jsonl`, the [ledger of applied tokens](#the-ledger-of-applied-tokens), which all runs in that directory share. Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again. Rows answered from the journal carry the `elapsedMs` of the run that journaled them, while their evidence entry shows `cached: true` and an `elapsed_ms` of 0.
+
+### Listing runs
+
+`nf runs` reads the runs folder that `nf run` would use, and lists each run folder in it, newest first, leaving out other files such as the ledger. A run folder records neither when the run started nor its exit code, so `nf` takes `time` from the moment the run wrote its `script.ts`, and works out `exit` from the envelope in `result.json`: 0 when it is `ok`, and otherwise the exit code of its error code. A run that has not finished, or whose process stopped before it wrote its envelope, has `mode` and `exit` set to `null`, and `nf runs show` refuses it with `NO_SUCH_RUN`. `firstLine` is the script's first line that is not blank, cut at 120 characters.
+
+## Listing sources
+
+`nf sources` lists each source of `nf.yaml`, and each source of the MCP Toolbox files that `nf.yaml` or `--tools-file` names, with the file it comes from, its `type`, its `engine` and its conformance `level`. Without `--check`, `nf` connects to nothing, so it knows a level only from the [conformance report](#the-conformance-suite) that `nf adapter test` kept beside `nf.yaml`: `level` is the level the report's card declared, or `null` when the source has no report, and `engine` comes from `nf.yaml` or, for a connector, from the report. `conformance` is `"proven"` when the report shows that level reached, and for a `type: module` source, by the package and version installed now; otherwise it is `"declared"`. With `--check`, `level` and `engine` come from the card of the adapter that signed on, and `conformance` compares that card with the report.
+
+Each source's `check` has `ok`, the reading `identity` (`user`, `safe`, `can_write` and `reasons`) once the source signed on, the `warnings` a run on the source would carry, and the `error` when the sign-on or the identity check failed. The identity check is the one a run makes before its script starts: the adapter's contract version (`ADAPTER_CONTRACT`), an identity that can bypass read-only mode (`IDENTITY_UNSAFE`, unless the source sets `allowSpecialAuthorities`), and a reading identity that may write (`IDENTITY_MAY_WRITE`, unless the source sets `allowWritableReader`). `nf` closes each source before it checks the next.
+
+A source defined in a Toolbox file will be listed in the same way once `nf.yaml` can name Toolbox files.
 
 ## The spec files
 
@@ -371,3 +466,31 @@ The contracts live in `spec/`. Two of them are TypeScript declarations: [spec/sc
 | [spec/note.schema.json](../spec/note.schema.json) | A field note: what a run learned about one table or column, the evidence refs behind it, its status (`proposed`, `accepted`, `rejected` or `stale`), the run that proposed it, who accepted it and when, and a digest of the subject's columns that marks the note stale when they change. No command writes notes yet |
 
 The tests check the fake and PostgreSQL adapters' cards against `card.schema.json`, and every message that passes between the prelude and the host, in the unit tests and the PostgreSQL tests alike, against `bridge.schema.json`.
+
+## Use nf as a library
+
+A program can run scripts itself, without the `nf` command, by importing the package `normalform`. The package is private and not published to npm, so install it from a tarball that `npm pack` makes in a checkout where `npm run build` has run. Its main entry exports these functions, with their TypeScript types:
+
+| Export | What it does |
+|---|---|
+| `run(options)` | Runs one script and resolves to `{ exit, envelope }`. `options` takes the script's text, its `args`, the `sources` as a map from name to `{ connect, allowWritableReader?, allowUnsafeIdentity? }`, the `mode`, `approve`, `budget`, `runsDir` (or `null` for no run folder), `resume`, `replay`, `progress` and `traceTags` |
+| `connectPostgres(config)` | Signs on to PostgreSQL with the fields of a `type: postgres` source and resolves to an adapter |
+| `connectMapepire(config)` | Signs on through the Mapepire server with the fields of a `type: mapepire` source |
+| `runConformance(options)` | Runs the [conformance suite](#the-conformance-suite) and resolves to its report |
+| `loadConfig(path?)`, `resolveSource(config, name)` | Read `nf.yaml` as the CLI does, and fill in one source's environment variables |
+
+The entry also exports the types of [spec/adapter.d.ts](../spec/adapter.d.ts), such as `Adapter` and `DialectCard`, and the run's types, such as `RunOptions` and `Envelope`. The files of `spec/` are available as `normalform/spec/<file>`. A script's globals are declared in `spec/script.d.ts`, which declares globals rather than exporting them, so `nf types` writes it beside your scripts instead.
+
+```ts
+import { readFile } from "node:fs/promises";
+import { connectPostgres, loadConfig, resolveSource, run } from "normalform";
+
+const config = loadConfig("nf.yaml");
+const shop = resolveSource(config, "shop");
+const { exit, envelope } = await run({
+  script: await readFile("revenue.ts", "utf8"),
+  args: { year: 2025 },
+  sources: { shop: { connect: () => connectPostgres(shop) } },
+  runsDir: null,
+});
+```
