@@ -57,8 +57,8 @@ Every call is one run with its own run folder, so `nf runs` lists the calls the 
 
 | Tool | Arguments | What it returns |
 |---|---|---|
-| `search` | `text` | The tables and columns of every source whose names hold any word of the text, and the named tools and saved scripts whose name or description holds one. Each table or column is a row `{ source, kind, schema, table, column, text }`, where `kind` is `table` or `column` |
-| `describe` | `source`, `tables` or `statement`, all optional | Without a statement, the TypeScript row type of each table of the source, or of the tables named, as `nf types` writes them to `tables.d.ts`. With a statement, the columns it would return, from the engine's own parser, without running it |
+| `search` | `text` | The tables and columns in the default schema of every source whose names hold any word of the text, and the named tools and saved scripts whose name or description holds one. Each table or column is a row `{ source, kind, schema, table, column, text }`, where `kind` is `table` or `column` |
+| `describe` | `source`, `tables` or `statement`, all optional | Without a statement, the TypeScript row type of each table in the source's default schema, or of the tables named there, as `nf types` writes them to `tables.d.ts`. With a statement, the columns it would return, from the engine's own parser, without running it |
 | `run` | `script`, and optional `args`, `mode` and `source` | The envelope of the run, as `nf run` prints it. The tool result is marked as an error when the run's exit code is not 0 |
 | A named tool | Its parameters | The envelope of a run that calls the tool, whose `result` is the rows. Each named tool of the Toolbox files is a tool of its own, and `--toolset` limits which ones |
 | A saved script | Its `@param` arguments | The envelope of a run of the [saved script](reference.md#saved-scripts) in `scripts/` beside `nf.yaml`, in `observe` mode |

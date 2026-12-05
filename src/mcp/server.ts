@@ -164,7 +164,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   server.registerTool(
     "search",
     {
-      description: "Find the tables and columns whose names hold any word of the text, in every source, and the named tools and saved scripts whose name or description holds one. Each match of a saved script or named tool is also a tool of this server that you can call by its name.",
+      description: "Find the tables and columns whose names hold any word of the text, in the default schema of every source, and the named tools and saved scripts whose name or description holds one. Each match of a saved script or named tool is also a tool of this server that you can call by its name.",
       inputSchema: { text: z.string().describe("Words to look for, such as region or order status") },
     },
     async ({ text: t }) => {
@@ -184,7 +184,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   server.registerTool(
     "describe",
     {
-      description: "Without a statement: the TypeScript row type of each table of a source (or of the tables named), as nf types writes it, with each column's native type and whether it may be null. With a statement: the columns it would return, from the engine's own parser, without running it.",
+      description: "Without a statement: the TypeScript row type of each table in a source's default schema (or of the tables named), as nf types writes it, with each column's native type and whether it may be null. With a statement: the columns it would return, from the engine's own parser, without running it.",
       inputSchema: {
         source: z.string().optional().describe(`The source. Default: ${names[0]}. Sources: ${names.join(", ")}`),
         tables: z.array(z.string()).optional().describe("Only these tables, by name or as schema.name"),
