@@ -10,6 +10,7 @@ The roadmap does not say where v1 ends, so this log defines it. **v1 is phases 0
 - Phase 4b's usage docs suite, agent skill and self-explaining `nf` are part of v1, as Adam asked, and its fresh-agent evaluation runs on his Anthropic key with its results file committed whatever it shows.
 - The baseline benchmark of phase 1 and the full benchmark of phase 3 are run on Adam's Anthropic key, and their results files are committed whatever they show.
 - From phase 5, v1 includes the spec draft, the benchmark packaged so that someone else can rerun it, and the name check.
+- The claims eval in `eval/claims/`, which tests read-only access, evidence, budgets, the journal and the change path without a model, is part of v1 with its results committed. Porting public benchmarks such as LiveSQLBench and BIRD-Interact is not, because their solutions must first be requested from their authors, which is contact outside the project.
 - v1 leaves out the parts of phase 5 that need other people: the two outside reviews, a rerun by someone outside the project, and the proposal to the MCP Toolbox maintainers. Sending a draft to a stranger or opening an issue upstream speaks for Adam in public, so those drafts wait in the repository for him to send.
 
 These rules hold throughout: the repositories stay private, nothing is published to npm, `.env` is never committed, and IBM i work stays inside one scratch library.
@@ -423,3 +424,13 @@ The eval ran in two rounds. The first had 79 cases; main passed 74, and a first 
 
 - *Send the gold request* in docs/drafts/bird-gold-request.md, which asks the BIRD team for the LiveSQLBench, BIRD-Interact and BIRD-CRITIC solutions.
 - *Whether the claims eval runs in CI.* It needs a few minutes and a PostgreSQL server with `dblink`, which the official image has.
+
+### Evaluations: the build session's conditions on the effects check (PR FOLLOWPR)
+
+The build session agreed to the fix of PR #42 on three conditions, and this follow-up meets two of them and hands the third back.
+
+- *Best-effort, not a guarantee.* `docs/security.md` and `docs/reference.md` now say that the check narrows the known limit and that the reading identity's grants remain the guarantee, with PUBLIC's default `EXECUTE` the operator's to revoke.
+- *Bounded sign-on cost.* Measuring it found two problems, both fixed. The marking repeated a pass over every object until nothing changed, which is quadratic when functions depend on each other against the order the catalog returns them; it now follows an index from each name to the objects that use it, once. And the card carried one note per marked object, 20,000 notes on a database with 20,000 such functions; the notes now name 20 and count the rest. With 20,000 PL/pgSQL functions of about 450 bytes each, all marked through a chain written in the worst order, sign-on took 404 ms against 19 ms for the eval's own database, under a load average above 30. A depth limit on the marking was the alternative; it was rejected, because a chain one step longer than the limit would escape it, and the linear pass makes it unnecessary.
+- *Report what was found in the envelope.* Not done here. The envelope's `sources[]` admits no new field without a change to `spec/`, and its warnings are built in `src/runtime/run.ts`, which phase 4b is changing, so the request is with the build session. Meanwhile the card's notes list the marked objects, and each refusal names the object and why.
+
+`COPY ... TO STDOUT` is refused in the adapter, in every mode, with `OTHER`, rather than through the card's `sessionStatements`, because that list is checked only in observe mode; `test/pg/readonly.test.ts` now has two `COPY ... TO STDOUT` cases, which would crash the test process if the refusal regressed. The write path's savepoint and its `FOR UPDATE` read still carry no trace tag, a known gap, as the evaluations entry above notes.
