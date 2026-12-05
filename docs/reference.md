@@ -110,7 +110,7 @@ A value under `sources.<name>` other than `type`, `engine`, `allowWritableReader
 
 ### The global args
 
-A script can read its arguments from the global `args` as well as from its default function's parameter, because both hold the same value: the arguments of the run, after `nf` has checked them against `meta.args` and, for a saved script, against its `@param` lines. A run without arguments has `args` set to `{}`. The global exists from the moment the module loads, so code at the top of the module can read it too. A saved script reads its values here, as [Saved scripts](#saved-scripts) describes.
+A script can read its arguments from the global `args` as well as from its default function's parameter, because both hold the same value: the arguments of the run, after `nf` has checked them against `meta.args` and, for a saved script, against its `@param` lines. A run without arguments has `args` set to `{}`. Read `args` inside the default function. The global exists while the module loads, but `nf check`, `nf scripts` and `nf scripts save` read `meta` with `args` set to `{}`, so code at the top of the module that uses an argument fails there, and `nf scripts` lists such a script with an error. A saved script reads its values here, as [Saved scripts](#saved-scripts) describes.
 
 ## Saved scripts
 

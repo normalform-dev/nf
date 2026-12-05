@@ -90,7 +90,7 @@ describe("nf sources", () => {
   writeFileSync(yaml, [
     "sources:",
     "  pg:\n    type: postgres\n    host: 127.0.0.1\n    port: 1\n    database: x\n    user: x\n    password: ${NF_TEST_UNSET_PASSWORD}",
-    "  ibmi:\n    type: mapepire\n    engine: db2i\n    host: example\n    allowWritableReader: true",
+    "  ibmi:\n    type: mapepire\n    engine: db2i\n    host: example\n    jar: ./missing.jar\n    allowWritableReader: true",
     "  conn:\n    type: module\n    module: ./missing.mjs",
     "",
   ].join("\n"));
@@ -116,7 +116,7 @@ describe("nf sources", () => {
     const sources = r.doc.sources as { name: string; check: { ok: boolean; error?: { code: string } } }[];
     expect(sources.map((s) => [s.name, s.check.ok, s.check.error?.code])).toEqual([
       ["pg", false, "SIGN_ON_FAILED"],
-      ["ibmi", false, expect.any(String)],
+      ["ibmi", false, "BAD_CONFIG"],
       ["conn", false, "BAD_CONFIG"],
     ]);
     expect(r.status).toBe(5);

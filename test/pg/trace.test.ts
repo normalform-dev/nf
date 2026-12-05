@@ -1,6 +1,9 @@
 // Trace tags on a real PostgreSQL: the comment reaches the server, where pg_stat_activity shows it as part of the
-// statement, and the evidence of a run is the same with tags on and off.
-import { readFileSync } from "node:fs";
+// statement, and the evidence of a run is the same with tags on and off. The command line switches them on with
+// --sql-commenter or traceTags: true in nf.yaml.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { connectPostgres, type PostgresConfig } from "../../src/adapters/postgres/index.js";
@@ -13,17 +16,18 @@ const reader: PostgresConfig = { ...shop, writer: undefined };
 
 const go = (script: string, extra: Partial<RunOptions> = {}) =>
   run({ script, sources: { shop: { connect: () => connectPostgres(reader) } }, runsDir: null, progress: () => {}, ...extra });
-/** The evidence without the fields that change from run to run. */
-const stable = (ev: EvidenceEntry[]) => ev.map(({ elapsed_ms: _e, ran_at: _r, ...rest }) => rest);
-
-describe("trace tags", () => {
-  it("reach the server: the session's own statement, as pg_stat_activity shows it, ends with the run's comment", async () => {
-    const script = `export const meta = { name: "own-query", description: "the statement as the server sees it" };
+/** The evidence without the fields that change from run to run; an autoanalyze between two runs can change an estimate. */
+const stable = (ev: EvidenceEntry[]) => ev.map(({ elapsed_ms: _e, ran_at: _r, estimated_rows: _n, ...rest }) => rest);
+const OWN_QUERY = `export const meta = { name: "own-query", description: "the statement as the server sees it" };
 export default async function () {
   await sql\`SELECT 1 AS warm\`;
   const [row] = await sql\`SELECT query FROM pg_stat_activity WHERE pid = pg_backend_pid()\`;
   return row.query;
 }`;
+
+describe("trace tags", () => {
+  it("reach the server: the session's own statement, as pg_stat_activity shows it, ends with the run's comment", async () => {
+    const script = OWN_QUERY;
     const on = await go(script, { traceTags: true });
     expect(on.envelope.ok, JSON.stringify(on.envelope.error)).toBe(true);
     expect(on.envelope.result).toBe(`SELECT query FROM pg_stat_activity WHERE pid = pg_backend_pid()\n/*nf_run='${on.envelope.run.id}',nf_ref='q2'*/`);
@@ -41,6 +45,31 @@ export default async function () {
     expect(on.envelope.result).toEqual(off.envelope.result);
     expect(stable(on.envelope.evidence)).toEqual(stable(off.envelope.evidence));
     expect(JSON.stringify(on.envelope)).not.toContain("nf_run");
+  });
+
+  it("are switched on by --sql-commenter and by traceTags: true in nf.yaml, and are off otherwise", () => {
+    const tmp = mkdtempSync(join(tmpdir(), "nf-trace-"));
+    try {
+      const example = readFileSync(join(root, "examples", "nf.yaml"), "utf8").replace(/^runsDir:.*$/m, "");
+      const script = join(tmp, "own.ts");
+      writeFileSync(script, OWN_QUERY);
+      const nf = (config: string, extra: string[] = []) => {
+        writeFileSync(join(tmp, "nf.yaml"), config);
+        const env = { ...process.env };
+        delete env.NF_CONFIG;
+        const r = spawnSync(process.execPath, [join(root, "dist", "src", "cli", "main.js"), "run", script, "--no-journal", "--quiet", ...extra], { cwd: tmp, encoding: "utf8", env });
+        return JSON.parse(r.stdout) as { ok: boolean; result?: string; run?: { id: string }; error?: { code: string } };
+      };
+      const off = nf(example);
+      expect(off).toMatchObject({ ok: true, result: "SELECT query FROM pg_stat_activity WHERE pid = pg_backend_pid()" });
+      const flag = nf(example, ["--sql-commenter"]);
+      expect(flag.result).toBe(`SELECT query FROM pg_stat_activity WHERE pid = pg_backend_pid()\n/*nf_run='${flag.run!.id}',nf_ref='q2'*/`);
+      const config = nf(`${example}\ntraceTags: true\n`);
+      expect(config.result).toBe(`SELECT query FROM pg_stat_activity WHERE pid = pg_backend_pid()\n/*nf_run='${config.run!.id}',nf_ref='q2'*/`);
+      expect(nf(`${example}\ntraceTags: "yes"\n`)).toMatchObject({ ok: false, error: { code: "BAD_CONFIG" } });
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
   });
 
   it("keep a statement with a trailing semicolon and a trailing line comment one valid statement", async () => {
