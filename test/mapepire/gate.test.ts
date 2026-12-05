@@ -93,9 +93,9 @@ describe.skipIf(!kit || !jars)("phase 2 gate: the conformance kit on both engine
   type Report = { declared: number; reached: number; cases: { id: string; status: string; message?: string }[] };
   const conform = async (spec: ReturnType<typeof source>): Promise<Report> => {
     const { runConformance } = (await import(pathToFileURL(kitPath).href)) as {
-      runConformance(o: { connect: () => Promise<Adapter>; allowWritableReader?: boolean }): Promise<Report>;
+      runConformance(o: { connect: () => Promise<Adapter>; allowWritableReader?: boolean; allowUnsafeIdentity?: boolean }): Promise<Report>;
     };
-    return runConformance({ connect: spec.connect, allowWritableReader: spec.allowWritableReader });
+    return runConformance({ connect: spec.connect, allowWritableReader: spec.allowWritableReader, allowUnsafeIdentity: spec.allowUnsafeIdentity });
   };
   const failed = (r: Report) => JSON.stringify(r.cases.filter((c) => c.status === "fail"));
 

@@ -1,18 +1,16 @@
 // Custom connectors: the adapter kit's contract copy and its defineAdapter, loading a connector through
 // type: module, and the gate of phase 1's connector part: the SQLite example, packed and installed as a
 // package in a project outside the repository, answers the revenue script with the oracle's numbers.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AdapterDefinition, type DialectCard, defineAdapter } from "../../packages/adapter-kit/src/index.js";
 import type { Adapter } from "../../spec/adapter.js";
+import { cli, installSqliteExample, root } from "./packed.js";
 
-const root = fileURLToPath(new URL("../..", import.meta.url));
-const cli = join(root, "dist", "src", "cli", "main.js");
 const tmp = mkdtempSync(join(tmpdir(), "nf-connector-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
@@ -255,10 +253,7 @@ export default async function () {
 describe("type: module sources", () => {
   const dir = join(tmp, "paths");
   beforeAll(() => {
-    // Other files may have type errors while they are being edited; tsc still emits, so a failed build is tolerated.
-    try {
-      execFileSync("npm", ["run", "build"], { cwd: root, stdio: "ignore" });
-    } catch {}
+    // test/unit/build.ts built dist before this file started.
     mkdirSync(join(dir, "adapters"), { recursive: true });
     writeFileSync(join(dir, "package.json"), JSON.stringify({ type: "module" }));
     // A hand-written connector: no kit, a level of its choosing, and an error in the common shape.
@@ -317,7 +312,7 @@ export default async function connect(options) {
       const { exit, doc } = nf(tmp, "run", join(dir, "s.ts"), "--config", join(dir, `${pkg}.yaml`), "--no-journal", "--quiet");
       expect(doc.error).toBeUndefined();
       expect(exit).toBe(0);
-      expect(doc.sources[0].connector).toEqual({ package: pkg, version: "1.2.3" });
+      expect(doc.sources[0].connector).toEqual({ package: pkg, version: "1.2.3", level: "declared" });
     }
   });
 
@@ -368,23 +363,7 @@ export default async function connect(options) {
 describe("the SQLite example connector, installed as a package", () => {
   const project = join(tmp, "project");
   const packs = join(tmp, "packs");
-  beforeAll(() => {
-    try {
-      execFileSync("npm", ["run", "build"], { cwd: root, stdio: "ignore" });
-    } catch {}
-    mkdirSync(project, { recursive: true });
-    mkdirSync(packs, { recursive: true });
-    // npm pack builds the kit first (its prepack script).
-    const pack = (folder: string) => execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], { cwd: join(root, folder), encoding: "utf8" }).trim().split("\n").at(-1)!;
-    const kit = pack("packages/adapter-kit");
-    const connector = pack("examples/connectors/sqlite");
-    writeFileSync(join(project, "package.json"), JSON.stringify({ name: "nf-connector-gate", private: true }));
-    execFileSync("npm", ["install", "--offline", "--no-audit", "--no-fund", "--silent", join(packs, kit), join(packs, connector)], { cwd: project, stdio: "ignore" });
-    execFileSync(process.execPath, [join(root, "examples", "connectors", "sqlite", "seed.mjs"), join(project, "shop.db")], { stdio: "ignore" });
-    // The connector reports a file this process can write as an identity that may write.
-    chmodSync(join(project, "shop.db"), 0o444);
-    writeFileSync(join(project, "nf.yaml"), "sources:\n  shop:\n    type: module\n    module: nf-connector-sqlite\n    file: ./shop.db\n    readOnlyAccount: true\n");
-  }, 300_000);
+  beforeAll(() => installSqliteExample(project, packs), 300_000);
 
   it("returns the oracle's revenue numbers through the built CLI", () => {
     const { exit, doc } = nf(project, "run", join(root, "examples", "scripts", "revenue.ts"), "--args", '{"year":2025}', "--no-journal", "--quiet");

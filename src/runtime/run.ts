@@ -57,11 +57,16 @@ export interface RunOptions {
   progress?: (line: string) => void;
 }
 
-/** The package and version of a custom connector, which src/cli/connector.ts records on its adapter. */
-function connectorOf(adapter: Adapter): { connector?: { package: string | null; version: string | null } } {
-  const c = (adapter as { connector?: { package?: unknown; version?: unknown } }).connector;
+/** The package, version and proof of level of a custom connector, which src/cli/connector.ts records on its adapter. */
+function connectorOf(adapter: Adapter): { connector?: { package: string | null; version: string | null; level?: "proven" | "declared" } } {
+  const c = (adapter as { connector?: { package?: unknown; version?: unknown; level?: unknown } }).connector;
   if (!c) return {};
-  return { connector: { package: typeof c.package === "string" ? c.package : null, version: typeof c.version === "string" ? c.version : null } };
+  return {
+    connector: {
+      package: typeof c.package === "string" ? c.package : null, version: typeof c.version === "string" ? c.version : null,
+      ...(c.level === "proven" || c.level === "declared" ? { level: c.level } : {}),
+    },
+  };
 }
 
 /**
@@ -116,8 +121,11 @@ export interface Envelope {
     identity: { user: string; can_write: boolean }; read_only: string[];
     /** The identity the write path signed on as. Present only when a propose or apply ran on this source. */
     writer?: { user: string };
-    /** The custom connector that served this source: its package and version, both null for a connector named by a path. */
-    connector?: { package: string | null; version: string | null };
+    /**
+     * The custom connector that served this source: its package and version, both null for a connector named by a
+     * path, and whether the conformance kit proved its level or the card only declares it.
+     */
+    connector?: { package: string | null; version: string | null; level?: "proven" | "declared" };
     /** The qualified job name (number/user/name) that the source's reader signed on in, on Db2 for i. */
     job?: string;
   }[];
@@ -162,7 +170,7 @@ const CALL_CANCEL_GRACE_MS = 1000;
 export const CONTRACT_MAJOR = 1;
 
 /** Refuse an adapter whose contract version this runtime does not support. */
-function checkContract(source: string, contract: unknown): void {
+export function checkContract(source: string, contract: unknown): void {
   const supported = `nf supports contract ${CONTRACT_MAJOR}.x`;
   if (contract === undefined || contract === null || contract === "")
     throw new UsageError(`source ${source}: the adapter's card states no contract version, and ${supported}`, "ADAPTER_CONTRACT");
@@ -498,17 +506,22 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     });
 
     const call = async (c: Record<string, unknown>): Promise<unknown> => {
-      const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: string | null; label?: string; limit?: number };
+      const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown; limit?: number };
       const kind = String(c.kind);
       const sourceName = String(c.source);
       const ref = `q${evidence.length + 1}`;
-      const ev: EvidenceEntry = { ref, phase: options.phase ?? null, label: typeof options.label === "string" ? options.label : "", kind: KINDS.has(kind) ? kind : "sql", source: sourceName };
+      // Only a string reaches the evidence: a phase or label of another type is refused below.
+      const ev: EvidenceEntry = { ref, phase: typeof options.phase === "string" ? options.phase : null, label: typeof options.label === "string" ? options.label : "", kind: KINDS.has(kind) ? kind : "sql", source: sourceName };
       evidence.push(ev);
       let adapter: Adapter | undefined;
       let r: Rendered | undefined;
       let key = "";
       const t = performance.now();
       try {
+        if (options.phase !== undefined && options.phase !== null && typeof options.phase !== "string")
+          throw new UsageError(`.opts({ phase }): the phase is a string, not ${JSON.stringify(options.phase) ?? typeof options.phase}`, "BAD_ARGS");
+        if (options.label !== undefined && typeof options.label !== "string")
+          throw new UsageError(`.opts({ label }): the label is a string, not ${JSON.stringify(options.label) ?? typeof options.label}`, "BAD_ARGS");
         if (!KINDS.has(kind)) throw new UsageError(`unknown call ${JSON.stringify(kind)}`, "SCRIPT_BAD_STATEMENT");
         if (!cards.has(sourceName)) throw new UsageError(`source ${sourceName} is not configured`, "SCRIPT_BAD_STATEMENT");
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);

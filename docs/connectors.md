@@ -160,7 +160,38 @@ nf catalog --source warehouse
 
 The output shows your card, the identity and the tables of the default schema. A connector that cannot be found or loaded stops the command with `BAD_CONFIG`, and one whose `connect` throws stops it with `SIGN_ON_FAILED`.
 
+## Test it with the conformance suite
+
+The conformance suite tells you whether your connector really reaches the level its card states, and when it does not, which card field or function to fix. It runs against a database that holds the example shop, because it compares what your connector returns with figures it already knows.
+
+### Load the shop into your database
+
+Create the four tables of `DDL` in [examples/seed.mjs](../examples/seed.mjs) in a database of your engine, and insert the rows that its `generate()` function returns. [examples/connectors/sqlite/seed.mjs](../examples/connectors/sqlite/seed.mjs) does this for SQLite in about 30 lines, and you can adapt it to your driver. Use a database that holds nothing else: at level 2 the suite checks that the read path refuses writes, and at level 3 it changes two orders through your `transaction` and then sets them to the seed's statuses. The suite first reads a few rows to check that the database holds the shop, and stops with `NOT_SEEDED` before it writes anything when it does not.
+
+### Run the suite
+
+Point a source at that database, then run the suite against it:
+
+```bash
+nf adapter test warehouse
+```
+
+For the SQLite example, run `nf adapter test shop` in `~/shop-project`. The command prints a report and keeps a copy in `.nf/conformance/warehouse.json`, in the folder that holds `nf.yaml`. The report's `reached` is the level your connector reached, and the command exits 0 only when that is the level your card states. Each entry of `cases` has a `status` of `pass`, `fail` or `skipped`. A failed case names in `behind` the card field or function it tests, and its `message` says what came back and what the contract expected, for example:
+
+```json
+{
+  "id": "errors.common", "level": 1, "status": "fail", "behind": "execute (error codes)",
+  "message": "a statement naming a column that does not exist failed with \"OTHER\" (no such column: nf_no_such_column), and the contract's code is UNKNOWN_COLUMN"
+}
+```
+
+That failure means `mapError` should return `UNKNOWN_COLUMN` for the engine's error about a missing column. The suite skips the cases above your card's level, so a level 1 connector is not judged on `describe` or `cancel`. Fix the failures, or lower the level your card states, and run the suite again.
+
+### Prove the level in each run
+
+Once `nf adapter test` passes, every run on that source reports `"level": "proven"` in the envelope's `sources[].connector`. A run reports `"declared"` instead when the report is missing, when it names another package or version, and always for a connector loaded by path, so publish a new version of your connector and run the suite again before you rely on the proof.
+
 ## Next steps
 
-- [docs/reference.md](reference.md#nfyaml) lists the `nf.yaml` fields of a module source.
+- [docs/reference.md](reference.md#nfyaml) lists the `nf.yaml` fields of a module source, and [the conformance suite](reference.md#the-conformance-suite) lists every case and the fields of the report.
 - [docs/security.md](security.md#connectors) explains what a connector can do in the `nf` process, and what `readOnlyAccount` asserts.

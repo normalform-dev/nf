@@ -2,11 +2,13 @@
 //
 //   node bench/run.mjs [--estimate [N]] [--limit N] [--dataset bird|beaver|all] [--arms A,B,nf]
 //                      [--questions id,id] [--model m] [--effort e] [--max-turns N] [--concurrency N]
-//                      [--seed N] [--name name] [--transcripts]
+//                      [--seed N] [--name name] [--transcripts] [--resume] [--max-spend USD]
 //
 // It needs ANTHROPIC_API_KEY, the datasets that bench/fetch.mjs loads, and the build in dist/ for the nf arm.
 // Results go to bench/results/<name>.json and a summary table to stdout. bench/README.md describes the measures.
-import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+// Each finished question and arm is also appended to bench/data/runs/<name>.jsonl, so that --resume can
+// carry on after a crash without asking again what is already answered.
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -40,13 +42,15 @@ const { values: opt } = parseArgs({
     seed: { type: "string", default: "1" },
     name: { type: "string" },
     transcripts: { type: "boolean", default: false },
+    resume: { type: "boolean", default: false },
+    "max-spend": { type: "string" },
     help: { type: "boolean", default: false },
   },
   allowPositionals: false,
 });
 
 if (opt.help) {
-  process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 7).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+  process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 10).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exit(0);
 }
 
@@ -65,6 +69,8 @@ if (!PRICES[opt.model]) throw new Error(`--model ${opt.model}: bench/lib/prices.
 if (!["low", "medium", "high", "xhigh", "max"].includes(opt.effort)) throw new Error(`--effort ${opt.effort}: use low, medium, high, xhigh or max`);
 const maxTurns = int("max-turns", opt["max-turns"]);
 const concurrency = int("concurrency", opt.concurrency);
+const maxSpend = opt["max-spend"] === undefined ? Infinity : Number(opt["max-spend"]);
+if (!(maxSpend > 0)) throw new Error(`--max-spend ${opt["max-spend"]}: give a number of dollars above 0`);
 
 /** The questions of a dataset whose gold query ran and returned rows, from bench/data/<set>/questions.json. */
 function load(set) {
@@ -131,17 +137,78 @@ const gold = (q) => {
 };
 
 const say = (line) => process.stderr.write(line + "\n");
-const tasks = questions.flatMap((q) => arms.map((a) => ({ q, a })));
-say(`${tasks.length} runs: ${questions.length} questions × ${arms.length} arms, model ${opt.model}, effort ${opt.effort}`);
+
+// The progress file: a first line with the settings, then one line per finished question and arm. With
+// --resume, a question and arm already in it is not asked again, unless it ended in a harness or API error.
+// Every line's cost counts toward the spend, retried or not, because those tokens were paid for.
+const runsDir = join(HERE, "data", "runs");
+const progressFile = join(runsDir, `${name}.jsonl`);
+const settings = { model: opt.model, effort: opt.effort, max_turns: maxTurns, transcripts: opt.transcripts };
+const RETRY = new Set(["harness_error", "api_error"]);
+const records = [];
+let spent = 0;
+if (opt.resume && existsSync(progressFile)) {
+  const [head, ...lines] = readFileSync(progressFile, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  for (const k of Object.keys(settings))
+    if (head?.settings?.[k] !== settings[k]) throw new Error(`--resume: ${progressFile} was run with ${k} ${head?.settings?.[k]}, not ${settings[k]}`);
+  const wanted = new Set(questions.flatMap((q) => arms.map((a) => `${q.id}|${a}`)));
+  const kept = new Map();
+  for (const r of lines) {
+    spent += r.cost_usd;
+    if (!RETRY.has(r.stop) && wanted.has(`${r.id}|${r.arm}`)) kept.set(`${r.id}|${r.arm}`, r);
+  }
+  records.push(...kept.values());
+  say(`resuming ${progressFile}: ${records.length} runs done, $${spent.toFixed(2)} spent so far`);
+} else {
+  mkdirSync(runsDir, { recursive: true });
+  writeFileSync(progressFile, JSON.stringify({ settings, name, started: new Date().toISOString() }) + "\n");
+}
+const done = new Set(records.map((r) => `${r.id}|${r.arm}`));
+
+// A full run asks the questions in an order shuffled with the seed, each question's arms together, so
+// that a run stopped by --max-spend leaves a sample of both sets with every arm on the same questions.
+const order = [...questions];
+if (estimate === undefined && limit === undefined && !opt.questions) {
+  const random = rng(int("seed", opt.seed));
+  for (let k = order.length - 1; k > 0; k--) {
+    const j = Math.floor(random() * (k + 1));
+    [order[k], order[j]] = [order[j], order[k]];
+  }
+}
+const tasks = order.flatMap((q) => arms.map((a) => ({ q, a }))).filter((t) => !done.has(`${t.q.id}|${t.a}`));
+say(`${tasks.length} runs to go: ${questions.length} questions × ${arms.length} arms, model ${opt.model}, effort ${opt.effort}`);
 
 async function runTask({ q, a }) {
   const t0 = performance.now();
   const arm = await createArm(a, { pool: readers[q.dataset], database: q.database });
   try {
     const out = await solve({ client, model: opt.model, effort: opt.effort, maxTurns, arm, question: q, keepTranscript: opt.transcripts });
-    const g = await gold(q);
-    const s = out.answer ? score(out.answer, g, q.gold) : { correct: false, correctSet: false, ordered: null };
     const tokens = { ...out.usage, input: out.usage.uncached + out.usage.cacheWrite + out.usage.cacheRead };
+    const usd = cost(opt.model, out.usage);
+    let g;
+    try {
+      g = await gold(q);
+    } catch (e) {
+      // The tokens are spent whatever the scorer does, so the record keeps their cost. It also keeps the
+      // arm's counters, because summarize() takes the means of every record that has tokens.
+      return {
+        id: q.id,
+        dataset: q.dataset,
+        arm: a,
+        stop: "harness_error",
+        detail: `the gold query failed: ${e?.message ?? e}`,
+        correct: false,
+        correct_set: false,
+        turns: out.turns,
+        tokens,
+        statements: arm.stats.statements,
+        refused: arm.stats.refused,
+        errors: arm.stats.errors,
+        tool_calls: arm.stats.toolCalls,
+        cost_usd: usd,
+      };
+    }
+    const s = out.answer ? score(out.answer, g, q.gold) : { correct: false, correctSet: false, ordered: null };
     return {
       id: q.id,
       dataset: q.dataset,
@@ -160,7 +227,7 @@ async function runTask({ q, a }) {
       tool_calls: arm.stats.toolCalls,
       answer_rows: out.answer?.length ?? null,
       gold_rows: g.length,
-      cost_usd: cost(opt.model, out.usage),
+      cost_usd: usd,
       seconds: Math.round((performance.now() - t0) / 100) / 10,
       ...(out.transcript ? { transcript: out.transcript } : {}),
     };
@@ -169,18 +236,29 @@ async function runTask({ q, a }) {
   }
 }
 
-const records = [];
 let next = 0;
-let spent = 0;
+let stoppedBySpend = false;
+// The questions with at least one arm run or started. The spend limit stops only before a question that is
+// not among them, so that every question in the results has all its arms.
+const started = new Set(records.map((r) => r.id));
 async function worker() {
   while (next < tasks.length) {
+    // Checked before each run starts, so the runs already in flight, and the other arms of a question
+    // already started, can take the total a little past it.
+    if (spent >= maxSpend && !started.has(tasks[next].q.id)) {
+      if (!stoppedBySpend) say(`stopping: $${spent.toFixed(2)} spent reaches --max-spend ${maxSpend}`);
+      stoppedBySpend = true;
+      return;
+    }
     const t = tasks[next++];
+    started.add(t.q.id);
     let r;
     try {
       r = await runTask(t);
     } catch (e) {
       r = { id: t.q.id, dataset: t.q.dataset, arm: t.a, stop: "harness_error", detail: String(e?.message ?? e), correct: false, correct_set: false, turns: 0, tokens: null, cost_usd: 0 };
     }
+    appendFileSync(progressFile, JSON.stringify(r) + "\n");
     records.push(r);
     spent += r.cost_usd;
     say(`  ${r.id} ${r.arm}: ${r.correct ? "correct" : "wrong"} · ${r.stop} · ${r.turns} turns · $${r.cost_usd.toFixed(4)} · total $${spent.toFixed(2)}${r.detail ? ` · ${String(r.detail).slice(0, 160)}` : ""}`);
@@ -240,6 +318,7 @@ const doc = {
   summary_by_dataset: byArmDataset,
   ...(estimate !== undefined ? { projection } : {}),
   spent_usd: spent,
+  ...(stoppedBySpend ? { stopped: `max_spend: the run stopped at $${maxSpend} with ${records.length} of ${questions.length * arms.length} runs done` } : {}),
   results: records.sort((x, y) => (x.id < y.id ? -1 : x.id > y.id ? 1 : x.arm < y.arm ? -1 : 1)),
 };
 const outDir = join(HERE, "results");
