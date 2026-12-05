@@ -20,6 +20,7 @@
   },
   "include": [
     "src/**/*.ts",
+    "scripts/**/*.ts",
     "spec/adapter.d.ts",
     "test/unit/**/*.ts",
     "test/pg/**/*.ts",
