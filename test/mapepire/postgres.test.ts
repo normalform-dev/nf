@@ -2,9 +2,9 @@
 // compose container (npm run db:up). Every statement reads literals, generate_series or the system catalog, or
 // writes to a temporary table, so the tests neither depend on the seeded shop data nor change it.
 //
-// Build the server and fetch the drivers first: test/mapepire/build-server.sh. The tests are skipped when the
+// Build the server and fetch the drivers first: scripts/build-mapepire.sh. The tests are skipped when the
 // jar is missing.
-//   NF_MAPEPIRE_DIR   where build-server.sh put the jars; default .nf/mapepire
+//   NF_MAPEPIRE_DIR   where build-mapepire.sh put the jars; default .nf/mapepire
 //   NF_PGHOST, NF_PGPORT    default 127.0.0.1:54329
 import { existsSync } from "node:fs";
 import { join } from "node:path";
