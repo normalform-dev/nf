@@ -50,6 +50,8 @@ Every download is untrusted data. Each dataset gets its own directory under `ben
 
 The BIRD dump reaches `psql`, which loads it, only through the filter in [lib/dump.mjs](lib/dump.mjs). The filter passes only the statements a plain `pg_dump` of tables writes, and the `COPY` data that follows a `COPY` statement, and any other statement stops the load. Because `psql` runs a line that starts with a backslash as a meta-command, such as `\!`, which runs a shell command, the filter must agree with `psql` about where each statement and each block of `COPY` data ends. It therefore refuses a statement that `psql` could read differently: one that holds a backslash anywhere, a `$`, a comment or a `psql` variable outside quotes, a quote or a parenthesis that is still open at its last `;`, or a `;` before its end. [test/unit/bench.test.ts](../test/unit/bench.test.ts) holds the dumps that once got past an earlier version of the filter. The BEAVER file is opened read-only with `node:sqlite`, and `fetch.mjs` writes the SQL that loads it. Both loads run as `bench_owner`, a role with no password and no privilege outside its own databases, into the databases `bird` and `beaver` in the compose container, never into `shop`.
 
+A load into a server named by `NF_BENCH_PG_URL`, such as the host server described below, does not use `psql`, because the machine may have none. `fetch.mjs` sends the same filtered text over a `pg` connection instead: it splits the statements at the ends the filter's own lexer finds, sends each one in the extended protocol, which takes one statement per message, and streams the data of each `COPY` through the `COPY` protocol of `pg-copy-streams`. That package sends the `COPY` statement itself as a simple query, which could hold more than one statement, but the lexer has already checked that its only `;` is its last character. No `psql` reads the text, so no line can run as a meta-command, and the filter still refuses every statement a plain `pg_dump` of tables would not write. The connection signs on as `bench_owner`, which a server with password sign-on cannot accept without a password, so `fetch.mjs` gives the role a random password for the load and removes it again when the load ends, whether or not it succeeds.
+
 ## Set up
 
 Start the compose container and build `nf`, which the `nf` arm drives:
@@ -71,6 +73,23 @@ node bench/fetch.mjs --bird-dbs superhero,toxicology,student_club,thrombosis_pre
 ```
 
 `--only bird` or `--only beaver` works on one set, and `--steps download,load,check` chooses the steps. The check writes `bench/data/<set>/questions.json`, with each gold query's outcome, and prints how many questions are usable.
+
+### A server on this machine's disk
+
+When the container's disk is too small for the full load, run the benchmark's PostgreSQL on this machine instead. `bench/pg.mjs` starts a PostgreSQL 17 server from the binaries of the `embedded-postgres` package, with its data directory in `bench/data/pg`, which git ignores, and its log in `bench/data/pg.log`:
+
+```bash
+export "$(node bench/pg.mjs start)"     # start prints NF_BENCH_PG_URL=postgres://postgres:<password>@127.0.0.1:54339
+node bench/fetch.mjs
+npm run bench
+node bench/pg.mjs stop
+```
+
+The first `start` creates the data directory, with UTF-8 text and ICU's `en-US` collation, which sorts text much as the container's `en_US.utf8` does. The server listens on 127.0.0.1 only, at port 54339 unless `--port` says otherwise, has no Unix socket, and asks every role for a password. The admin role, `postgres`, is a superuser of a server that runs as your own OS user, so anyone who signs on as it can run shell commands and read files as you through `COPY ... PROGRAM` and `pg_read_file`. Its password therefore cannot be a fixed value like the container's, whose superuser reaches only the inside of the container: the first `start` makes a random password and keeps it in `bench/data/pg.password`, which only your OS user can read. Every `start` prints the URL with that password and with the port the server actually listens on, even when the server already runs, so `export "$(node bench/pg.mjs start)"` sets `NF_BENCH_PG_URL` again in a new shell. A data directory created by an earlier version of `pg.mjs`, which gave every server the password `nf-admin-dev`, gets a random password on its next `start`. `pg_ctl` runs the server in the background, so it keeps running after `start` returns until `stop` shuts it down; `stop` keeps the data directory, so a later `start` brings the loaded databases back. `node bench/pg.mjs status` says whether it runs.
+
+`NF_BENCH_PG_URL` holds the admin connection of the server to use, without a database. When it is set, `fetch.mjs` creates the roles and databases on that server, loads them over a connection as described under [Untrusted data](#untrusted-data), and checks the free space of the disk that holds the server's data directory, which must therefore be on this machine. `run.mjs` and every arm, `nf` included, then read from that server as `bench_reader`. Without it, everything uses the compose container on port 54329, as before.
+
+The host server exists because, on 5 December 2026, the disk of the container's virtual machine had about 800 MB free, and the space it lacked was held by other projects' images and volumes, which this project must not remove. Making the virtual machine's disk larger would have changed a machine that other projects share, and a second container would have used the same full disk, so a server on the host's own disk, which had 57 GB free, was the smallest change that left everything else alone.
 
 ## Run the harness
 
@@ -101,9 +120,17 @@ npm run bench
 | `--concurrency N` | Questions in flight at once (default 4) |
 | `--name` | The results file's name, in place of `baseline-<date>` |
 | `--transcripts` | Keep every conversation in the results file |
+| `--resume` | Carry on with the run of the same name from its progress file, described below |
+| `--max-spend USD` | Start no new question once the run has spent this many dollars |
+
+A full run, without `--estimate`, `--limit` or `--questions`, asks the questions in an order shuffled with `--seed`, and runs every arm of a question one after another. The spend limit stops the run only before a question that no arm has started, and a question once started runs all its arms, so a run that `--max-spend` stops early leaves a sample from both sets in which every arm answered the same questions. The runs in flight and the remaining arms of the questions already started can therefore take the total a little past the limit; with the default concurrency that is a few cents.
+
+Each finished question and arm is appended to the progress file `bench/data/runs/<name>.jsonl` as soon as it ends. After a crash, run the same command with `--resume`, and with `--name` if the first run took its name from the date: the harness reads the file, asks only the questions and arms that are missing or that ended in a harness or API error, and counts the cost of every line in the file, retried ones included, in the spend. It refuses to resume a file made with another model, effort, turn limit or `--transcripts` setting. A question that was in flight when the process died is asked again, and the tokens it had used are not counted. A run without `--resume` starts its progress file afresh, so leave the flag out only when the earlier progress should be thrown away.
 
 A question ends when the model calls `submit_answer`, when it stops twice without calling a tool (the harness reminds it once to submit), when it reaches the turn limit, or when the model refuses. The results file records which, under `stop`. A refused request counts as a wrong answer: the harness does not turn on the API's fallback to another model, because a second model would mix two models' results.
 
 ## Last estimate
 
-On 2026-12-05, with Claude Sonnet 5.5 at effort `medium`, an estimate of three questions per arm (seed 7) on the partial load above projected a full run of all 500 BIRD questions and all 121 BEAVER questions at about $38 for the three arms: $8.37 for A, $7.79 for B and $22.23 for `nf`. An earlier estimate of two questions per arm, made before the harness cached the instructions across questions, projected $49. Most of the `nf` arm's extra cost is input: its instructions include the script API, and its catalog and envelopes are longer than the rows that arms A and B return. With three questions the projection is rough. It was also measured before arm A's row cap rose from 1,000 to 10,000 and before the fixes of the review of pull request #7 (the read-only transaction around each statement of arms A and B, the `nf` arm's lifted budgets and the cap on a scored answer), so run a larger estimate before a full run.
+On 2026-12-05, with Claude Sonnet 5.5 at effort `medium`, an estimate of three questions per arm (seed 1) on the full load in the host server projected a run of the 581 usable questions (all 500 of BIRD's and 81 of BEAVER's 121) at $46.43 for the three arms: $7.26 for A, $7.01 for B and $32.16 for `nf`. It spent $0.25. The full run that followed cost $34.04, about a quarter less than projected, because the three sampled `nf` questions happened to cost twice the arm's mean; [results/README.md](results/README.md) records that run. With three questions a projection is rough, so set `--max-spend` on a full run rather than trusting the estimate alone.
+
+An earlier estimate on the same day, of three questions per arm (seed 7) on the partial load above, projected a full run of all 500 BIRD questions and all 121 BEAVER questions at about $38 for the three arms: $8.37 for A, $7.79 for B and $22.23 for `nf`. An earlier estimate of two questions per arm, made before the harness cached the instructions across questions, projected $49. Most of the `nf` arm's extra cost is input: its instructions include the script API, and its catalog and envelopes are longer than the rows that arms A and B return.

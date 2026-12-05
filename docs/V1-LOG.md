@@ -80,11 +80,11 @@ These rules hold throughout: the repositories stay private, nothing is published
 
 ### Phase 1: the baseline benchmark's estimate (PR #7)
 
-**What changed.** The harness in `bench/` drives one model through arms A, B and `nf` on BIRD Mini-Dev and BEAVER `dw`. The full run and its results file have not happened yet, so the benchmark part of the phase 1 gate is still open.
+**What changed.** The harness in `bench/` drives one model through arms A, B and `nf` on BIRD Mini-Dev and BEAVER `dw`. When PR #7 merged, the full run and its results file had not happened yet; PR #13, logged below, made them.
 
 **Estimate.** On 2026-12-05, with Claude Sonnet 5.5 at effort `medium`, `node bench/run.mjs --estimate 3 --seed 7` ran three questions per arm on a partial load (seven of BIRD's eleven databases and the `dw` tables under 2 MB). It projected about $38 for a full run of all 621 questions through the three arms: $8.37 for A, $7.79 for B and $22.23 for `nf`. The pull request reports about $0.33 spent on its smoke tests. The estimate was measured before arm A's row cap rose from 1,000 to 10,000 rows and before the review fixes of PR #7, which run each statement of arms A and B in a rolled-back read-only transaction, lift `nf`'s row and result-size budgets in the `nf` arm, and score at most 10,000 rows of an answer in every arm, so a larger estimate comes before the full run.
 
-**Still to do.** The full load needs about 5 GB on the compose container's disk, which had about 495 MB free. The actual spend and `bench/results/baseline-<date>.json` go here and into the repository after the full run, whatever it shows.
+**Deferred at the time.** The full load needs about 5 GB on the compose container's disk, which had about 495 MB free, so the full run waited for the host server of PR #13.
 
 ### Phase 1 wave 1: runtime (PR #6), schemas (PR #5) and custom connectors (PR #8)
 
@@ -111,3 +111,27 @@ These rules hold throughout: the repositories stay private, nothing is published
 `docs/design/phase2.md` fixes the decisions behind the `mapepire` adapter and Db2 for i: one adapter with engine profiles as data, a second client for the writer, the adapter's own deadline, three read-only layers on Db2 for i (the user profile's authority, jt400's `access=read call`, and the guard with the `QSYS2` services that have effects), ISO date formats, the `NFSCRATCH` library for all IBM i work, and `spec/envelope.schema.json` as the one shared schema.
 
 - *The `ibmi run` schema was not available.* The design asks for the envelope schema and `ibmi run`'s result schema to become one. The `ibmi run` handoff is in a repository that is not checked out on this machine, so Normal Form's schema becomes the shared one from this side, with engine-only fields optional.
+
+### Phase 1: the baseline benchmark run (PR #13)
+
+**What changed.** `bench/pg.mjs` runs the benchmark's PostgreSQL 17 on the host disk, because the compose container's disk was full, and `fetch.mjs` loads into it over a `pg` connection, because neither the host nor `embedded-postgres` has `psql`. `run.mjs` gained `--resume` and `--max-spend`. The first full run is committed as `bench/results/baseline-2026-12-05.json`, with its estimate beside it, so the benchmark item of the phase 1 gate is met once this pull request merges. `bench/results/README.md` has the per-set table and the reading of the results.
+
+**Results.** On 2026-12-05, Claude Sonnet 5.5 at effort `medium`, with at most 20 turns, answered 581 questions in each arm: all 500 of BIRD Mini-Dev's and the 81 of BEAVER `dw`'s 121 whose gold query runs in PostgreSQL. Every run answered except one in arm A that reached the turn limit, and none ended in a harness or API error.
+
+| Arm | Correct | Correct (as a set) | Turns | Input tokens | Output tokens | Statements | Refused | Cost |
+|---|---|---|---|---|---|---|---|---|
+| A | 66.4% | 70.7% | 4.0 | 14,658 | 601 | 3.3 | 0 | $9.04 |
+| B | 62.0% | 64.7% | 3.8 | 14,754 | 629 | 3.5 | 0 | $9.60 |
+| `nf` | 69.4% | 72.5% | 4.2 | 40,569 | 732 | 6.9 | 0 | $15.40 |
+
+`nf` was the most accurate arm on both sets, but it read about 2.8 times arm A's input tokens and sent about twice the statements, so this baseline does not support the "fewer turns and tokens" half of the claim. Every arm scored under 10% on BEAVER, and nobody has yet looked into why.
+
+**Spend.** `node bench/run.mjs --estimate 3` on the full load projected $46.43 for the usable questions ($7.26 for A, $7.01 for B and $32.16 for `nf`) and spent $0.25. The full run spent $34.04, so the two cost $34.29 by the harness's own count. The estimate overshot because its three `nf` questions cost about twice that arm's mean.
+
+**Decisions.**
+
+- *The host server's superuser has a random password, kept in `bench/data/pg.password` with mode 600.* A review showed that the first version's fixed password let any local process that reaches 127.0.0.1 sign on as superuser and run shell commands as the developer through `COPY ... PROGRAM`, which in the container stays inside the container. A data directory made with the fixed password gets a random one on its next `start`; stopping with instructions to rotate by hand was rejected because it leaves the step to be forgotten.
+- *A `--max-spend` stop falls only between questions.* The limit is checked only before a question that no arm has started, so the results never hold a question for some arms only. Documenting that the last question may lack arms was rejected, because the balanced sample was the reason the run keeps each question's arms together.
+- *A gold query that fails after the model answered keeps the arm's counters in its record*, because the summary's means of statements and refusals take every record with tokens, and one record without them turned those means into `NaN`.
+
+**Deferred.** Unit tests for the connection loader in `fetch.mjs`, and a look at BEAVER's low scores, for example whether moving its gold queries from MySQL to PostgreSQL made some gold answers wrong.

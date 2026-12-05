@@ -2,12 +2,21 @@
 // benchmark's tables, and runOne gives each statement of arms A and B its own read-only transaction. The
 // admin connection is used only by fetch.mjs to create the databases and the roles. The passwords are
 // fixed development values of the compose container.
+//
+// The server is the compose container on port 54329 unless NF_BENCH_PG_URL names another one, such as the
+// host server that bench/pg.mjs runs, with the URL of its admin connection: postgres://postgres:<password>@127.0.0.1:54339.
+// Every connection of fetch.mjs and run.mjs, the nf arm's included, then goes to that server.
 import pg from "pg";
 import Cursor from "pg-cursor";
 
-export const HOST = process.env.NF_PGHOST ?? "127.0.0.1";
-export const PORT = Number(process.env.NF_PGPORT ?? "54329");
-export const ADMIN_URL = `postgres://postgres:nf-admin-dev@${HOST}:${PORT}`;
+const SERVER = process.env.NF_BENCH_PG_URL ? new URL(process.env.NF_BENCH_PG_URL) : null;
+if (SERVER && (!/^postgres(ql)?:$/.test(SERVER.protocol) || !SERVER.port || (SERVER.pathname && SERVER.pathname !== "/")))
+  throw new Error("NF_BENCH_PG_URL: give the admin connection as postgres://user:password@host:port, with a port and no database");
+/** True when NF_BENCH_PG_URL names the server, so that fetch.mjs loads over a connection and not through psql in the container. */
+export const URL_SERVER = Boolean(SERVER);
+export const HOST = SERVER ? SERVER.hostname : (process.env.NF_PGHOST ?? "127.0.0.1");
+export const PORT = SERVER ? Number(SERVER.port) : Number(process.env.NF_PGPORT ?? "54329");
+export const ADMIN_URL = SERVER ? `${SERVER.protocol}//${SERVER.username}:${SERVER.password}@${SERVER.host}` : `postgres://postgres:nf-admin-dev@${HOST}:${PORT}`;
 export const READER = { user: "bench_reader", password: process.env.NF_BENCH_READER_PASSWORD ?? "bench-reader-dev" };
 /** The databases the datasets load into. Never shop. */
 export const DATABASES = { bird: "bird", beaver: "beaver" };
