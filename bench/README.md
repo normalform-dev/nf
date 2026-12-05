@@ -50,6 +50,8 @@ Every download is untrusted data. Each dataset gets its own directory under `ben
 
 The BIRD dump reaches `psql`, which loads it, only through the filter in [lib/dump.mjs](lib/dump.mjs). The filter passes only the statements a plain `pg_dump` of tables writes, and the `COPY` data that follows a `COPY` statement, and any other statement stops the load. Because `psql` runs a line that starts with a backslash as a meta-command, such as `\!`, which runs a shell command, the filter must agree with `psql` about where each statement and each block of `COPY` data ends. It therefore refuses a statement that `psql` could read differently: one that holds a backslash anywhere, a `$`, a comment or a `psql` variable outside quotes, a quote or a parenthesis that is still open at its last `;`, or a `;` before its end. [test/unit/bench.test.ts](../test/unit/bench.test.ts) holds the dumps that once got past an earlier version of the filter. The BEAVER file is opened read-only with `node:sqlite`, and `fetch.mjs` writes the SQL that loads it. Both loads run as `bench_owner`, a role with no password and no privilege outside its own databases, into the databases `bird` and `beaver` in the compose container, never into `shop`.
 
+A load into a server named by `NF_BENCH_PG_URL`, such as the host server described below, does not use `psql`, because the machine may have none. `fetch.mjs` sends the same filtered text over a `pg` connection instead: it splits the statements at the ends the filter's own lexer finds, sends each one in the extended protocol, which takes one statement per message, and streams the data of each `COPY` through the `COPY` protocol of `pg-copy-streams`. No `psql` reads the text, so no line can run as a meta-command, and the filter still refuses every statement a plain `pg_dump` of tables would not write. The connection signs on as `bench_owner`, which a server with password sign-on cannot accept without a password, so `fetch.mjs` gives the role a random password for the load and removes it again when the load ends, whether or not it succeeds.
+
 ## Set up
 
 Start the compose container and build `nf`, which the `nf` arm drives:
@@ -71,6 +73,24 @@ node bench/fetch.mjs --bird-dbs superhero,toxicology,student_club,thrombosis_pre
 ```
 
 `--only bird` or `--only beaver` works on one set, and `--steps download,load,check` chooses the steps. The check writes `bench/data/<set>/questions.json`, with each gold query's outcome, and prints how many questions are usable.
+
+### A server on this machine's disk
+
+When the container's disk is too small for the full load, run the benchmark's PostgreSQL on this machine instead. `bench/pg.mjs` starts a PostgreSQL 17 server from the binaries of the `embedded-postgres` package, with its data directory in `bench/data/pg`, which git ignores, and its log in `bench/data/pg.log`:
+
+```bash
+node bench/pg.mjs start     # prints NF_BENCH_PG_URL=postgres://postgres:nf-admin-dev@127.0.0.1:54339
+export NF_BENCH_PG_URL=postgres://postgres:nf-admin-dev@127.0.0.1:54339
+node bench/fetch.mjs
+npm run bench
+node bench/pg.mjs stop
+```
+
+The first `start` creates the data directory, with UTF-8 text and ICU's `en-US` collation, which sorts text much as the container's `en_US.utf8` does. The server listens on 127.0.0.1 only, at port 54339 unless `--port` says otherwise, has no Unix socket, and asks every role for a password. Its admin password, like the container's, is a fixed development value. `pg_ctl` runs the server in the background, so it keeps running after `start` returns until `stop` shuts it down; `stop` keeps the data directory, so a later `start` brings the loaded databases back. `node bench/pg.mjs status` says whether it runs.
+
+`NF_BENCH_PG_URL` holds the admin connection of the server to use, without a database. When it is set, `fetch.mjs` creates the roles and databases on that server, loads them over a connection as described under [Untrusted data](#untrusted-data), and checks the free space of the disk that holds the server's data directory, which must therefore be on this machine. `run.mjs` and every arm, `nf` included, then read from that server as `bench_reader`. Without it, everything uses the compose container on port 54329, as before.
+
+The host server exists because, on 5 December 2026, the disk of the container's virtual machine had about 800 MB free, and the space it lacked was held by other projects' images and volumes, which this project must not remove. Making the virtual machine's disk larger would have changed a machine that other projects share, and a second container would have used the same full disk, so a server on the host's own disk, which had 57 GB free, was the smallest change that left everything else alone.
 
 ## Run the harness
 
@@ -101,6 +121,12 @@ npm run bench
 | `--concurrency N` | Questions in flight at once (default 4) |
 | `--name` | The results file's name, in place of `baseline-<date>` |
 | `--transcripts` | Keep every conversation in the results file |
+| `--resume` | Carry on with the run of the same name from its progress file, described below |
+| `--max-spend USD` | Start no new question once the run has spent this many dollars |
+
+A full run, without `--estimate`, `--limit` or `--questions`, asks the questions in an order shuffled with `--seed`, and runs every arm of a question one after another. A run that `--max-spend` stops early therefore leaves a sample from both sets in which every arm answered the same questions. The check of the spend comes before each question and arm starts, so the runs already in flight can take the total a little past the limit; with the default concurrency that is a few cents.
+
+Each finished question and arm is appended to the progress file `bench/data/runs/<name>.jsonl` as soon as it ends. After a crash, run the same command with `--resume`, and with `--name` if the first run took its name from the date: the harness reads the file, asks only the questions and arms that are missing or that ended in a harness or API error, and counts the cost of every line in the file, retried ones included, in the spend. It refuses to resume a file made with another model, effort, turn limit or `--transcripts` setting. A question that was in flight when the process died is asked again, and the tokens it had used are not counted. A run without `--resume` starts its progress file afresh, so leave the flag out only when the earlier progress should be thrown away.
 
 A question ends when the model calls `submit_answer`, when it stops twice without calling a tool (the harness reminds it once to submit), when it reaches the turn limit, or when the model refuses. The results file records which, under `stop`. A refused request counts as a wrong answer: the harness does not turn on the API's fallback to another model, because a second model would mix two models' results.
 

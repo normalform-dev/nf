@@ -4,9 +4,11 @@
 //   node bench/fetch.mjs [--only bird|beaver] [--steps download,load,check]
 //                        [--bird-dbs california_schools,formula_1,...] [--beaver-max-mb 5]
 //
-// A full load needs about 4 GB free in the container. On a smaller disk, --bird-dbs loads only some of
+// A full load needs about 5 GB free in the container. On a smaller disk, --bird-dbs loads only some of
 // BIRD's eleven databases, and --beaver-max-mb copies the rows of only the dw tables below that size (the
 // others are created empty). The check marks the questions those leave without their data as unusable.
+// With NF_BENCH_PG_URL, everything goes to that server instead, such as the one bench/pg.mjs runs on this
+// machine's disk, and the load goes over a pg connection, because the machine may have no psql.
 //
 // The downloads are untrusted data. Each dataset gets its own directory, nothing in them is executed, and
 // the SQL that reaches PostgreSQL is either the pinned pg_dump, after the filter in lib/dump.mjs, or SQL
@@ -14,15 +16,16 @@
 // outside its own databases, into the databases bird and beaver, never into shop.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statfsSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import { ADMIN_URL, DATABASES, READER, readerPool, runOne } from "./lib/db.mjs";
-import { filterDump, tableOf } from "./lib/dump.mjs";
+import copyStreams from "pg-copy-streams";
+import { ADMIN_URL, DATABASES, HOST, PORT, READER, URL_SERVER, readerPool, runOne } from "./lib/db.mjs";
+import { filterDump, lex, tableOf } from "./lib/dump.mjs";
 import { extractEntry, listZip } from "./lib/remote-zip.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -81,7 +84,9 @@ async function download(url, dest) {
   mkdirSync(dirname(dest), { recursive: true });
   const res = await fetch(url, { redirect: "follow" });
   if (!res.ok || !res.body) throw new Error(`${url}: HTTP ${res.status}`);
-  const expected = Number(res.headers.get("content-length") ?? NaN);
+  // fetch decodes a gzip or other Content-Encoding, and Content-Length then counts the encoded bytes, so the length is checked only without one.
+  const encoded = (res.headers.get("content-encoding") ?? "identity") !== "identity";
+  const expected = encoded ? NaN : Number(res.headers.get("content-length") ?? NaN);
   const part = dest + ".part";
   await pipeline(Readable.fromWeb(res.body), createWriteStream(part));
   const got = statSync(part).size;
@@ -156,20 +161,35 @@ function container() {
   throw new Error("no container publishes port 54329: start it with npm run db:up, or pass --container");
 }
 
+/** The free bytes on the disk of the server's data directory, which must be on this machine. */
+async function serverFree() {
+  const dir = await admin("postgres", async (c) => (await c.query("SELECT current_setting('data_directory') AS d")).rows[0].d);
+  try {
+    const fs = statfsSync(dir);
+    return fs.bavail * fs.bsize;
+  } catch (e) {
+    throw new Error(`cannot check the free space of the server's data directory ${dir}, which must be on this machine: ${e.message}`);
+  }
+}
+
 /**
- * Refuse a load that would leave the container's disk with less than --headroom-mb (default 1 GB) free. The volume is shared with
- * every other database in the container, and a full disk stops them all.
+ * Refuse a load that would leave the server's disk with less than --headroom-mb (default 1 GB) free. The disk is shared with
+ * every other database on the server, and a full disk stops them all.
  */
-function ensureSpace(sourceBytes) {
-  const { tool, name } = container();
-  const out = execFileSync(tool, ["exec", name, "df", "-B1", "--output=avail", "/var/lib/postgresql/data"], { encoding: "utf8" });
-  const free = Number(out.trim().split("\n").pop());
+async function ensureSpace(sourceBytes) {
+  let free;
+  if (URL_SERVER) free = await serverFree();
+  else {
+    const { tool, name } = container();
+    const out = execFileSync(tool, ["exec", name, "df", "-B1", "--output=avail", "/var/lib/postgresql/data"], { encoding: "utf8" });
+    free = Number(out.trim().split("\n").pop());
+  }
   // A table takes about one and a half times its text in the dump, once its indexes are built.
   const headroom = Number(opt["headroom-mb"]) * 1024 ** 2;
   const need = Math.round(sourceBytes * 1.5) + headroom;
   const gb = (b) => (b / 1024 ** 3).toFixed(2) + " GB";
   if (!(free >= need))
-    throw new Error(`the container has ${gb(free)} free, and this load needs about ${gb(need)}, ${gb(headroom)} of it headroom. Free space, or load less with --bird-dbs or --beaver-max-mb`);
+    throw new Error(`the server's disk has ${gb(free)} free, and this load needs about ${gb(need)}, ${gb(headroom)} of it headroom. Free space, or load less with --bird-dbs or --beaver-max-mb`);
 }
 
 async function admin(db, fn) {
@@ -185,7 +205,8 @@ async function admin(db, fn) {
 /** Create the two roles, if they are missing, and an empty database owned by bench_owner. */
 async function freshDatabase(db) {
   await admin("postgres", async (c) => {
-    // bench_owner has no password, so it can sign on only from inside the container, where psql runs.
+    // bench_owner has no password, so it can sign on only from inside the container, where psql runs, or
+    // during a load over a connection, which gives it a password for that load alone.
     for (const [role, login] of [["bench_owner", "LOGIN"], [READER.user, `LOGIN PASSWORD '${READER.password.replace(/'/g, "''")}'`]]) {
       const exists = (await c.query("SELECT 1 FROM pg_roles WHERE rolname = $1", [role])).rowCount;
       if (!exists) await c.query(`CREATE ROLE ${role} ${login} NOSUPERUSER NOCREATEDB NOCREATEROLE`);
@@ -208,10 +229,87 @@ async function finishDatabase(db) {
   });
 }
 
+/** The lines of a stream of text chunks, split at \n only. The text must end with a line end. */
+async function* splitLines(chunks) {
+  let rest = "";
+  for await (const chunk of chunks) {
+    const parts = (rest + chunk).split("\n");
+    rest = parts.pop();
+    yield* parts;
+  }
+  if (rest) throw new Error("the SQL to load ends inside a line");
+}
+
+/**
+ * Run SQL text of the form psql reads over a pg connection: each statement on its own, and the data after
+ * a COPY ... FROM stdin through the COPY protocol up to its \. line, which is not sent. Statements are
+ * split where lex() says they end, the rule the dump filter uses, and each goes in the extended protocol,
+ * which takes one statement per message, so a statement split wrongly fails instead of running as two.
+ * No psql reads the text, so no line can run as a meta-command.
+ */
+async function runSql(client, source) {
+  const lines = splitLines(source)[Symbol.asyncIterator]();
+  // The data lines of one COPY block, in chunks of about 64 kB.
+  async function* copyData() {
+    let buf = "";
+    for (;;) {
+      const { value, done } = await lines.next();
+      if (done) throw new Error("the SQL to load ends inside COPY data");
+      if (value === "\\.") break;
+      buf += value + "\n";
+      if (buf.length > 1 << 16) {
+        yield buf;
+        buf = "";
+      }
+    }
+    if (buf) yield buf;
+  }
+  let stmt = [];
+  for (;;) {
+    const { value: line, done } = await lines.next();
+    if (done) break;
+    if (!stmt.length && line === "") continue;
+    stmt.push(line);
+    const text = stmt.join("\n");
+    const scan = lex(text);
+    if (scan.error) throw new Error(`the SQL to load holds ${scan.error}: ${text.slice(0, 200)}`);
+    if (scan.open) continue;
+    stmt = [];
+    if (/^COPY [^;]* FROM stdin;$/s.test(text)) await pipeline(Readable.from(copyData()), client.query(copyStreams.from(text.slice(0, -1))));
+    else await client.query({ text, queryMode: "extended" });
+  }
+  if (stmt.length) throw new Error("the SQL to load ends inside a statement");
+}
+
+/**
+ * Load over a connection as bench_owner, for a server named by NF_BENCH_PG_URL. bench_owner has no
+ * password at rest, so it gets a random one for the load and loses it again afterwards, whatever happens.
+ */
+async function loadOverConnection(db, source) {
+  const password = randomBytes(24).toString("hex");
+  await admin("postgres", (c) => c.query(`ALTER ROLE bench_owner PASSWORD '${password}'`));
+  try {
+    const c = new pg.Client({ host: HOST, port: PORT, database: db, user: "bench_owner", password, application_name: "nf-bench-load" });
+    await c.connect();
+    try {
+      await runSql(c, source);
+    } finally {
+      await c.end().catch(() => {});
+    }
+  } finally {
+    await admin("postgres", (c) => c.query("ALTER ROLE bench_owner PASSWORD NULL"));
+  }
+}
+
 /** Load a database, and drop it again when the load fails, so that a half-loaded copy holds no disk. */
 async function load(db, source) {
   await freshDatabase(db);
   try {
+    if (URL_SERVER) {
+      await loadOverConnection(db, source);
+      await finishDatabase(db);
+      return;
+    }
     const { tool, name } = container();
     const child = spawn(tool, ["exec", "-i", name, "psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "bench_owner", "-d", db], {
       stdio: ["pipe", "ignore", "pipe"],
@@ -278,7 +376,7 @@ async function loadBird() {
   const keep = dbs.length === all.length ? undefined : new Set(dbs.flatMap((d) => tables[d]));
   const dump = await birdFile("minidev/MINIDEV_postgresql/BIRD_dev.sql");
   say(`loading BIRD (${dbs.length} of ${all.length} databases) into ${DATABASES.bird}`);
-  ensureSpace(keep ? await dumpBytes(dump, keep) : statSync(dump).size);
+  await ensureSpace(keep ? await dumpBytes(dump, keep) : statSync(dump).size);
   await load(DATABASES.bird, filterDump(linesOf(dump), keep));
   writeFileSync(join(BIRD.dir, "loaded.json"), JSON.stringify({ databases: dbs }));
 }
@@ -351,7 +449,7 @@ async function loadBeaver() {
     const max = opt["beaver-max-mb"] === undefined ? Infinity : Number(opt["beaver-max-mb"]) * 1e6;
     const empty = new Set(Object.keys(sizes).filter((t) => sizes[t] > max));
     say(`loading BEAVER dw into ${DATABASES.beaver}${empty.size ? `, ${empty.size} of ${Object.keys(sizes).length} tables without their rows` : ""}`);
-    ensureSpace(Object.entries(sizes).reduce((n, [t, b]) => n + (empty.has(t) ? 0 : b), 0));
+    await ensureSpace(Object.entries(sizes).reduce((n, [t, b]) => n + (empty.has(t) ? 0 : b), 0));
     await load(DATABASES.beaver, beaverSql(src, empty));
     writeFileSync(join(BEAVER.dir, "loaded.json"), JSON.stringify({ emptyTables: [...empty].sort() }));
   } finally {
