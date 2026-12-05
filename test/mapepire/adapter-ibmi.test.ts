@@ -96,6 +96,7 @@ describe.skipIf(!enabled)("the mapepire adapter on Db2 for i through jt400", () 
     // A CALL, plain or as a JDBC escape, is refused before it is sent, in every mode. The procedure does not exist.
     expect(await failure(a.execute(`CALL ${library}.NF_NO_SUCH_PROC()`, [], opts()))).toMatchObject({ code: "READ_ONLY" });
     expect(await failure(a.execute(`{call ${library}.NF_NO_SUCH_PROC()}`, [], opts()))).toMatchObject({ code: "SYNTAX" });
+    expect(await failure(a.execute(`? = CALL ${library}.NF_NO_SUCH_PROC()`, [], opts()))).toMatchObject({ code: "SYNTAX" });
     expect(await failure(a.execute("DECLARE GLOBAL TEMPORARY TABLE session.nf_x (x INT)", [], opts()))).toMatchObject({ code: "READ_ONLY" });
     // jt400 passes a data-change table reference as a query; commitment control on the read path refuses it.
     expect(await failure(a.execute("SELECT * FROM FINAL TABLE (INSERT INTO regions VALUES (99, 'x'))", [], opts()))).toMatchObject({ code: "READ_ONLY" });

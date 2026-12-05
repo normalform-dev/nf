@@ -104,6 +104,12 @@ describe("engine profiles", () => {
     expect(db2i.refuse?.("SET SCHEMA QGPL")).toMatchObject({ code: "READ_ONLY" });
     expect(db2i.refuse?.("SELECT QSYS2.QCMDEXC('DLTLIB X') FROM SYSIBM.SYSDUMMY1")).toMatchObject({ code: "READ_ONLY", message: expect.stringMatching(/^qcmdexc /) });
     expect(db2i.refuse?.("VALUES SYSTOOLS.HTTP_POST('http://x', 'y', '')")).toMatchObject({ code: "READ_ONLY" });
+    // The guard's leading keywords stop at a ? or a parenthesis; the profile reads the first word itself.
+    expect(db2i.refuse?.("? = CALL QGPL.F1()")).toMatchObject({ code: "SYNTAX" });
+    expect(db2i.refuse?.("?=call QGPL.P1")).toMatchObject({ code: "SYNTAX" });
+    expect(db2i.refuse?.("/* c */ ((CALL QGPL.P1))")).toMatchObject({ code: "READ_ONLY" });
+    expect(db2i.refuse?.(`"SELECT" 1`)).toMatchObject({ code: "SYNTAX" });
+    expect(db2i.refuse?.("(SELECT 1 FROM SYSIBM.SYSDUMMY1) UNION (VALUES 2)")).toBeNull();
     expect(db2i.refuse?.("SELECT r.name, COUNT(*) AS n FROM regions r GROUP BY r.name FETCH FIRST 5 ROWS ONLY")).toBeNull();
   });
 

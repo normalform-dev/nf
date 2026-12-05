@@ -5,6 +5,7 @@
 // by Db2 on a table that is not journaled or rolled back on one that is).
 import type { DialectCard, ErrorCode, Identity } from "../../../../spec/adapter.js";
 import { guardRefusal } from "../../../runtime/guard.js";
+import { lex } from "../../../runtime/lexer.js";
 import { type EngineProfile, jdbcEscape, type ProfileConfig, type ReadRows } from "./profile.js";
 
 /** A system name for a library: what jt400's libraries property takes, and what may be pasted into SQL. */
@@ -171,10 +172,21 @@ export const db2i: EngineProfile = {
     // statement as written, so an escape is refused first.
     const escape = jdbcEscape(text, false);
     if (escape) return escape;
+    // jt400 may also read ? = CALL F() without braces as a procedure call (not verified), and the guard's leading
+    // keywords stop at the ? or at an opening parenthesis. No Db2 for i statement starts with anything but a word, after any opening
+    // parentheses, so the profile refuses every other start and reads that first word itself.
+    const tokens = lex(text, { quote: '"', dollarQuotes: false });
+    let i = 0;
+    while (tokens[i]?.kind === "punct" && (tokens[i] as { text: string }).text === "(") i++;
+    const first = tokens[i];
+    if (first && (first.kind !== "word" || first.quoted))
+      return { code: "SYNTAX", message: "a Db2 for i statement starts with a keyword such as SELECT, VALUES or WITH; a form such as ? = CALL cannot be used" };
     // The bridge applies the card's guard in observe mode only. On PostgreSQL a read in propose or apply mode still
     // runs in a read-only transaction, but on Db2 for i neither the connection nor commitment control stops a CALL
     // or a routine that acts outside the database, so the profile applies the same lists to every read.
-    const r = guardRefusal(db2i.card("", 2), text);
+    const card = db2i.card("", 2);
+    const word = first?.kind === "word" ? first.text.toUpperCase() : "";
+    const r = guardRefusal(card, text) ?? (card.guard.sessionStatements.includes(word) ? { kind: "statement" as const, entry: word } : null);
     if (!r) return null;
     return {
       code: "READ_ONLY",
