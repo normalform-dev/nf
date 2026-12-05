@@ -68,3 +68,12 @@ These rules hold throughout: the repositories stay private, nothing is published
 **Tested.** 16 protocol tests run in CI. 18 PostgreSQL tests through pgjdbc and 11 IBM i tests through jt400 passed locally, run by the fork session.
 
 **Fixed along the way.** Agent worktrees live under `.claude/` inside the checkout, and vitest's path filter picked up their copies of the tests. `vitest.config.ts` now excludes `.claude/`.
+
+### Phase 1: the guard of observe mode
+
+**Decisions.**
+
+- *`DO` is on the PostgreSQL card's `sessionStatements`, against the first draft of phase1.md, which kept the list empty.* A probe showed that `DO $$ BEGIN PERFORM pg_advisory_lock(1); END $$` runs as the reader in the read-only transaction and leaves a session lock after the rollback. The guard skips dollar-quoted strings by design, so without the entry a `DO` block would hide every routine on the list. Leaving the list empty and documenting the bypass was rejected because it makes the guard trivial to avoid, and reading the body was rejected because `EXECUTE` can build a routine's name at run time. phase1.md now says that the list holds `DO`.
+- *A listed name after a dot counts as a call, with or without a parenthesis.* A review found that PostgreSQL reads `(777::bigint).pg_advisory_lock` as `pg_advisory_lock(777::bigint)`, which the first guard missed because it looked only for a `(` after the name. Counting only names after `)` was rejected because the same notation can follow other expressions; counting every name after a dot costs only a refusal of a column or table that shares a listed routine's name.
+- *The lexer skips only PostgreSQL's white space.* The first lexer used JavaScript's `\s`, which also matches characters such as U+00A0. PostgreSQL reads those as name characters, so `AS <U+00A0>$q$, pg_advisory_lock(1) AS b$q$` hid a real call inside what the lexer took for a dollar-quoted string.
+- *`connectby` from tablefunc is on the list.* It pastes its text arguments into a query unquoted, so a subquery given as the table name runs a call that the guard does not see. The first list left it out on the wrong belief that it takes only a table name.

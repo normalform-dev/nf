@@ -108,6 +108,7 @@ On stdout it prints the envelope, which starts like this. The run id, the hash, 
       "engine": "postgresql",
       "version": "17.12 (Debian 17.12-1.pgdg13+1)",
       "level": 3,
+      "contract": "1.0",
       "identity": {
         "user": "nf_reader",
         "can_write": false
@@ -130,7 +131,7 @@ On stdout it prints the envelope, which starts like this. The run id, the hash, 
     ...
 ```
 
-The run worked if `ok` is `true`, Central's revenue is `1463915.10`, and the exit code is `0`. In `sources`, `level` 3 means the source can also propose and apply changes, because `nf.yaml` gives it a writer, and `read_only` lists what kept the run from writing: an identity that holds no write privilege, and a read-only transaction around each statement. The [reference](docs/reference.md#the-envelope) describes every field.
+The run worked if `ok` is `true`, Central's revenue is `1463915.10`, and the exit code is `0`. In `sources`, `level` 3 means the source can also propose and apply changes, because `nf.yaml` gives it a writer, `contract` is the version of the adapter contract that the PostgreSQL adapter implements, and `read_only` lists what kept the run from writing: an identity that holds no write privilege, and a read-only transaction around each statement. The [reference](docs/reference.md#the-envelope) describes every field.
 
 ## Write and run your own script
 
@@ -214,7 +215,7 @@ After a person approves the change, apply it with the token from your own propos
 npx nf run examples/scripts/checks.ts --config examples/nf.yaml --mode apply --approve <your-token> --args '{"case":"change","apply":true}'
 ```
 
-An approved token applies its change once. A second run with the same token stops with exit code 7, because the rows have changed and the change now gets a different token.
+An approved token applies its change once. A second run with the same token stops with exit code 7, because the rows have changed and the change now gets a different token, and because the runs directory keeps a ledger of the tokens that runs applied, which also stops a second run from repeating an `INSERT`.
 
 ## Use your own database
 

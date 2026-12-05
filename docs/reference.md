@@ -90,7 +90,7 @@ A value under `sources.<name>` other than `type`, `allowWritableReader` and `rea
 |---|---|---|
 | `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`, except when the `propose` warned that the `UPDATE` alters the primary key: `apply` then costs 1, because it does not read the rows by key. A call answered from the journal costs nothing |
 | `rows` | 100000 | Rows read across the run by `sql` and `catalog` calls. A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. When the rows that other calls hold leave a call less than that, it waits for those calls to finish and checks again. A call stops with `BUDGET_EXCEEDED` only when the rows already read leave none, or when its statement has more rows than were left. Rows that `propose` and `apply` touch are not counted |
-| `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements in flight on the server |
+| `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements in flight on the server. Each statement is given the time left as its deadline, and the source cancels a statement that reaches it. If a statement is still running a second after its deadline, `nf` asks the source to cancel that statement alone, by its evidence ref |
 | `estimatedRows` | None | Refuses a `sql` call whose optimizer estimate is larger, before it runs |
 | `resultBytes` | 1000000 | The size of the returned value as JSON |
 | `artifactBytes` | 100000000 | Bytes that `save()` writes across the run. A save that would pass the budget writes nothing and ends the run |
@@ -153,9 +153,45 @@ The canonical form is the statement with each fragment written as above and each
 | What runs | The writer runs the statement in a transaction with `RETURNING <target>.*` added on a line of its own, and rolls the transaction back. `<target>` is the alias the statement gives its table, as in `UPDATE orders o` or `INSERT INTO orders AS o`, and otherwise the table name exactly as written, schema included, as in `RETURNING public.order_lines.*`. The change therefore reports only the target table's columns, even for an `UPDATE ... FROM` or a `DELETE ... USING` whose other table has columns of the same names. An `UPDATE` that touches rows of a table with a primary key runs twice in the transaction, so that `nf` can read its rows by key in between |
 | What the token is bound to | Every token is bound to the statement, its parameters and the number of rows it touches, and an `INSERT` is bound to nothing more. A `DELETE` is also bound to the rows it removes. An `UPDATE` of a table with a primary key is also bound to its rows before and after the change, and `nf` finds the rows before the change by the key values the `UPDATE` leaves them with. An `UPDATE` that changes primary key values therefore cannot be bound to its own rows as they were. When some row it leaves has a key that no row held before, the token is bound only to the rows as the `UPDATE` leaves them, the change has no before sample, and the envelope carries a warning. When every key the `UPDATE` leaves was held by some row before the change, `nf` cannot tell that the keys changed, so it binds the token, with no warning, to the rows that held those keys before, which may be rows the `UPDATE` did not touch. An `UPDATE` that touches rows of a table with no primary key is bound only to the rows as it leaves them, and the envelope carries a warning |
 | The sample | Up to three rows before and three after the change. `nf` sorts the rows of an `UPDATE` that is bound before and after the change by primary key, and leaves every other sample in the order the database returned it. An `INSERT` has no before sample and a `DELETE` has no after sample. An `UPDATE` that is bound only to the rows it leaves, because its table has no primary key or because the warning above reports that it changes key values, has no before sample either |
-| Applying | `apply` stops with `APPROVAL_REQUIRED`, before it sends anything, when the change was not proposed earlier in the same run, when its token was not approved, or when an earlier `apply()` of the same token in this run has started, whether that call is still running, committed or failed. An approval therefore applies a change once per run, even when the script starts two `apply()` calls at once, and a token whose apply failed cannot be tried again in the same run. Otherwise `apply` runs the change again in a transaction and commits it only when it touches the same number of rows and its rows match the proposal. If they differ, it rolls back and stops with `CHANGE_DRIFTED`, and the change's `applied` in the envelope stays `false` |
+| Applying | `apply` stops with `APPROVAL_REQUIRED`, before it sends anything, when the change was not proposed earlier in the same run, when its token was not approved, when an earlier `apply()` of the same token in this run has started, whether that call is still running, committed or failed, or when the [ledger](#the-ledger-of-applied-tokens) shows that an earlier run applied the token or may have. An approval therefore applies a change once per run, even when the script starts two `apply()` calls at once, and a token whose apply failed cannot be tried again in the same run. Otherwise `apply` runs the change again in a transaction and commits it only when it touches the same number of rows and its rows match the proposal. If they differ, it rolls back and stops with `CHANGE_DRIFTED`, and the change's `applied` in the envelope stays `false` |
 
-Because the token is bound to the rows, a `DELETE`, or an `UPDATE` that is bound to its rows before and after the change, cannot be applied again in a later run: the rows have changed, so the change gets a new token. An `UPDATE` that sets `now()`, a sequence value or another value that differs on each run never matches its proposal, and `apply` stops with `CHANGE_DRIFTED`.
+Because the token is bound to the rows, a `DELETE`, or an `UPDATE` that is bound to its rows before and after the change, cannot be applied again in a later run: the rows have changed, so the change gets a new token. An `UPDATE` that sets `now()`, a sequence value or another value that differs on each run never matches its proposal, and `apply` stops with `CHANGE_DRIFTED`. An `INSERT` is not bound to rows, so its token stays the same from run to run, and only the ledger keeps a later run from applying it again.
+
+### The ledger of applied tokens
+
+`nf` keeps a ledger of the tokens that runs applied in `ledger.jsonl`, in the runs directory, so that a token applies its change once across runs and not only within one run. A run with `--no-journal` has no runs directory, so it neither reads nor writes the ledger.
+
+Each `apply()` appends one JSON line before its transaction starts, with the token, the run id, the source, the state `applying` and the time (`at`). When the transaction ends it appends a second line, with the state `applied` after the commit or `rolled_back` after a rollback. The latest line of a token decides what a later `apply()` of it does:
+
+| Latest line | What `apply()` does |
+|---|---|
+| None | Applies the change |
+| `applied` | Stops with `APPROVAL_REQUIRED` and the message `change <token> was already applied in run <id>` |
+| `rolled_back` | Applies the change, because the earlier attempt changed nothing. This covers a change that drifted, a statement that failed and a writer that could not sign on |
+| `applying` | Stops with `APPROVAL_REQUIRED`, because the earlier run may have committed the change |
+
+An `applying` line with no line after it means that the run stopped between the two writes, or that the commit itself failed so that its outcome is unknown, in which case the envelope carries a warning. The change may have committed, so the token stays refused. To allow it again, check whether the change is in the database, and if it is not, delete that token's lines from `ledger.jsonl` or add a line with the state `rolled_back`. A line that is not JSON, or that has no token or state, stops every `apply()` with `APPROVAL_REQUIRED` until the file is fixed. A replay sends nothing, so it neither reads nor writes the ledger.
+
+## The guard of observe mode
+
+In `observe` mode, `nf` reads the text of each `sql` statement before it sends it, and refuses a statement that calls a routine on the source's list of routines with side effects, or that is a statement on its list of session statements. The refusal ends the run with `READ_ONLY` and exit 4, and the statement's evidence entry records the refusal with no rows, because nothing was sent. `describe()`, `explain()`, `catalog` calls and runs in `propose` or `apply` mode are not checked.
+
+`nf` skips string literals, quoted names, comments and dollar-quoted strings while it reads, so a routine's name in a string such as `'pg_advisory_lock(1)'` is not refused. A call counts with or without a schema, with white space or comments before its parenthesis, and in any case of letters, because PostgreSQL folds an unquoted name to lower case. A listed name after a dot counts too, with or without a parenthesis, because PostgreSQL reads `(777::bigint).pg_advisory_lock` as the call `pg_advisory_lock(777::bigint)`; this also refuses a column or table that happens to share a listed routine's name, such as `t.dblink`. `nf` treats only the white space characters that PostgreSQL treats as white space (space, tab, line feed, carriage return, form feed and vertical tab) as white space, and reads any other character above code point 127, such as a non-breaking space, as part of a name, as PostgreSQL does. A quoted name counts only when it matches exactly, as in `"pg_advisory_lock"(1)`. The values of parameters are never read, because they cannot call anything.
+
+On PostgreSQL the list holds the routines whose effect outlives the read-only transaction that is rolled back after each statement, and the routines that run SQL text given to them as a string, which `nf` does not read:
+
+| Kind | Routines |
+|---|---|
+| Reach another server | `dblink`, `dblink_exec`, `dblink_connect`, `dblink_connect_u` |
+| Run SQL text | `query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `ts_stat`, `ts_rewrite`, `crosstab`, `crosstab2`, `crosstab3`, `crosstab4`, `connectby` |
+| Signal another session or the server | `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `pg_rotate_logfile`, `pg_log_backend_memory_contexts` |
+| Take a lock that outlives the transaction | `pg_advisory_lock`, `pg_advisory_lock_shared`, `pg_try_advisory_lock`, `pg_try_advisory_lock_shared` |
+| Write a file on the server | `lo_export` |
+| Write-ahead log, backups, recovery and replication | `pg_switch_wal`, `pg_create_restore_point`, `pg_backup_start`, `pg_backup_stop`, `pg_promote`, `pg_wal_replay_pause`, `pg_wal_replay_resume`, `pg_logical_emit_message`, `pg_create_physical_replication_slot`, `pg_create_logical_replication_slot`, `pg_drop_replication_slot`, `pg_copy_physical_replication_slot`, `pg_copy_logical_replication_slot`, `pg_replication_slot_advance`, `pg_logical_slot_get_changes`, `pg_logical_slot_get_binary_changes`, `pg_replication_origin_advance` |
+| Reset statistics that other sessions read | `pg_stat_reset`, `pg_stat_reset_shared`, `pg_stat_reset_single_table_counters`, `pg_stat_reset_single_function_counters`, `pg_stat_reset_slru`, `pg_stat_reset_replication_slot`, `pg_stat_reset_subscription_stats` |
+| Change an index outside the transaction | `brin_summarize_new_values`, `brin_summarize_range`, `brin_desummarize_range`, `gin_clean_pending_list` |
+
+The list of session statements on PostgreSQL holds only `DO`, because a `DO` block's body is a string that `nf` does not read, so a listed routine could run inside it. A `SET` statement needs no refusal, because the rollback after each statement undoes the setting it changes. The source's card, which `nf catalog` prints, carries both lists as `guard.sideEffectRoutines` and `guard.sessionStatements`.
 
 ## Exit codes
 
@@ -163,12 +199,12 @@ Because the token is bound to the rows, a `DELETE`, or an `UPDATE` that is bound
 |---|---|
 | 0 | The script returned a result |
 | 1 | The script failed while it ran: an exception, an unknown column, a CPU, memory or stack limit, a bad statement or artifact name, or a return value that has no JSON form or does not match `meta.returns`. A CPU limit that the script reaches while its module loads or while `nf` reads `meta` also exits 1, under `nf run` and `nf check` alike |
-| 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id. |
+| 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id, or a source whose adapter implements a contract version that `nf` does not support |
 | 3 | A query failed and the script did not handle it, or a replay met a call its journal does not have |
-| 4 | A statement or action was refused by the run mode, the engine's read-only mode or the identity's privileges |
+| 4 | A statement or action was refused by the run mode, the guard of observe mode, the engine's read-only mode or the identity's privileges |
 | 5 | Sign-on failed, or the identity was refused |
 | 6 | A budget was spent |
-| 7 | An approval is missing, the token was already applied or tried in this run, or the change no longer matches its proposal |
+| 7 | An approval is missing, the token was already applied or tried in this run, the ledger shows that an earlier run applied it, or the change no longer matches its proposal |
 
 ## Error codes
 
@@ -179,17 +215,17 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | Code | Exit | Meaning | Ends the run |
 |---|---|---|---|
 | `UNKNOWN_COLUMN`, `UNKNOWN_TABLE` | 3 | The statement names something that does not exist. `candidates` lists real names | No |
-| `SYNTAX`, `TYPE`, `OTHER` | 3 | A syntax error, a type error, or another database error, including a result with two columns of the same name | No |
+| `SYNTAX`, `TYPE`, `OTHER` | 3 | A syntax error, a type error, or another database error, including a result with two columns of the same name. When the engine says where in the statement it found the error, `position` gives that place, counted from 1 in Unicode code points, so that a character outside the Basic Multilingual Plane, such as an emoji, counts as one even though JavaScript stores it as two | No |
 | `TIMEOUT` | 3 | The statement reached its own deadline and was cancelled | No |
 | `REPLAY_MISS` | 3 | A replay met a call its journal does not have | Yes |
 | `REFUSED` | 4 | The run mode does not allow the call, the source has no writer, `propose` was given a statement it does not take, `save()` was called in a run with `--no-journal`, or the script made a call after it had returned, which does not change the run's outcome | Yes |
-| `READ_ONLY` | 4 | The engine refused a write on the read path | Yes |
+| `READ_ONLY` | 4 | The engine refused a write on the read path, or the [guard of observe mode](#the-guard-of-observe-mode) refused a statement that calls a routine with side effects or is a session statement, before sending it | Yes |
 | `DENIED` | 4 | The identity lacks the privilege | Yes |
 | `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, its `url` cannot be parsed, or a connector's `connect` threw. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
 | `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files` | Before the script starts |
 | `IDENTITY_MAY_WRITE` | 5 | The reading identity holds a write privilege and `allowWritableReader` is not set | Before the script starts |
 | `BUDGET_EXCEEDED`, `ESTIMATE_EXCEEDED`, `TIME_EXCEEDED` | 6 | A budget is spent | Yes |
-| `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, or an `apply()` of the same token already started in this run, whether it committed, failed or is still running | Yes |
+| `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, an `apply()` of the same token already started in this run, whether it committed, failed or is still running, or the [ledger](#the-ledger-of-applied-tokens) shows that an earlier run applied the token or may have | Yes |
 | `CHANGE_DRIFTED` | 7 | At apply, the change touched a different number of rows, or the rows held other values before or after it than when it was proposed, so it was rolled back | Yes |
 | `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })` or `sql.id()` with no name | Yes |
 | `BAD_ARTIFACT_NAME` | 1 | `save()` was given a name that is not a plain file name of letters, digits, `_` and `-` | Yes |
@@ -206,6 +242,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, and a level 1 connector whose source does not set `readOnlyAccount: true` | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
 | `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
+| `ADAPTER_CONTRACT` | 2 | A source's adapter states no contract version in its card, states one that is not `MAJOR.MINOR`, or implements a major version other than 1. `nf` accepts any minor version of contract 1, because a minor version only adds optional members. The message names the source and both versions | Before the script starts |
 
 `nf catalog` and `nf types` exit with the same codes, so a database error there exits 3, and `DENIED` or `READ_ONLY` exits 4.
 
@@ -218,7 +255,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `ok` | `true` when the script returned a result |
 | `script` | The script's name, its SHA-256 and the path of the copy kept in the run folder |
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
-| `sources` | Each source's engine, version, conformance level, reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path |
+| `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path |
 | `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
 | `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
@@ -230,4 +267,4 @@ When the script returns or is stopped, `nf` sends no new call, and every call al
 
 ## Run folders
 
-Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again. Rows answered from the journal carry the `elapsedMs` of the run that journaled them, while their evidence entry shows `cached: true` and an `elapsed_ms` of 0.
+The runs directory also holds `ledger.jsonl`, the [ledger of applied tokens](#the-ledger-of-applied-tokens), which all runs in that directory share. Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again. Rows answered from the journal carry the `elapsedMs` of the run that journaled them, while their evidence entry shows `cached: true` and an `elapsed_ms` of 0.
