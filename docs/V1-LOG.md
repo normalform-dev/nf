@@ -667,3 +667,13 @@ Adam asked for a type checker on src/ and for the code to follow one consistent 
 After these commits `npm run lint` reports no error, warning or note. It fails only on errors, so a later warning would not stop CI.
 
 **The type check** now covers scripts/**/*.ts through the root tsconfig, and `npm run typecheck` also runs packages/adapter-kit/tsconfig.json, which compiles the kit with its own rootDir and declaration output. Both were checked before only because tests import them. Neither revealed an error, and dist/ is unchanged because tsconfig.build.json sets its own include. The .mjs files stay unchecked.
+
+## Phase 5 gains #65 and #66 (nf's data in `.nf/`, then notes as working memory)
+
+Adam asked for issues #65 and #66 to be part of phase 5, and then set their scope and order: "`.nf/` become default for all nf data with overrides and smart .gitignore, then the notes change to be working memory".
+
+#66 is therefore wider than the issue's first text. Everything `nf` writes for a project defaults to `.nf/` beside `nf.yaml`: runs and the ledger (today `~/.nf/runs`), notes (today `notes/`), saved scripts (today `scripts/`), generated types, conformance reports and the token key. Each location gets an option, an environment variable and an `nf.yaml` field, in the order runs use today. `nf` writes a `.nf/.gitignore` that lists only the local paths (runs, generated types, conformance reports and the token key) instead of `*`, which is the selective layout the comment on #66 proposed, so notes and saved scripts are committed with the project. Existing `notes/` and `scripts/` folders keep working with a one-time warning. Moving the token key out of the repository folder, which the comment also raised, is not part of this; the `.gitignore` and a `git check-ignore` test keep it out of git.
+
+#65 comes after #66 and makes notes the agent's working memory: a per-source `notes.accept` setting, `auto` by default and `manual` as today, and script calls to list, update and retire notes. Both come before the spec draft goes to reviewers, because #65 changes `spec/script.d.ts`, and #65's gate requires the docs that describe notes as what a person accepted to change in the same pull request as the behaviour. Both issues are in the GitHub milestone "Phase 5". Nothing is built yet.
+
+#65 does not reopen phase 3's kill criterion. The criterion was met, so notes stay on by default, and the `auto` policy is the benchmark's own notes policy made a supported setting. Because arm C showed no measurable gain over the `nf` arm, the spec draft still keeps field notes an optional feature set of a host.
