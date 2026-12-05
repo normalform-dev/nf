@@ -7,6 +7,8 @@ import { runConformance } from "../conformance/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
+import { loadToolbox } from "../toolbox/load.js";
+import { toolsetTools } from "../toolbox/tools.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
 import { type ConnectorAdapter, conformancePath, connectSource } from "./connector.js";
 import { tablesDts, tsconfig } from "./typesgen.js";
@@ -52,6 +54,10 @@ Options of run:
   --sql-commenter        Add /*nf_run='<id>',nf_ref='<ref>'*/ to each statement sent (also traceTags: true in nf.yaml)
   --quiet                No progress on stderr
   --compact              Print the JSON document on one line, whatever the command and even on failure
+  --tools-file <file>    An MCP Toolbox tools.yaml whose sources and tools the run may use (repeatable).
+                         Without an nf.yaml, the files are the whole configuration
+  --toolset <name>       Offer the script only the named tools of this Toolbox toolset
+  --auth <service>=<file> A token for a Toolbox authService, read from the file (repeatable)
 
 Exit codes: 0 returned, 1 script failed, 2 usage, 3 query failed, 4 refused, 5 sign-on, 6 budget spent, 7 approval.
 nf adapter test exits 0 when the source reaches the level its card states, and 1 when it reaches a lower one.`;
@@ -125,6 +131,24 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
   return specs;
 }
 
+/** --auth <service>=<token file>, repeated: the run's identity. The token is read from the file, never from the command line. */
+function parseAuth(items: string[]): Record<string, string> {
+  const identity: Record<string, string> = {};
+  for (const item of items) {
+    const eq = item.indexOf("=");
+    const service = item.slice(0, eq).trim();
+    const file = item.slice(eq + 1).trim();
+    if (eq < 1 || !service || !file) throw new UsageError(`--auth ${item}: use <service>=<file that holds the token>`);
+    if (service in identity) throw new UsageError(`--auth: ${service} is given twice`);
+    try {
+      identity[service] = readFileSync(file, "utf8").trim();
+    } catch (e) {
+      throw new UsageError(`--auth ${service}: cannot read the token file ${file}: ${(e as Error).message}`);
+    }
+  }
+  return identity;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
@@ -154,6 +178,7 @@ async function main(argv: string[]): Promise<number> {
         script: { type: "string" },
         "sql-commenter": { type: "boolean" },
         "from-run": { type: "string" },
+        "tools-file": { type: "string", multiple: true }, toolset: { type: "string" }, auth: { type: "string", multiple: true },
       },
     });
   } catch (e) {
@@ -163,7 +188,11 @@ async function main(argv: string[]): Promise<number> {
 
   if (cmd === "check") {
     const script = readScript(positionals[0]);
-    const meta = await readMeta(script.text);
+    // check reads no nf.yaml, so it knows the named tools of --tools-file only: a script that reads a tool at
+    // module scope loads with them.
+    const files = values["tools-file"] ?? [];
+    const tools = files.length ? toolsetTools(loadToolbox(files), values.toolset).map((t) => ({ name: t.name, source: t.source })) : undefined;
+    const meta = await readMeta(script.text, undefined, tools);
     const { schemaErrors } = await import("../runtime/meta.js");
     const problems = schemaErrors(meta.args, parseJsonArg(values.args));
     if (problems.length) throw new UsageError(`args do not match meta.args: ${problems.join("; ")}`, "BAD_ARGS");
@@ -188,8 +217,8 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
 
-  const cfg = loadConfig(values.config);
-  const names =values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
+  const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [] });
+  const names = values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
 
   if (cmd === "sources") {
     if (positionals.length) throw new UsageError("nf sources takes no argument");
@@ -219,6 +248,9 @@ async function main(argv: string[]): Promise<number> {
     if (!["observe", "propose", "apply"].includes(mode)) throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
     const args = parseJsonArg(values.args);
     const budget = parseBudget(values.budget, cfg.budget);
+    const identity = parseAuth(values.auth ?? []);
+    if ((values.toolset !== undefined || Object.keys(identity).length) && !cfg.toolbox)
+      throw new UsageError("--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file");
     const runsDir = values["no-journal"] ? null : runsDirOf(values["runs-dir"], cfg.runsDir);
     if (runsDir) {
       try {
@@ -242,6 +274,7 @@ async function main(argv: string[]): Promise<number> {
       progress: values.quiet ? () => {} : err,
       traceTags: values["sql-commenter"] === true || cfg.traceTags === true,
       ...(saved?.argsSchema ? { argsSchema: saved.argsSchema } : {}),
+      ...(cfg.toolbox ? { toolbox: cfg.toolbox, identity, ...(values.toolset !== undefined ? { toolset: values.toolset } : {}) } : {}),
     });
     out(outcome.envelope);
     return outcome.exit;

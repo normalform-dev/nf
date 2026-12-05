@@ -5,8 +5,8 @@
 // It runs in a sandbox with no network, no files and no clock. Its only way out is a call that
 // crosses the bridge, where the run's mode, its budgets and its evidence are kept.
 //
-// This file declares what the 0.1 runtime implements. The workspace (`local`) and named tools
-// (`tools`) are part of the design and arrive in later phases (see ROADMAP.md).
+// This file declares what the 0.1 runtime implements. The workspace (`local`) is part of the design and
+// arrives in a later phase (see ROADMAP.md).
 
 type JsonSchema = { readonly [key: string]: unknown };
 type Bindable = string | number | boolean | null | readonly (string | number)[];
@@ -202,6 +202,18 @@ declare function phase(title: string): void;
 declare function log(message: string): void;
 // Limits and outputs
 declare const budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter };
+// Named tools, from the MCP Toolbox files of nf.yaml or --tools-file
+/** A tool call that has not been sent. Await it to run it. */
+interface ToolCall<R = Row> extends PromiseLike<Rows<R>> {
+  opts(options: CallOptions): ToolCall<R>;
+}
+/**
+ * The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ... }), or
+ * tools["my-tool"]({ ... }) for a name with a hyphen. A tool takes its parameters as one object and returns rows
+ * like a sql call. A parameter that the run's identity fills cannot be passed. Reading a tool the run does not
+ * offer throws, and the error lists the tools it does.
+ */
+declare const tools: { readonly [name: string]: (args?: Record<string, Bindable | readonly boolean[]>) => ToolCall };
 /**
  * Write rows to a file in the run folder in place of returning them. A plain file name only. A refused
  * save (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.

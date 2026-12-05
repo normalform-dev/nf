@@ -51,7 +51,7 @@ export interface ListedSource {
 
 /** The sources of nf.yaml, read without interpolating their fields, so that no variable needs to be set. */
 export function configSources(cfg: Config): SourceEntry[] {
-  return Object.entries(cfg.sources).map(([name, s]) => ({
+  return Object.entries(cfg.sources).filter(([, s]) => !s.toolbox).map(([name, s]) => ({
     name,
     from: cfg.path,
     type: s.type,
@@ -65,11 +65,19 @@ export function configSources(cfg: Config): SourceEntry[] {
 }
 
 /**
- * The sources of the Toolbox files that nf.yaml names. The Toolbox import fills this in when it lands; until then
- * nf.yaml is the only place a source comes from.
+ * The sources of the MCP Toolbox files that nf.yaml's toolbox: list or --tools-file names. loadConfig has already
+ * read them into cfg.sources as postgres sources, marked with the file they came from.
  */
-export function toolboxSources(_cfg: Config): SourceEntry[] {
-  return [];
+export function toolboxSources(cfg: Config): SourceEntry[] {
+  return Object.entries(cfg.sources).filter(([, s]) => s.toolbox).map(([name, s]) => ({
+    name,
+    from: String(s.toolbox),
+    type: s.type,
+    engine: "postgresql",
+    connect: () => connectSource(resolveSource(cfg, name), cfg.path),
+    allowWritableReader: false,
+    allowUnsafeIdentity: false,
+  }));
 }
 
 type Report = { engine?: unknown; declared?: unknown; reached?: unknown };

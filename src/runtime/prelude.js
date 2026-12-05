@@ -118,6 +118,27 @@
   const all = Object.freeze(info.sources.map(api));
   const first = all.find((s) => s.name === info.defaultSource) ?? all[0];
 
+  // Named tools: tools.<name>({ ... }) sends the tool's name and the values; the host makes the statement, binds
+  // the values and fills the parameters that come from the run's identity, which the script never sees.
+  const toolCall = (t, values, options = {}) => {
+    let sent;
+    return Object.freeze({
+      opts: (o) => toolCall(t, values, { ...options, ...o }),
+      then(ok, fail) {
+        sent ??= send({ kind: "tool", source: t.source, tool: t.name, args: values === undefined ? {} : values }, options).then(toRows);
+        return sent.then(ok, fail);
+      },
+    });
+  };
+  const toolFns = Object.freeze(Object.fromEntries((info.tools ?? []).map((t) => [t.name, (values) => toolCall(t, values)])));
+  const toolNames = (info.tools ?? []).map((t) => t.name).join(", ") || "none";
+  const toolsApi = new Proxy(toolFns, {
+    get(t, k) {
+      if (typeof k !== "string" || k in t || PASS.has(k)) return t[k];
+      throw new RangeError(`there is no tool ${k} in this run. Tools: ${toolNames}`);
+    },
+  });
+
   /** A failed call is data; a refusal, a limit or a bug is not. */
   const settle = async (run) => {
     try { return await run(); }
@@ -141,6 +162,7 @@
     sql: first?.sql,
     catalog: first?.catalog,
     sources: all,
+    tools: toolsApi,
     source: (name) => {
       const s = all.find((x) => x.name === name);
       if (!s) throw new RangeError(`source ${name} is not configured for this run. Configured: ${all.map((x) => x.name).join(", ")}`);

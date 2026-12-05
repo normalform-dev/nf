@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
 import { budgetProblem } from "../runtime/meta.js";
+import { loadToolbox, postgresConfig, type Toolbox } from "../toolbox/load.js";
 
 /**
  * One source. A postgres source uses the PostgreSQL adapter. A mapepire source uses the mapepire adapter over a
@@ -29,6 +30,8 @@ export interface SourceConfig extends PostgresConfig {
   module?: string;
   /** For type: module, a statement that the source's account may only read. A level 1 connector is refused without it. */
   readOnlyAccount?: boolean;
+  /** For a source from an MCP Toolbox file: that file. Its variables were filled in when the file was read. */
+  toolbox?: string;
 }
 
 export interface Config {
@@ -39,6 +42,8 @@ export interface Config {
   budget?: Record<string, number>;
   /** Add a trace comment to each statement a run sends, as --sql-commenter does. */
   traceTags?: boolean;
+  /** The MCP Toolbox files that nf.yaml's toolbox: list or --tools-file named, read into one set of named tools. */
+  toolbox?: Toolbox;
 }
 
 const ENV = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
@@ -70,7 +75,32 @@ export function findConfig(explicit?: string): string {
   throw new UsageError(chosen ? `config ${chosen} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG");
 }
 
-export function loadConfig(explicit?: string): Config {
+/**
+ * Read the Toolbox files and add their sources to the config. A Toolbox source may not take the name of a source
+ * nf.yaml already has, because a script names a source by its name alone.
+ */
+function withToolbox(cfg: Config, files: string[]): Config {
+  if (!files.length) return cfg;
+  const tb = loadToolbox(files);
+  for (const s of Object.values(tb.sources)) {
+    if (cfg.sources[s.name]) throw new UsageError(`${s.file}: source ${s.name} is also a source of ${cfg.path}; rename one of them`, "BAD_CONFIG");
+    cfg.sources[s.name] = { ...postgresConfig(s), type: "postgres", toolbox: s.file };
+  }
+  cfg.toolbox = tb;
+  return cfg;
+}
+
+/**
+ * Read nf.yaml, and the MCP Toolbox files that its toolbox: list and `toolsFiles` (--tools-file) name. With
+ * toolsFiles and no nf.yaml to be found, the Toolbox files are the whole configuration, as they are for Toolbox.
+ */
+export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = {}): Config {
+  const toolsFiles = (opts.toolsFiles ?? []).map((f) => resolve(f));
+  if (toolsFiles.length && !explicit && !process.env.NF_CONFIG && !existsSync("nf.yaml") && !existsSync("nf.yml")) {
+    const cfg = withToolbox({ path: toolsFiles[0]!, sources: {} }, toolsFiles);
+    if (!Object.keys(cfg.sources).length) throw new UsageError(`${toolsFiles.join(", ")}: no sources`, "BAD_CONFIG");
+    return cfg;
+  }
   const path = findConfig(explicit);
   let doc: unknown;
   try {
@@ -78,8 +108,12 @@ export function loadConfig(explicit?: string): Config {
   } catch (e) {
     throw new UsageError(`${path}: ${(e as Error).message}`, "BAD_CONFIG");
   }
-  if (!doc || typeof doc !== "object" || !("sources" in doc)) throw new UsageError(`${path}: needs a sources: map`, "BAD_CONFIG");
-  const raw = doc as { sources: Record<string, Record<string, unknown>>; runsDir?: string; budget?: Record<string, number> };
+  if (!doc || typeof doc !== "object" || (!("sources" in doc) && !("toolbox" in doc))) throw new UsageError(`${path}: needs a sources: map or a toolbox: list`, "BAD_CONFIG");
+  const raw = doc as { sources?: Record<string, Record<string, unknown>>; runsDir?: string; budget?: Record<string, number>; toolbox?: unknown };
+  if (raw.sources !== undefined && (!raw.sources || typeof raw.sources !== "object" || Array.isArray(raw.sources))) throw new UsageError(`${path}: sources must be a map`, "BAD_CONFIG");
+  // toolbox: one path or a list of paths, relative to nf.yaml.
+  const listed = typeof raw.toolbox === "string" ? [raw.toolbox] : raw.toolbox ?? [];
+  if (!Array.isArray(listed) || listed.some((f) => typeof f !== "string" || !f)) throw new UsageError(`${path}: toolbox must be a path or a list of paths to MCP Toolbox files`, "BAD_CONFIG");
   const sources: Record<string, SourceConfig> = {};
   for (const [name, s] of Object.entries(raw.sources ?? {})) {
     if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`${path}: source name ${JSON.stringify(name)} is not a plain name`, "BAD_CONFIG");
@@ -105,6 +139,7 @@ export function loadConfig(explicit?: string): Config {
     if (v.type !== "postgres") throw new UsageError(`${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, or module for a custom connector`, "BAD_CONFIG");
     sources[name] = { ...(v as object), name, type: "postgres" } as SourceConfig;
   }
+  const cfg = withToolbox({ path, sources }, [...(listed as string[]).map((f) => resolve(dirname(path), f)), ...toolsFiles]);
   if (!Object.keys(sources).length) throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
   if (raw.budget !== undefined) {
     if (!raw.budget || typeof raw.budget !== "object" || Array.isArray(raw.budget)) throw new UsageError(`${path}: budget must be a map`, "BAD_CONFIG");
@@ -116,8 +151,7 @@ export function loadConfig(explicit?: string): Config {
   const traceTags = (doc as { traceTags?: unknown }).traceTags;
   if (traceTags !== undefined && typeof traceTags !== "boolean") throw new UsageError(`${path}: traceTags: use true or false`, "BAD_CONFIG");
   return {
-    path,
-    sources,
+    ...cfg,
     ...(raw.runsDir ? { runsDir: resolve(dirname(path), raw.runsDir) } : {}),
     ...(raw.budget ? { budget: raw.budget } : {}),
     ...(traceTags ? { traceTags } : {}),
@@ -128,6 +162,8 @@ export function loadConfig(explicit?: string): Config {
 export function resolveSource(cfg: Config, name: string): SourceConfig {
   const s = cfg.sources[name];
   if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
+  // A Toolbox source's variables were filled in, Toolbox's way, when its file was read.
+  if (s.toolbox) return { ...s };
   const out = interpolate(s, `sources.${name}`) as SourceConfig;
   // A connector checks its own fields. Only readOnlyAccount belongs to the runtime, and it must be a real
   // boolean, so that a value from a variable cannot change the check by accident.
