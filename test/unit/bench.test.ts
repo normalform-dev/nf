@@ -573,11 +573,12 @@ export default async () => {
 });
 
 describe("arm C and the nf arm", () => {
-  it("shows the nf arm the baseline's script API, and arm C today's, with the same tools", async () => {
+  it("shows the nf arm the baseline's script API, and arm C the full benchmark's, with the same tools", async () => {
     const runtime = { run, connectPostgres: async () => fakeAdapter("db", []) };
     const nf = await createArm("nf", { database: "db", runtime });
     const c = await createArm("C", { database: "db", notesDir: join(tmp, "c"), runtime });
-    const today = readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8");
+    // Arm C keeps spec/script.d.ts as the full benchmark saw it, so later comments in the contract do not change its prompt.
+    const today = readFileSync(new URL("../../bench/lib/script-api-full.d.ts", import.meta.url), "utf8");
     const then = readFileSync(new URL("../../bench/lib/script-api-baseline.d.ts", import.meta.url), "utf8");
     expect(nf.system).toContain(then);
     expect(nf.system).not.toContain("declare const local");

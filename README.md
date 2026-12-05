@@ -191,7 +191,7 @@ The envelope's `result` holds one entry per status:
 npx nf types --config examples/nf.yaml --scripts scripts
 ```
 
-The command writes `.nf/types/` with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Type-check them:
+The command writes `.nf/types/` with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Each interface carries a comment that gives the table's qualified name, its kind, its estimated row count, its primary key and its foreign keys, such as `customer_id -> public.customers.id`, and each field carries a comment with the column's type in the database, how its value arrives in the script, for example `numeric(12,2) -> a decimal string such as "10.10"`, and whether it may be null. An editor shows these comments when you hover over a field. Type-check the scripts:
 
 ```bash
 npx tsc -p .nf/types/tsconfig.json
@@ -243,6 +243,7 @@ If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file
 
 ## Next steps
 
+- [examples/scripts/README.md](examples/scripts/README.md) lists more than 25 example scripts, ordered from a first query to proposing a change, each with the question it answers and the features it uses, and [examples/recover](examples/scripts/README.md#recovery-pairs) holds a failing script and its fix for each error code a script can cause.
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code. Its [field notes](docs/reference.md#field-notes) section explains how a script proposes a note about a table or column, and how a person accepts it with `nf notes` so that later runs see it.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
