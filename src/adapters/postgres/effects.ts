@@ -21,8 +21,8 @@
 //
 // A view has an outside effect when the reading identity may select from it and its definition names a listed
 // routine, a marked function or a marked view, and a function is marked too when its body names a marked view.
-// The marking repeats over both until nothing changes, so a function that calls a marked function, or reads a
-// marked view, is marked too. A materialized view is not classified: selecting from it does not run its query.
+// The marking spreads until nothing changes, so a function that calls a marked function, or reads a marked view,
+// is marked too. A materialized view is not classified: selecting from it does not run its query.
 //
 // The adapter then refuses a statement that names a marked view, or calls a marked function, in every mode and on
 // both identities (statementActsOutside), because a read in propose or apply mode and a proposed write run on a
@@ -73,58 +73,58 @@ function words(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[a-z_][a-z0-9_$]*/g) ?? []));
 }
 
-/** Classify the functions and views of one database. `listed` is the guard's list of routines with side effects. */
+/**
+ * Classify the functions and views of one database. `listed` is the guard's list of routines with side effects.
+ * The marking spreads from each marked object to the objects whose text names it, through an index from each name
+ * to the objects that use it, so it costs time in proportion to the size of the text it reads (each name is
+ * followed once), however the objects depend on each other.
+ */
 export function classifyEffects(functions: FunctionRow[], views: ViewRow[], listed: readonly string[]): Effects {
   const known = new Set(listed.map((n) => n.split(".").pop()!.toLowerCase()));
+  type Obj = { kind: "function" | "view"; schema: string; name: string; row: FunctionRow | ViewRow };
   const id = (o: { schema: string; name: string }) => `${o.schema}.${o.name}`;
-  const fnWhy = new Map<FunctionRow, string>();
-  for (const f of functions) {
-    const lang = f.language.toLowerCase();
-    if (lang === "c" && !f.extension) fnWhy.set(f, "it is a C function that belongs to no extension");
-    else if (!f.trusted && lang !== "c" && lang !== "internal" && lang !== "sql") fnWhy.set(f, `it is written in the untrusted language ${f.language}`);
-    else if (PROCEDURAL.has(lang) && /\bEXECUTE\b/i.test(f.body)) fnWhy.set(f, "it runs dynamic SQL with EXECUTE");
-  }
-  const viewWhy = new Map<ViewRow, string>();
-  const markedFns = new Map<string, string>(); // a marked function's bare name, folded -> schema.name
-  const markedViews = new Map<string, string>(); // a marked view's bare name, folded -> schema.name
-  for (const [f] of fnWhy) markedFns.set(f.name.toLowerCase(), id(f));
-  /** Why a text with these words acts outside the transaction, or null. `self` is the object's own schema.name. */
-  const reason = (used: Set<string>, self: string, verb: string): string | null => {
-    for (const w of used) {
-      if (known.has(w)) return `${verb} calls ${w}`;
-      if (markedFns.has(w) && markedFns.get(w) !== self) return `${verb} calls ${markedFns.get(w)}, which acts outside the transaction`;
-      if (markedViews.has(w) && markedViews.get(w) !== self) return `${verb} reads ${markedViews.get(w)}, which acts outside the transaction`;
-    }
-    return null;
+  const why = new Map<Obj, string>();
+  const queue: Obj[] = [];
+  const mark = (o: Obj, reason: string) => {
+    if (why.has(o)) return;
+    why.set(o, reason);
+    queue.push(o);
   };
-  const bodies = new Map(functions.map((f) => [f, words(f.body)]));
-  const definitions = new Map(views.map((v) => [v, words(v.definition)]));
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const f of functions) {
-      const lang = f.language.toLowerCase();
-      if (fnWhy.has(f) || lang === "c" || lang === "internal") continue;
-      const why = reason(bodies.get(f)!, id(f), "its body");
-      if (why) {
-        fnWhy.set(f, why);
-        markedFns.set(f.name.toLowerCase(), id(f));
-        changed = true;
-      }
-    }
-    for (const v of views) {
-      if (viewWhy.has(v)) continue;
-      const why = reason(definitions.get(v)!, id(v), "its definition");
-      if (why) {
-        viewWhy.set(v, why);
-        markedViews.set(v.name.toLowerCase(), id(v));
-        changed = true;
-      }
-    }
+  // Who names what: a name, folded, to the objects whose body or definition uses it. C and internal functions
+  // have no SQL text to read; their body is a symbol name.
+  const users = new Map<string, Obj[]>();
+  const objects: Obj[] = [];
+  for (const f of functions) {
+    const o: Obj = { kind: "function", schema: f.schema, name: f.name, row: f };
+    objects.push(o);
+    const lang = f.language.toLowerCase();
+    if (lang === "c" && !f.extension) mark(o, "it is a C function that belongs to no extension");
+    else if (!f.trusted && lang !== "c" && lang !== "internal" && lang !== "sql") mark(o, `it is written in the untrusted language ${f.language}`);
+    else if (PROCEDURAL.has(lang) && /\bEXECUTE\b/i.test(f.body)) mark(o, "it runs dynamic SQL with EXECUTE");
+    if (lang === "c" || lang === "internal") continue;
+    for (const w of words(f.body)) (users.get(w) ?? users.set(w, []).get(w)!).push(o);
+  }
+  for (const v of views) {
+    const o: Obj = { kind: "view", schema: v.schema, name: v.name, row: v };
+    objects.push(o);
+    for (const w of words(v.definition)) (users.get(w) ?? users.set(w, []).get(w)!).push(o);
+  }
+  const verb = (o: Obj) => (o.kind === "function" ? "its body" : "its definition");
+  for (const routine of known) for (const o of users.get(routine) ?? []) mark(o, `${verb(o)} calls ${routine}`);
+  for (let i = 0; i < queue.length; i++) {
+    const m = queue[i]!;
+    for (const o of users.get(m.name.toLowerCase()) ?? [])
+      if (o !== m) mark(o, `${verb(o)} ${m.kind === "function" ? "calls" : "reads"} ${id(m)}, which acts outside the transaction`);
   }
   const out: Effects = { functions: [], views: [] };
-  for (const [f, why] of fnWhy)
-    if (f.executable) out.functions.push({ schema: f.schema, name: f.name, why, oneArgument: f.minArgs <= 1 && (f.maxArgs < 0 || f.maxArgs >= 1) });
-  for (const [v, why] of viewWhy) if (v.selectable) out.views.push({ schema: v.schema, name: v.name, why });
+  for (const o of objects) {
+    const reason = why.get(o);
+    if (!reason) continue;
+    if (o.kind === "function") {
+      const f = o.row as FunctionRow;
+      if (f.executable) out.functions.push({ schema: f.schema, name: f.name, why: reason, oneArgument: f.minArgs <= 1 && (f.maxArgs < 0 || f.maxArgs >= 1) });
+    } else if ((o.row as ViewRow).selectable) out.views.push({ schema: o.schema, name: o.name, why: reason });
+  }
   return out;
 }
 
