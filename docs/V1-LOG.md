@@ -600,3 +600,42 @@ Adam asked for short flag options in nf, "like -c for --config". Nine options no
 - *The other options stay long-only*: `--resume`, `--replay`, `--runs-dir`, `--no-journal`, `--sql-commenter`, `--script`, `--toolset`, `--auth`, `--schema`, `--scripts`, `--check`, `--from-run`, `--status`, `--by`, `--all`, `--offline` and `--compact`. They are rarely typed, or their natural letter would collide with one already taken, such as `--schema`, `--script` and `--scripts` with `-s`.
 - *A letter means one option in every command*, and a unit test fails when a letter is used twice in a command, when one letter stands for two options, or when `-h` is taken.
 - *A short option is a word of its own.* It takes its value as `-c nf.yaml` or `-c=nf.yaml`, as the long form takes `--config nf.yaml` or `--config=nf.yaml`. Node's parser would read `-qc` as `-q -c` and `-cq` as `--config q`, so nf refuses with `USAGE` any other word that starts with one dash and the letter of an option, rather than guess. Bundling was not required, and refusing it keeps a typo from being read as a value. The check leaves alone what the long forms already handled: the word after a string option, such as the `-prod.yaml` of `--config -prod.yaml`, is left for Node's parser to call ambiguous, a word whose letter no option has, such as `-rev.ts`, gets "takes no -r", and `-c=nf.yaml` becomes `--config=nf.yaml` on every command, so that a command without `--config` says it takes no `--config` and `-q=1` says `--quiet` takes no value.
+
+### Lint and format (PR #63)
+
+Adam asked for a type checker on src/ and for the code to follow one consistent TypeScript format. The strict type check already covered src/ and ran in CI, so the work was a formatter and a linter, a one-time reformat, and a wider type check. Adam named Biome, and it fits: one tool, pinned exactly at 2.6.10, formats and lints with one configuration file and no plugins, where Prettier and ESLint would need two tools and their configurations kept in step. As Adam asked, it uses Biome's default formatting, except two-space indentation, with the 80-column line width set explicitly, and Biome's recommended rules. `npm run lint` runs `biome check` and writes nothing, `npm run format` runs `biome check --write`, and CI runs the lint right after the type check.
+
+**Scope.** Biome covers src/, scripts/, packages/adapter-kit/src and test/. It leaves out these files:
+
+- src/generated/, because `npm run gen` writes it.
+- packages/adapter-kit/src/contract.ts, because a unit test requires it to be byte for byte the same as spec/adapter.d.ts, and spec/ is out of scope.
+- examples/recover and examples/scripts, because tests assert their exact text and agents are shown it.
+- spec/, because those files are the contracts, and reformatting spec/script.d.ts would change what `nf guide` prints.
+- bench/ and eval/, which were not part of the request.
+- The untracked prototype files under bin/, src/, src/adapters/ and test/.
+
+**The reformat** is one commit, c496418, the output of `biome format --write` and nothing else. It touches 128 files, adding 26,608 lines and removing 5,838; most of the growth comes from wrapping at 80 columns lines that ran to 120 characters and more, up to 301. The whole suite, the build and `npm run gen -- --check` pass on it, and a comparison of the TypeScript syntax trees of all 128 files before and after, ignoring whitespace, quotes, trailing commas, semicolons and parentheses, found no difference. A spot-check of `git diff -w` showed only line breaks. One test scanned src/runtime/run.ts as text for every REFUSED raise site, with a pattern that assumed a call on one line and a double-quoted message; the commit before the reformat makes it accept line breaks and either quote, and checks that it found as many sites as there are. .git-blame-ignore-revs lists c496418, but scripts/land.sh squashes each pull request, so that hash never reaches main. The file only works if this pull request lands with a merge commit, or if its hash is replaced afterwards by the squash commit's.
+
+**Lint fixes that changed code**, each in a commit after the reformat:
+
+- *Import sorting.* Biome's organizeImports action reordered imports and exports in 38 files. No module has an import-time side effect that depends on the order.
+- *noControlCharactersInRegex.* The lexer's non-ASCII class `[^\x00-\x7f]` is now `[\u0080-￿]`, the same set of UTF-16 code units. A new lexer test pins the boundary: U+007F is no name character, while U+0080, U+00FF, U+D7FF, U+FFFF and a character outside the BMP are name characters, both in a name and in a dollar quote's tag.
+- *noDoubleEquals.* The adapter kit turned a number or bigint in a boolean column into `v != 0`, which relied on `0n == 0`. It now compares a number with 0 and a bigint with 0n, and a new test checks that 0, -0 and 0n become false and every other number and bigint, NaN included, becomes true.
+- *noAssignInExpressions and noCommaOperator.* Memos (`x ??= ...` inside an expression, get-or-set on a map), two line-reading loops, the sandbox's interrupt handler and the guide's `take()` now make each assignment a statement of its own. The interrupt handler still answers true only past the slice's deadline and sets both flags then, and `take()` still switches to the brief list of saved scripts only when the full list does not fit.
+- *useTemplate.* String concatenations became template literals. Biome marks this fix unsafe because `+` and a template literal convert an object by different hints, but every operand here is a string or a number. Three long ones became a named value and a short template.
+- *Smaller fixes.* Variables that shadowed the global `escape` were renamed, main's parsed arguments got a type, a conformance case's `run` returns `Promise<string | undefined> | Promise<void>` instead of `void` inside a union, three `a && a.b` tests became optional chains (two in the prelude, in conditions only), and in tests forEach callbacks became for-of loops, a test file stopped exporting, and type-only imports say so.
+
+**Suppressions**, both in src/runtime/prelude.js:
+
+- `noRedundantUseStrict` is suppressed because Biome reads the file as a module, while the sandbox evaluates it as a global script, where the directive matters.
+- `noThenProperty` is suppressed on a query and on a tool call, which are thenable by design so that a script can await them for their rows.
+
+**Rules turned off:**
+
+- `noNonNullAssertion` is off everywhere, with 673 findings. The type check runs with `noUncheckedIndexedAccess`, so `!` is how the code states an index it knows exists, and the rule's fix, an optional chain, would turn a broken invariant into a silent undefined.
+- `noTemplateCurlyInString` is off everywhere, with 39 findings. `${NAME}` in a plain string is nf.yaml's environment syntax and the text of scripts the tests run, never a template literal written with the wrong quotes.
+- `noExplicitAny` is off in test/ only, with 11 findings. There, `any` types the JSON a test reads from nf's own output and the requests to the mocked Anthropic SDK. src/ has no `any`.
+
+After these commits `npm run lint` reports no error, warning or note. It fails only on errors, so a later warning would not stop CI.
+
+**The type check** now covers scripts/**/*.ts through the root tsconfig, and `npm run typecheck` also runs packages/adapter-kit/tsconfig.json, which compiles the kit with its own rootDir and declaration output. Both were checked before only because tests import them. Neither revealed an error, and dist/ is unchanged because tsconfig.build.json sets its own include. The .mjs files stay unchecked.
