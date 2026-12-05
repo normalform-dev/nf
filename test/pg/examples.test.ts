@@ -1,0 +1,192 @@
+// The examples suite against a real server: every script in examples/scripts runs through the built nf as
+// examples/scripts/manifest.json says and returns the manifest's oracle values with the evidence it claims, and
+// every recovery pair in examples/recover ends with its folder's code and, fixed, returns ok. The oracle values in
+// the manifest were computed with independent SQL against the rows that examples/seed.mjs generates.
+//
+// The runs use a temporary nf.yaml with three sources, which this file writes: shop (the database of
+// NF_PGDATABASE, with its writer), archive (a copy of the shop made with scripts/test-db.mjs that lacks the orders
+// placed after 2025-12-24, with customers.name restricted and a statement timeout of 2 s) and shop-tools (the source
+// of examples/tools.yaml). examples/nf.yaml stays as it is.
+//   NF_PGHOST, NF_PGPORT, NF_PGDATABASE   default 127.0.0.1:54329 and shop
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CODES } from "../../src/runtime/errors.js";
+// @ts-expect-error: a plain JavaScript module without types
+import { seed } from "../../examples/seed.mjs";
+import { impliedKinds, type Manifest, type RecoveryRun, readHeader, type Step } from "../unit/examples-lib.js";
+
+const root = new URL("../../", import.meta.url).pathname;
+const cli = join(root, "dist", "src", "cli", "main.js");
+const scriptsDir = join(root, "examples", "scripts");
+const recoverDir = join(root, "examples", "recover");
+const host = process.env.NF_PGHOST ?? "127.0.0.1";
+const port = process.env.NF_PGPORT ?? "54329";
+const db = process.env.NF_PGDATABASE ?? "shop";
+const archiveDb = `${db}_archive`;
+const adminUrl = (name: string) => `postgres://postgres:nf-admin-dev@${host}:${port}/${name}`;
+const manifest = JSON.parse(readFileSync(join(scriptsDir, "manifest.json"), "utf8")) as Manifest;
+const tmp = mkdtempSync(join(tmpdir(), "nf-examples-"));
+const config = join(tmp, "nf.yaml");
+const run = promisify(execFile);
+
+const source = (database: string, extra: string) => `
+    type: postgres
+    host: ${host}
+    port: ${port}
+    database: ${database}
+    user: nf_reader
+    password: \${NF_READER_PASSWORD:-nf-reader-dev}${extra}`;
+
+beforeAll(async () => {
+  await seed(adminUrl(db));
+  execFileSync(process.execPath, [join(root, "scripts", "test-db.mjs"), archiveDb], { stdio: "ignore" });
+  const archive = new pg.Client({ connectionString: adminUrl(archiveDb) });
+  await archive.connect();
+  await archive.query("DELETE FROM order_lines WHERE order_id IN (SELECT id FROM orders WHERE order_date >= '2025-12-25')");
+  await archive.query("DELETE FROM orders WHERE order_date >= '2025-12-25'");
+  await archive.query("ANALYZE");
+  await archive.end();
+  writeFileSync(
+    config,
+    `sources:
+  shop:${source(db, `
+    writer:
+      user: nf_writer
+      password: \${NF_WRITER_PASSWORD:-nf-writer-dev}`)}
+  archive:${source(archiveDb, `
+    restricted: [public.customers.name]
+    statementTimeoutMs: 2000`)}
+toolbox:
+  - ${join(root, "examples", "tools.yaml")}
+runsDir: runs
+`,
+  );
+}, 120_000);
+
+afterAll(async () => {
+  // propose-change commits a change in its apply step, so the shop is seeded again for the files that run after.
+  await seed(adminUrl(db));
+  rmSync(tmp, { recursive: true, force: true });
+}, 60_000);
+
+/** Run nf with these arguments in the temporary project, and parse the one JSON document it prints. */
+async function nf(args: string[]): Promise<{ exit: number; doc: Record<string, unknown> }> {
+  const env = { ...process.env, NF_PGDATABASE: db };
+  try {
+    const { stdout } = await run(process.execPath, [cli, ...args, "--config", config], { cwd: tmp, env, maxBuffer: 64 * 1024 * 1024 });
+    return { exit: 0, doc: JSON.parse(stdout) };
+  } catch (e) {
+    const x = e as { code?: number; stdout?: string; stderr?: string };
+    if (typeof x.code !== "number" || !x.stdout) throw new Error(`nf ${args.join(" ")}: ${x.stderr ?? String(e)}`);
+    return { exit: x.code, doc: JSON.parse(x.stdout) };
+  }
+}
+
+/** The value at a dotted path, such as result.byRegion.Central or evidence.0.kind. */
+function at(doc: unknown, path: string): unknown {
+  let v: unknown = doc;
+  for (const k of path.split(".")) v = v == null ? undefined : (v as Record<string, unknown>)[k];
+  return v;
+}
+
+/** A string "$2.result.token" is that path of step 2's output; anything else is itself. */
+function resolveRef(v: unknown, outputs: Record<string, unknown>[]): unknown {
+  if (typeof v === "string" && /^\$\d+\./.test(v)) {
+    const [, n, path] = /^\$(\d+)\.(.*)$/.exec(v)!;
+    return at(outputs[Number(n) - 1], path!);
+  }
+  if (Array.isArray(v)) return v.map((x) => resolveRef(x, outputs));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, resolveRef(x, outputs)]));
+  return v;
+}
+
+/**
+ * Check one expected value. {$match: regex}, {$gte: n} and {$lte: n} are predicates; any other object or array is
+ * compared key by key, so that a predicate may sit inside it; anything else must be equal.
+ */
+function check(actual: unknown, expected: unknown, path: string): void {
+  if (Array.isArray(expected)) {
+    expect(Array.isArray(actual), `${path} is an array`).toBe(true);
+    expect((actual as unknown[]).length, `${path}.length`).toBe(expected.length);
+    return expected.forEach((e, i) => check((actual as unknown[])[i], e, `${path}.${i}`));
+  }
+  if (expected && typeof expected === "object") {
+    const e = expected as Record<string, unknown>;
+    if ("$match" in e) return void expect(String(actual), path).toMatch(new RegExp(String(e.$match)));
+    if ("$gte" in e || "$lte" in e) {
+      expect(typeof actual, path).toBe("number");
+      if ("$gte" in e) expect(actual as number, path).toBeGreaterThanOrEqual(e.$gte as number);
+      if ("$lte" in e) expect(actual as number, path).toBeLessThanOrEqual(e.$lte as number);
+      return;
+    }
+    expect(actual !== null && typeof actual === "object" && !Array.isArray(actual), `${path} is an object`).toBe(true);
+    expect(Object.keys(actual as object).sort(), `${path}: its keys`).toEqual(Object.keys(e).sort());
+    return Object.entries(e).forEach(([k, v]) => check((actual as Record<string, unknown>)[k], v, `${path}.${k}`));
+  }
+  expect(actual, path).toEqual(expected);
+}
+
+/** The options of nf run for a step. */
+function runOptions(s: { args?: unknown; mode?: string; source?: string; budget?: Record<string, number>; approve?: unknown; resume?: unknown; replay?: unknown }): string[] {
+  const out: string[] = ["--quiet"];
+  if (s.args !== undefined) out.push("--args", JSON.stringify(s.args));
+  if (s.mode) out.push("--mode", s.mode);
+  if (s.source) out.push("--source", s.source);
+  if (s.budget) out.push("--budget", Object.entries(s.budget).map(([k, v]) => `${k}=${v}`).join(","));
+  if (s.approve) out.push("--approve", String(s.approve));
+  if (s.resume) out.push("--resume", String(s.resume));
+  if (s.replay) out.push("--replay", String(s.replay));
+  return out;
+}
+
+describe("the examples suite", () => {
+  for (const entry of manifest.examples) {
+    const steps: Step[] = entry.steps ?? [entry];
+    it(`${entry.script}: ${entry.title ?? readHeader(readFileSync(join(scriptsDir, entry.script), "utf8")).question}`, async () => {
+      const outputs: Record<string, unknown>[] = [];
+      const kinds = new Set<string>();
+      for (const [i, raw] of steps.entries()) {
+        const step = resolveRef(raw, outputs) as Step;
+        const where = `${entry.script} step ${i + 1}`;
+        const { exit, doc } = step.nf
+          ? await nf(step.nf)
+          : await nf(["run", join(scriptsDir, step.script ?? entry.script), ...runOptions(step)]);
+        expect(exit, `${where}: ${JSON.stringify(doc.error)}`).toBe(step.exit ?? 0);
+        for (const [path, value] of Object.entries(step.expect ?? {})) check(at(doc, path), value, `${where}: ${path}`);
+        const evidence = (doc.evidence ?? []) as { kind: string }[];
+        for (const e of evidence) kinds.add(e.kind);
+        for (const k of step.evidence ?? []) expect(evidence.map((e) => e.kind), `${where}: evidence of kind ${k}`).toContain(k);
+        outputs.push(doc);
+      }
+      // What the Uses line names must show in the envelopes: each call's kind of evidence, a note, a saved file.
+      const implied = impliedKinds(readHeader(readFileSync(join(scriptsDir, entry.script), "utf8")).uses);
+      for (const any of implied.kinds) expect(any.some((k) => kinds.has(k)), `${entry.script} leaves evidence of kind ${any.join(" or ")}`).toBe(true);
+      if (implied.notes) expect(outputs.some((d) => ((d.notes as unknown[] | undefined) ?? []).length > 0), `${entry.script} proposes a note`).toBe(true);
+      if (implied.artifacts) expect(outputs.some((d) => ((d.artifacts as unknown[] | undefined) ?? []).length > 0), `${entry.script} saves a file`).toBe(true);
+    }, 120_000);
+  }
+});
+
+describe("the recovery pairs", () => {
+  for (const code of readdirSync(recoverDir).sort()) {
+    for (const cause of readdirSync(join(recoverDir, code)).sort()) {
+      const dir = join(recoverDir, code, cause);
+      if (!existsSync(join(dir, "run.json"))) continue;
+      it(`${code}/${cause}: fails.ts ends with ${code}, and fixed.ts returns ok`, async () => {
+        const r = JSON.parse(readFileSync(join(dir, "run.json"), "utf8")) as RecoveryRun;
+        const fails = await nf(["run", join(dir, "fails.ts"), ...runOptions(r)]);
+        expect((fails.doc.error as { code?: string } | undefined)?.code, JSON.stringify(fails.doc.error)).toBe(code);
+        expect(fails.exit).toBe(CODES[code as keyof typeof CODES]);
+        const fixed = await nf(["run", join(dir, "fixed.ts"), ...runOptions({ ...r, ...r.fixed })]);
+        expect(fixed.doc.error, `${code}/${cause}/fixed.ts`).toBeUndefined();
+        expect(fixed.exit).toBe(0);
+        expect(fixed.doc.ok).toBe(true);
+      }, 120_000);
+    }
+  }
+});

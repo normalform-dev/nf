@@ -1,3 +1,5 @@
+// Question: What was the revenue of each region and month in one year, and who were the five largest customers?
+// Uses: sql, sql.id, sql.bucket, sql.decimal, sql.limit, parallel, phase, meta.phases, meta.args, query.opts, rows.ref
 export const meta = {
   name: "revenue-by-region",
   description: "Revenue by region and month for one year, and the five largest customers",

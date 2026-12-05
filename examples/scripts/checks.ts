@@ -1,3 +1,5 @@
+// Question: What does nf do with a misspelled column, a hidden write, a proposed change and a large read?
+// Uses: query.describe, query.explain, query.opts, propose, apply, parallel, catalog.schemas, catalog.tables, catalog.columns, catalog.keys
 export const meta = {
   name: "checks",
   description: "Small cases for the demo: a misspelled column, two hidden writes, a change, an estimate",
