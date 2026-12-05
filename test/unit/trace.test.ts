@@ -2,28 +2,56 @@
 // evidence, and that the mapepire adapter's statement checks read a tagged statement as they read it untagged.
 import { spawn } from "node:child_process";
 import { afterEach, describe, expect, it } from "vitest";
+import type { AdapterError } from "../../spec/adapter.js";
 import { MapepireClient } from "../../src/adapters/mapepire/client.js";
 import { type MapepireAdapter, openMapepire, type StartClient } from "../../src/adapters/mapepire/index.js";
 import { db2i } from "../../src/adapters/mapepire/profiles/db2i.js";
 import { postgresql } from "../../src/adapters/mapepire/profiles/postgresql.js";
 import type { EngineProfile } from "../../src/adapters/mapepire/profiles/profile.js";
+import { DbError } from "../../src/runtime/errors.js";
 import { type EvidenceEntry, run } from "../../src/runtime/run.js";
-import { traceComment, withTraceTag } from "../../src/runtime/trace.js";
-import { fakeAdapter, opts } from "./fake.js";
+import { traceComment, untagError, withTraceTag } from "../../src/runtime/trace.js";
+import { fakeAdapter, opts, shopDatabase } from "./fake.js";
 
 const ID = "run_0123456789ab";
+/** How PostgreSQL quotes, as the bridge reads it from its card. */
+const PG = { quote: '"', dollarQuotes: true } as const;
 
 describe("the trace comment", () => {
   it("is sqlcommenter's key='value' list, on a line of its own, before a trailing semicolon", () => {
     expect(traceComment(ID, "q3")).toBe(`/*nf_run='${ID}',nf_ref='q3'*/`);
-    expect(withTraceTag("SELECT 1", ID, "q1")).toBe(`SELECT 1\n/*nf_run='${ID}',nf_ref='q1'*/`);
-    expect(withTraceTag("SELECT 1;  \n", ID, "q1")).toBe(`SELECT 1\n/*nf_run='${ID}',nf_ref='q1'*/;`);
+    expect(withTraceTag("SELECT 1", ID, "q1", PG)).toBe(`SELECT 1\n/*nf_run='${ID}',nf_ref='q1'*/`);
+    expect(withTraceTag("SELECT 1;  \n", ID, "q1", PG)).toBe(`SELECT 1\n/*nf_run='${ID}',nf_ref='q1'*/;`);
     // A trailing -- comment ends at the line break, so it cannot swallow the tag.
-    expect(withTraceTag("SELECT 1 -- note", ID, "q1")).toBe(`SELECT 1 -- note\n/*nf_run='${ID}',nf_ref='q1'*/`);
+    expect(withTraceTag("SELECT 1 -- note", ID, "q1", PG)).toBe(`SELECT 1 -- note\n/*nf_run='${ID}',nf_ref='q1'*/`);
   });
 
   it("encodes a value so that it can close neither its quotes nor the comment", () => {
     expect(traceComment("a'b*/c d", "q1")).toBe("/*nf_run='a%27b%2A%2Fc%20d',nf_ref='q1'*/");
+  });
+
+  it("is left off a statement that ends inside a string, a quoted name or a block comment, which the engine would read it into", () => {
+    for (const t of ["SELECT 'x AS n", "SELECT 1 AS n /* open", "SELECT $$x AS n", 'SELECT 1 AS "n', "SELECT E'x\\' AS n", "SELECT 1 /* a /* b */ AS n"])
+      expect(withTraceTag(t, ID, "q1", PG), t).toBe(t);
+    // Closed ones are tagged, and $$ opens nothing on an engine without dollar quotes.
+    for (const t of ["SELECT 'x' AS n", "SELECT 1 AS n /* closed */", "SELECT $$x$$ AS n", 'SELECT 1 AS "n"', "SELECT 1 -- 'open"])
+      expect(withTraceTag(t, ID, "q1", PG), t).toBe(`${t}\n${traceComment(ID, "q1")}`);
+    expect(withTraceTag("SELECT $$x", ID, "q1", { quote: '"', dollarQuotes: false })).toBe(`SELECT $$x\n${traceComment(ID, "q1")}`);
+  });
+
+  it("is taken out of an engine's error, from its message and from its position", () => {
+    const c = traceComment(ID, "q2");
+    const L = c.length + 1;
+    const text = "SELECT 1 AS n FROM";
+    expect(untagError({ message: `syntax error at or near "FROM\n${c}"` }, text, ID, "q2")).toEqual({ message: 'syntax error at or near "FROM"' });
+    expect(untagError({ message: `near "${c}": syntax error` }, text, ID, "q2")).toEqual({ message: 'near "": syntax error' });
+    // A position before the comment stays; one past it moves back by its length; one inside it is where it was inserted.
+    expect(untagError({ message: "m", position: 8 }, text, ID, "q2").position).toBe(8);
+    expect(untagError({ message: "m", position: 19 + L }, text, ID, "q2").position).toBe(19);
+    expect(untagError({ message: "m", position: 19 + L }, `${text};`, ID, "q2").position).toBe(19);
+    expect(untagError({ message: "m", position: 25 }, text, ID, "q2").position).toBe(19);
+    // Positions count code points: an emoji before the comment is one.
+    expect(untagError({ message: "m", position: 5 + L }, "\u{1F600}abc", ID, "q2").position).toBe(5);
   });
 });
 
@@ -73,8 +101,48 @@ describe("a run with trace tags", () => {
   });
 });
 
+describe("a failing statement with trace tags", () => {
+  it("leaves the evidence as it is without tags, with no part of the tag in an engine's message", async () => {
+    const shop = shopDatabase();
+    try {
+      const script = `export default async function () {
+        const out = [];
+        for (const q of [sql\`SELECT 'x AS n\`, sql\`SELECT 1 AS n /* open\`, sql\`SELECT 1 AS n FROM\`, sql\`SELECT nope FROM regions\`]) {
+          try { await q; } catch (e) { out.push(e.code); }
+        }
+        return out;
+      }`;
+      const go = (traceTags: boolean) => {
+        // The kit's errors become DbError where nf loads a connector (src/cli/connector.ts); this fake is used directly.
+        const fake = fakeAdapter("db", [], { shop });
+        const execute = fake.execute.bind(fake);
+        fake.execute = async (...a) => {
+          try {
+            return await execute(...a);
+          } catch (e) {
+            throw new DbError(e as AdapterError);
+          }
+        };
+        return run(opts(script, fake, { traceTags }));
+      };
+      const off = await go(false);
+      const on = await go(true);
+      expect(off.envelope.ok, JSON.stringify(off.envelope.error)).toBe(true);
+      expect(on.envelope.result).toEqual(off.envelope.result);
+      const errors = (o: typeof on) => o.envelope.evidence.map((e) => e.error);
+      // SQLite accepts a block comment left open at the end, so the second statement succeeds.
+      expect(errors(off).map((e) => e?.code ?? null)).toEqual(["OTHER", null, "SYNTAX", "UNKNOWN_COLUMN"]);
+      expect(errors(on)[0]!.message).toMatch(/unrecognized token/);
+      expect(errors(on)).toEqual(errors(off));
+      expect(JSON.stringify(on.envelope)).not.toContain("nf_run=");
+    } finally {
+      shop.close();
+    }
+  });
+});
+
 describe("the mapepire adapter's statement checks, on a tagged statement", () => {
-  const tag = (t: string) => withTraceTag(t, ID, "q1");
+  const tag = (t: string) => withTraceTag(t, ID, "q1", PG);
 
   it("give each profile the same answer as for the statement without the tag", () => {
     const statements = [

@@ -47,9 +47,19 @@ const at = (re: RegExp, text: string, i: number) => {
 
 /** Split a statement into tokens. Unterminated strings, identifiers and comments run to the end of the text. */
 export function lex(text: string, options: LexOptions): Token[] {
+  return scan(text, options).tokens;
+}
+
+/** Whether the statement ends inside a string, a quoted name or a /* comment that it never closes. */
+export function endsOpen(text: string, options: LexOptions): boolean {
+  return scan(text, options).open;
+}
+
+function scan(text: string, options: LexOptions): { tokens: Token[]; open: boolean } {
   const tokens: Token[] = [];
   const close = options.quote === "[" ? "]" : options.quote;
   let i = 0;
+  let open = false;
 
   /** Read a literal whose closing character is `end`, doubled for itself, from the index after its opening. */
   const quoted = (end: string, backslash: boolean): string => {
@@ -70,6 +80,7 @@ export function lex(text: string, options: LexOptions): Token[] {
         i++;
       }
     }
+    open = true;
     return out;
   };
 
@@ -91,6 +102,7 @@ export function lex(text: string, options: LexOptions): Token[] {
           if (depth === 0) break;
         } else i++;
       }
+      if (depth > 0) open = true;
     } else if (ch === "'") {
       i++;
       tokens.push({ kind: "string", text: quoted("'", false) });
@@ -104,6 +116,7 @@ export function lex(text: string, options: LexOptions): Token[] {
     } else if (ch === "$" && options.dollarQuotes && at(DOLLAR_TAG, text, i)) {
       const tag = at(DOLLAR_TAG, text, i)!;
       const end = text.indexOf(tag, i + tag.length);
+      if (end < 0) open = true;
       tokens.push({ kind: "string", text: text.slice(i + tag.length, end < 0 ? text.length : end) });
       i = end < 0 ? text.length : end + tag.length;
     } else if (ch === "$" && /[0-9]/.test(text[i + 1] ?? "")) {
@@ -137,7 +150,7 @@ export function lex(text: string, options: LexOptions): Token[] {
       i++;
     }
   }
-  return decodeUnicodeNames(tokens);
+  return { tokens: decodeUnicodeNames(tokens), open };
 }
 
 /**

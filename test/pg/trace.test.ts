@@ -72,6 +72,25 @@ describe("trace tags", () => {
     }
   });
 
+  it("leave the evidence of statements the engine rejects as it is without tags", async () => {
+    const script = `export const meta = { name: "rejected", description: "statements PostgreSQL refuses" };
+export default async function () {
+  const out = [];
+  for (const q of [sql\`SELECT 'x AS n\`, sql\`SELECT 1 AS n /* open\`, sql\`SELECT $$x AS n\`, sql\`SELECT 1 AS n FROM\`, sql\`SELECT 1 AS n FROM;\`, sql\`SELECT nope FROM regions\`]) {
+    try { await q; } catch (e) { out.push(e.code); }
+  }
+  return out;
+}`;
+    const off = await go(script);
+    const on = await go(script, { traceTags: true });
+    expect(off.envelope.ok, JSON.stringify(off.envelope.error)).toBe(true);
+    expect(off.envelope.result).toEqual(["SYNTAX", "SYNTAX", "SYNTAX", "SYNTAX", "SYNTAX", "UNKNOWN_COLUMN"]);
+    expect(on.envelope.result).toEqual(off.envelope.result);
+    expect(off.envelope.evidence[0]!.error!.message).toMatch(/unterminated quoted string/);
+    expect(on.envelope.evidence.map((e) => e.error)).toEqual(off.envelope.evidence.map((e) => e.error));
+    expect(JSON.stringify(on.envelope)).not.toContain("nf_run=");
+  });
+
   it("keep a statement with a trailing semicolon and a trailing line comment one valid statement", async () => {
     const script = `export const meta = { name: "endings", description: "statements that end in a semicolon or a comment" };
 export default async function () {

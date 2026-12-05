@@ -4,7 +4,7 @@
 // the global args. The CLI lists, saves and runs them here, and the MCP server lists each one as a tool of its own,
 // with inputSchema as the tool's input schema.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { UsageError } from "../runtime/errors.js";
 import { readMeta, run, type RunOptions, type RunOutcome } from "../runtime/run.js";
 
@@ -125,7 +125,8 @@ const PARAM_TYPE: Record<string, ParamType> = { string: "string", integer: "inte
 
 /**
  * Save the script of an earlier run as scripts/<name>.ts, with a header written from its meta: meta.description, and
- * a @param line for each property of meta.args. An existing file is never replaced.
+ * a @param line for each property of meta.args. A script that already starts with a block comment keeps it as its
+ * header and is saved unchanged. An existing file is never replaced.
  */
 export async function saveScriptFromRun(configPath: string, runsDir: string, name: string, runId: string): Promise<{ name: string; path: string }> {
   checkName(name);
@@ -136,6 +137,12 @@ export async function saveScriptFromRun(configPath: string, runsDir: string, nam
   if (existsSync(path)) throw new UsageError(`${path} already exists: choose another name, or delete the file first`, "USAGE");
   const text = readFileSync(from, "utf8");
   const meta = await readMeta(text);
+  // A script that already starts with a header, such as a run of a saved script, is saved as it is: a second header
+  // in front of it would hide its @param lines, because only the leading block comment is read.
+  if (/^\s*\/\*/.test(text)) {
+    parseHeader(text, `the script of run ${runId}`);
+    return write(configPath, path, text);
+  }
   const props = (meta.args?.properties ?? {}) as Record<string, { type?: unknown; description?: unknown }>;
   const required = new Set(Array.isArray(meta.args?.required) ? (meta.args.required as string[]) : []);
   const lines = [meta.description.replace(/\s+/g, " ").trim()];
@@ -147,18 +154,25 @@ export async function saveScriptFromRun(configPath: string, runsDir: string, nam
     lines.push(`@param ${prop}${required.has(prop) ? "" : "?"} ${type}${desc}`);
   }
   const header = `/**\n${lines.map((l) => ` * ${l.replace(/\*\//g, "* /")}`).join("\n")}\n */\n`;
+  return write(configPath, path, header + text);
+}
+
+/** Write a new saved script, never over a file that exists. */
+function write(configPath: string, path: string, text: string): { name: string; path: string } {
   try {
     mkdirSync(scriptsDir(configPath), { recursive: true });
-    writeFileSync(path, header + text, { flag: "wx" });
+    writeFileSync(path, text, { flag: "wx" });
   } catch (e) {
     throw new UsageError(`cannot write ${path}: ${(e as Error).message}`, "USAGE");
   }
-  return { name, path };
+  return { name: basename(path, ".ts"), path };
 }
 
 /**
  * Run a saved script: its args are checked against meta.args and against its @param lines, and a mismatch ends the
- * run with BAD_ARGS in its envelope. The caller gives the sources and the other run options, as for run().
+ * run with BAD_ARGS in its envelope. The caller gives the sources and the other run options, as for run(). The script
+ * is loaded before the run starts, so an unknown name (USAGE) or a malformed header (BAD_SCRIPT) rejects the promise
+ * with a UsageError instead of resolving to an envelope, as nf run prints a failure document for them.
  */
 export async function runSavedScript(configPath: string, name: string, options: Omit<RunOptions, "script" | "scriptPath" | "argsSchema">): Promise<RunOutcome> {
   const script = loadSavedScript(configPath, name);

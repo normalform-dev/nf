@@ -10,7 +10,7 @@ import { Ledger, type LedgerLine } from "./ledger.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
 import { render, type Rendered } from "./render.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
-import { withTraceTag } from "./trace.js";
+import { untagError, withTraceTag } from "./trace.js";
 
 export type Mode = "observe" | "propose" | "apply";
 
@@ -191,11 +191,11 @@ export function checkContract(source: string, contract: unknown): void {
 }
 
 /** Read and check a script's meta without connecting to anything. Every call is refused. */
-export async function readMeta(script: string, sourceNames: string[] = ["default"], args: unknown = {}): Promise<Meta> {
+export async function readMeta(script: string, sourceNames: string[] = ["default"]): Promise<Meta> {
   const js = strip(script);
   const refuse = async () => ({ error: { code: "REFUSED", message: "reading meta: no call is sent", stop: true } });
   const sandbox = await createSandbox(js, {
-    info: { defaultSource: sourceNames[0], sources: sourceNames.map((name) => ({ name, card: null })), args },
+    info: { defaultSource: sourceNames[0], sources: sourceNames.map((name) => ({ name, card: null })) },
     call: refuse,
     budget: () => ({}),
     phase: () => {},
@@ -424,7 +424,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const defaultSource = opts.defaultSource ?? sourceNames[0]!;
     if (!sourceNames.includes(defaultSource)) throw new UsageError(`default source ${defaultSource} is not configured`);
 
-    meta = await readMeta(opts.script, sourceNames, opts.args ?? {});
+    // meta is read without the args, as nf check reads it, because meta.args is what the args are checked against.
+    meta = await readMeta(opts.script, sourceNames);
     const argErrors = schemaErrors(meta.args, opts.args ?? {});
     if (argErrors.length) throw new UsageError(`args do not match meta.args: ${argErrors.join("; ")}`, "BAD_ARGS");
     const paramErrors = opts.argsSchema ? schemaErrors(opts.argsSchema, opts.args ?? {}) : [];
@@ -486,8 +487,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       return `${base}:${n}`;
     };
     const remainingMs = () => Math.max(MIN_STATEMENT_MS, Math.floor(deadline - performance.now()));
+    /** The text each call's trace comment was added to, by ref, so that an engine's error on it can be read back without the comment. */
+    const taggedText = new Map<string, string>();
     /** A statement as it is sent: with its trace comment when the run adds them. The evidence keeps it without. */
-    const tagged = (text: string, ref: string) => (opts.traceTags ? withTraceTag(text, runId, ref) : text);
+    const tagged = (adapter: Adapter, text: string, ref: string) => {
+      if (!opts.traceTags) return text;
+      const sent = withTraceTag(text, runId, ref, { quote: adapter.card.identifiers.quote, dollarQuotes: adapter.card.parameters.style === "numbered" });
+      if (sent !== text) taggedText.set(ref, text);
+      return sent;
+    };
     /**
      * Spend statements in the same synchronous step as the check, before the await they pay for, so
      * that calls running in parallel cannot all pass the check before any of them counts.
@@ -598,7 +606,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "describe") {
           const hit = cache.get(key);
           if (!hit) takeStatements(1);
-          const columns = hit ? (hit.columns as Column[]) : await adapter!.describe(tagged(r!.text, ref));
+          const columns = hit ? (hit.columns as Column[]) : await adapter!.describe(tagged(adapter!, r!.text, ref));
           Object.assign(ev, { columns: columns.length, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
           folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, columns });
           return { columns };
@@ -606,7 +614,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "explain") {
           const hit = cache.get(key);
           if (!hit) takeStatements(1);
-          const explain = hit ? (hit.explain as { estimatedRows: number | null; plan: string }) : await adapter!.explain(tagged(r!.text, ref), r!.params);
+          const explain = hit ? (hit.explain as { estimatedRows: number | null; plan: string }) : await adapter!.explain(tagged(adapter!, r!.text, ref), r!.params);
           Object.assign(ev, { estimated_rows: explain.estimatedRows, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
           folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, explain });
           return { explain };
@@ -628,7 +636,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           if (spent.rows >= limits.rows) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
           if (kind === "sql" && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
             takeStatements(1);
-            const est = (await adapter!.explain(tagged(r!.text, ref), r!.params)).estimatedRows;
+            const est = (await adapter!.explain(tagged(adapter!, r!.text, ref), r!.params)).estimatedRows;
             ev.estimated_rows = est;
             if (est !== null && est > limits.estimatedRows)
               stop("ESTIMATE_EXCEEDED", `the optimizer expects ${est} rows; this run allows ${limits.estimatedRows} per statement. The statement was not run`);
@@ -667,7 +675,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
               const timeoutMs = remainingMs();
               const timer = setTimeout(() => void adapter!.cancel(ref).catch(() => {}), timeoutMs + CALL_CANCEL_GRACE_MS);
               try {
-                res = await adapter!.execute(tagged(r!.text, ref), r!.params, { maxRows, timeoutMs, callId: ref });
+                res = await adapter!.execute(tagged(adapter!, r!.text, ref), r!.params, { maxRows, timeoutMs, callId: ref });
               } finally {
                 clearTimeout(timer);
               }
@@ -791,7 +799,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       takeStatements(1);
       let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card.identifiers.unquotedFold))).find((k) => k.kind === "primary")?.columns ?? []) : [];
       // The write runs in a transaction on the writer identity, and the transaction is rolled back.
-      const res = await writerTx(adapter, ev.source, (tx) => touch(tx, adapter, { source: ev.source, text: tagged(text, ev.ref), params: r.params, verb, table, pk }), false);
+      const res = await writerTx(adapter, ev.source, (tx) => touch(tx, adapter, { source: ev.source, text: tagged(adapter, text, ev.ref), params: r.params, verb, table, pk }), false);
       const affected = res.affected;
       const order = (a: Record<string, unknown>, b: Record<string, unknown>) => {
         for (const k of pk) {
@@ -861,7 +869,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           adapter,
           ev.source,
           async (tx) => {
-            const out = await touch(tx, adapter, { ...p!, text: tagged(p!.text, ev.ref) }, p!.affected);
+            const out = await touch(tx, adapter, { ...p!, text: tagged(adapter, p!.text, ev.ref) }, p!.affected);
             if (out.affected !== p!.affected) stop("CHANGE_DRIFTED", `the change touched ${out.affected} rows and ${p!.affected} were proposed; it was rolled back`);
             if (p!.pre !== null && rowsDigest(out.before) !== p!.pre) stop("CHANGE_DRIFTED", "the rows the change touches have changed since it was proposed; it was rolled back");
             if (p!.post !== null && rowsDigest(out.after) !== p!.post) stop("CHANGE_DRIFTED", "the change leaves its rows other than it did when it was proposed; it was rolled back");
@@ -893,6 +901,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       let isStop: boolean;
       if (e instanceof DbError) {
         err = { code: e.code, message: e.message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...(e.position !== undefined ? { position: e.position } : {}), ...(e.candidates ? { candidates: e.candidates } : {}) };
+        // The engine's message and position may quote the statement as it was sent, trace comment and all.
+        const sentText = taggedText.get(ev.ref);
+        if (sentText !== undefined) err = untagError(err, sentText, runId, ev.ref);
         if ((e.code === "UNKNOWN_COLUMN" || e.code === "UNKNOWN_TABLE") && adapter && r) {
           const more = await candidatesFor(adapter, e.code, r.text);
           if (more?.length) err.candidates = [...new Set([...(err.candidates ?? []), ...more])];

@@ -73,6 +73,17 @@ describe("the global args", () => {
     const out = await run(opts("const top = Object.keys(args).length;\nexport default async function () { return top; }", fakeAdapter("db", [])));
     expect(out.envelope).toMatchObject({ ok: true, result: 0 });
   });
+
+  it("is empty while the meta the args are checked against is read, so meta.args cannot depend on them", async () => {
+    const script = `export const meta = {
+  name: "m", description: "d",
+  args: args.skip ? undefined : { type: "object", properties: { year: { type: "integer" } }, required: ["year"], additionalProperties: false },
+};
+export default async function () { return args.year; }`;
+    const out = await run(opts(script, fakeAdapter("db", []), { args: { skip: true, year: "not a number" } }));
+    expect(out.envelope).toMatchObject({ ok: false, error: { code: "BAD_ARGS" } });
+    expect((await run(opts(script, fakeAdapter("db", []), { args: { year: 2025 } }))).envelope).toMatchObject({ ok: true, result: 2025 });
+  });
 });
 
 describe("saved scripts", () => {
@@ -129,6 +140,19 @@ export default async function () { return [args.year, args.region ?? null]; }
     await expect(saveScriptFromRun(config, runsDir, "other", "x")).rejects.toMatchObject({ code: "BAD_RUN_ID" });
     await expect(saveScriptFromRun(config, runsDir, "a/b", id)).rejects.toMatchObject({ code: "USAGE" });
     expect(existsSync(join(scripts, "other.ts"))).toBe(false);
+  });
+
+  it("keep their header when a run of one is saved again", async () => {
+    const runsDir = join(tmp, "runs-resave");
+    const first = await runSavedScript(config, "orders", { sources, runsDir, args: { region: "East", limit: 5 } });
+    expect(first.envelope.ok, JSON.stringify(first.envelope.error)).toBe(true);
+    const saved = await saveScriptFromRun(config, runsDir, "orders-again", first.envelope.run.id);
+    expect(readFileSync(saved.path, "utf8")).toBe(SAVED);
+    const again = await readSavedScript(config, "orders-again");
+    expect(again.params).toEqual((await readSavedScript(config, "orders")).params);
+    expect(again.inputSchema).toMatchObject({ required: ["region", "limit"] });
+    expect((await runSavedScript(config, "orders-again", { sources, runsDir: null })).envelope.error).toMatchObject({ code: "BAD_ARGS" });
+    rmSync(saved.path);
   });
 
   it("are listed, saved and run from the command line", () => {
