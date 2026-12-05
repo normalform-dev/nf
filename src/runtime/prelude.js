@@ -29,6 +29,18 @@
       throw new ColumnError(`no column ${k} in ${r.ref} (${r.label}). Its columns: ${r.columns.map((c) => c.name).join(", ")}`);
     },
   });
+  // An API object whose missing members throw: reading catalog.searh ends the run with a message that lists what
+  // exists, instead of an undefined that fails later as "not a function". The prelude's own probes pass.
+  const PROBES = new Set(["__frag", "__parts", "__source", "__options", "raw"]);
+  const strictApi = (obj, what) => {
+    const members = Object.keys(obj).join(", ");
+    return new Proxy(obj, {
+      get(t, k) {
+        if (typeof k !== "string" || k in t || PASS.has(k) || PROBES.has(k)) return t[k];
+        throw new RangeError(`${what} has no member ${k}. Its members: ${members}`);
+      },
+    });
+  };
   const toRows = (r) => {
     const rows = r.rows.map((row) => strictRow(row, r));
     for (const k of ["ref", "columns", "truncated", "source", "elapsedMs", "cached"])
@@ -105,7 +117,7 @@
       if (!Number.isInteger(scale) || scale < 0 || scale > 38) throw new TypeError("sql.decimal: scale is a whole number from 0 to 38");
       return frag("decimal", toParts(expr, "sql.decimal"), scale);
     };
-    return Object.freeze(sql);
+    return strictApi(Object.freeze(sql), "sql");
   };
 
   const info = parse(hostSync("info", ""));
@@ -113,7 +125,7 @@
     const cat = (fn) => (...a) => query({ kind: "catalog", source: name, name: fn, params: a });
     return Object.freeze({
       name, card, sql: makeSql(name),
-      catalog: Object.freeze({
+      catalog: strictApi(Object.freeze({
         schemas: cat("schemas"), tables: cat("tables"), columns: cat("columns"), keys: cat("keys"), notes: cat("notes"),
         /** Table names, column names and accepted notes that contain the text, on every source of the run. */
         search: (text) => query({ kind: "catalog", source: name, name: "search", params: [text] }),
@@ -121,8 +133,8 @@
         sample: (table, n) => query({ kind: "catalog", source: name, name: "sample", params: n === undefined ? [table] : [table, n] }),
         /** One profile row per column of the table. */
         profile: (table) => query({ kind: "catalog", source: name, name: "profile", params: [table] }),
-      }),
-      notes: Object.freeze({
+      }), "catalog"),
+      notes: strictApi(Object.freeze({
         /** Propose a field note about a table or column of this source. It is written as proposed when the run returns. */
         propose: (n) => {
           if (!n || typeof n !== "object") throw new TypeError("notes.propose: pass { table, column?, text, evidence }");
@@ -132,7 +144,7 @@
             return r;
           });
         },
-      }),
+      }), "notes"),
     });
   };
   const all = Object.freeze(info.sources.map(api));
@@ -188,7 +200,7 @@
      * query that has not been awaited copies its rows into a new table on the host, so they never enter the
      * sandbox; local.table(name, rows) loads rows the script holds.
      */
-    local: Object.freeze({
+    local: strictApi(Object.freeze({
       sql: makeSql("local"),
       table: (name, from) => {
         if (isQuery(from)) return send({ kind: "load", name, source: from.__source, parts: from.__parts }, from.__options);
@@ -197,7 +209,7 @@
         // call returned before it trusts the ref, the call's columns or whether the call was cut.
         return send({ kind: "load", name, rows: from, ...(typeof from.ref === "string" ? { ref: from.ref } : {}) });
       },
-    }),
+    }), "local"),
     tools: toolsApi,
     source: (name) => {
       const s = all.find((x) => x.name === name);
@@ -222,7 +234,7 @@
     }))),
     phase: (title) => { phaseNow = String(title); hostSync("phase", phaseNow); },
     log: (m) => { hostSync("log", String(m)); },
-    budget: Object.freeze({ statements: meter("statements"), rows: meter("rows"), seconds: secondsMeter }),
+    budget: strictApi(Object.freeze({ statements: meter("statements"), rows: meter("rows"), seconds: secondsMeter }), "budget"),
     /** The run's arguments, the same value the default function receives. A saved script reads them here. */
     args: info.args === undefined ? {} : info.args,
     save: (name, rows) => {

@@ -77,8 +77,22 @@ export function findConfig(explicit?: string): string {
   const chosen = explicit || process.env.NF_CONFIG;
   const candidates = chosen ? [chosen] : ["nf.yaml", "nf.yml"];
   for (const c of candidates) if (existsSync(c)) return resolve(c);
-  throw new UsageError(chosen ? `config ${chosen} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG");
+  throw new UsageError(chosen ? `config ${chosen} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG", chosen ? undefined : NO_CONFIG_NEXT);
 }
+
+/** The advice of NO_CONFIG when no file was named: where nf looks, and a minimal nf.yaml for one PostgreSQL source. */
+const NO_CONFIG_NEXT = [
+  "Stop and tell the person what the message says: nf needs an nf.yaml in the current folder or a folder above it, up to the repository root, or one named with --config.",
+  "A minimal nf.yaml for one PostgreSQL source, whose reading user's password is in the variable NF_READER_PASSWORD, reads:",
+  "sources:",
+  "  shop:",
+  "    type: postgres",
+  "    host: 127.0.0.1",
+  "    port: 5432",
+  "    database: shop",
+  "    user: nf_reader",
+  "    password: ${NF_READER_PASSWORD}",
+].join("\n");
 
 /**
  * Read the Toolbox files and add their sources to the config. A Toolbox source may not take the name of a source
