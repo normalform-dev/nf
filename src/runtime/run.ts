@@ -212,16 +212,23 @@ const NEXT = {
   propose: "Give propose() one INSERT, UPDATE or DELETE on one table, written as the message says.",
   workspace: "The workspace runs one SELECT per call and reads no files or URLs: make a table with local.table from a query or from rows the script holds, and read it with local.sql.",
   workspaceWrite: "The workspace is only for reading: compute the values with local.sql, or propose the change on a configured source with propose() in a run started with --mode propose.",
-  notesFolder: "Leave notes.propose out of this run, and put what you learned in the result instead.",
+  outside: "Stop and tell the person what the message says: nf refuses this view or function in every mode, propose included, because its effect can outlive the transaction. Never reach it through another statement, view or function.",
+  noNotes: "Leave notes.propose out of this run, and put what you learned in the result instead.",
 } as const;
+const NO_NOTES = "notes.propose: this run has no notes folder";
+/** The PostgreSQL adapter's refusal of a view or function whose effect can outlive the transaction (effects.ts). */
+const OUTSIDE = /whose effect can outlive the transaction/;
 /**
- * The advice for an error of a call of this kind on this source when it is not the code's entry in hints.ts. The
- * journal never holds advice, so a replay recomputes it here from the journaled error, as the original run gave it.
- * On the workspace, READ_ONLY and DENIED come from DuckDB's own limits, not from a guard or an identity, and the
- * only REFUSED of a note that is journaled is the one of a run without a notes folder.
+ * The advice for a journaled cause whose code's entry in hints.ts would mislead, read from the error's code and
+ * message alone. The journal keeps only those, so a replay finds the same advice as the run it replays.
  */
-const journaledNext = (kind: string, source: string, code: string): string | undefined =>
-  source === WORKSPACE && (code === "READ_ONLY" || code === "DENIED") ? NEXT.workspace : kind === "note" && code === "REFUSED" ? NEXT.notesFolder : undefined;
+function causeNext(code: string, message: string, source: string | undefined): string | undefined {
+  // On the workspace, READ_ONLY and DENIED come from DuckDB's own limits, not from a guard or an identity.
+  if (source === WORKSPACE && (code === "READ_ONLY" || code === "DENIED")) return NEXT.workspace;
+  if (code === "READ_ONLY" && OUTSIDE.test(message)) return NEXT.outside;
+  if (code === "REFUSED" && message === NO_NOTES) return NEXT.noNotes;
+  return undefined;
+}
 const CACHEABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
 const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys", "notes", "search"]);
 const SAMPLE = 3;
@@ -880,9 +887,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           if (e!.error) {
             const err = e!.error as unknown as EnvelopeError;
             ev.error = err;
-            const next = journaledNext(kind, sourceName, err.code);
-            if (next) siteNext.set(ref, next);
             const isStop = err.code in STOP_EXIT;
+            const next = causeNext(err.code, err.message, sourceName);
+            if (next) siteNext.set(ref, next);
             // A stop halted the original run, so it halts the replay too.
             if (isStop) halt({ ...err, ref }, next);
             return { error: { ...err, ref, stop: isStop } };
@@ -1270,8 +1277,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         isStop = true;
       }
       Object.assign(ev, { elapsed_ms: Math.round(performance.now() - t), error: err });
-      // The raise site's own advice stays on the host: the journal and the sandbox get the error without it.
-      const next = (e instanceof StopError || e instanceof UsageError || e instanceof SignOnError ? e.next : undefined) ?? journaledNext(ev.kind, ev.source, err.code);
+      // The raise site's own advice stays on the host: the journal and the sandbox get the error without it. The
+      // cause is read from the error as raised, before a restricted column's scrub replaces its message.
+      const next =
+        (e instanceof StopError || e instanceof UsageError || e instanceof SignOnError ? e.next : undefined) ??
+        causeNext(err.code, (e as Error)?.message ?? "", ev.source);
       if (next) siteNext.set(ev.ref, next);
       // A failed call is journaled under its key, so that a replay gives the same failure. A resume runs it again.
       if (key && e instanceof DbError && !opts.replay)
@@ -1341,14 +1351,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           // A proposal the original run refused ends the replay with the same refusal.
           if (e!.error) {
             const err = e!.error as { code: string; message: string };
-            halt(err, journaledNext("note", p.source, err.code));
+            halt(err, causeNext(err.code, err.message, source));
             return { error: { ...err, stop: true } };
           }
           const id = (e!.note as Note).id;
           replayedNoteIds.add(id);
           return { id };
         }
-        if (!opts.notesDir) stop("REFUSED", "notes.propose: this run has no notes folder", NEXT.notesFolder);
+        if (!opts.notesDir) stop("REFUSED", NO_NOTES, NEXT.noNotes);
         takeStatements(1);
         const note = await buildNote(p, runId, adapters.get(p.source)!.catalog);
         proposedNotes.set(note.id, note);

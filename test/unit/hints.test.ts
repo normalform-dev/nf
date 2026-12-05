@@ -220,6 +220,24 @@ describe("next and see in the envelope", () => {
     expect(envelope.error!.next).toMatch(/local\.sql/);
     expect(tellsToApply(envelope.error!.next!)).toBe(false);
   });
+
+  it("tell the agent to stop on a view or function refused in every mode, in a replay too", async () => {
+    // The PostgreSQL adapter's refusal as src/adapters/postgres/index.ts words it; test/pg/effects.test.ts raises the real one.
+    const outside = {
+      match: /region_lock/,
+      error: { code: "READ_ONLY" as const, message: "nf_effects.region_lock is a view whose effect can outlive the transaction (its definition calls pg_try_advisory_lock), so nf refuses a statement that names it" },
+    };
+    const dir = runsDir();
+    const script = "export default async () => sql`SELECT count(*) AS n FROM nf_effects.region_lock`";
+    const first = await run(opts(script, fakeAdapter("db", [outside]), { runsDir: dir }));
+    expect(first.exit).toBe(4);
+    expect(first.envelope.error!.next).toMatch(/^Stop and tell the person.*every mode, propose included/);
+    expect(first.envelope.error!.next).not.toMatch(/--mode propose/);
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: first.envelope.run.id });
+    expect(again.exit).toBe(4);
+    expect(again.envelope.error!.next).toBe(first.envelope.error!.next);
+    expect(again.envelope.evidence[0]!.error!.next).toBe(first.envelope.evidence[0]!.error!.next);
+  });
 });
 
 describe("the resume hint", () => {
