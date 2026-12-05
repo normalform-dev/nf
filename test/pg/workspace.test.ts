@@ -1,6 +1,6 @@
 // The workspace against a real PostgreSQL: a cross-source script loads customers from one source and revenue
 // from another, joins them in the workspace and returns only the region totals, which must equal the oracle's.
-// The two sources are two connections to the same shop; the gate's Db2 for i case is in test/mapepire.
+// The two sources are two connections to the same shop; test/mapepire/workspace.test.ts adds pgjdbc and Db2 for i.
 //   NF_PGHOST, NF_PGPORT    default 127.0.0.1:54329
 //   NF_ADMIN_URL            the admin connection the seed uses
 import { readFileSync } from "node:fs";
