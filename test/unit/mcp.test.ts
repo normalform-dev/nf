@@ -249,7 +249,7 @@ function bigCatalog(extra: number): McpOptions["sources"] {
 }
 
 describe("the catalog of a database of ordinary size", () => {
-  it("is read whole by search and describe, whatever the statement, row and result size budgets", async () => {
+  it("is searched within the budgets, and read whole by describe whatever the statement, row and result size budgets", async () => {
     const c = await connect(base({ sources: bigCatalog(300), budget: { statements: 10, rows: 100, resultBytes: 1000 } }));
     const found = await call(c, "search", { text: "region" });
     expect(found.isError, found.content[0]!.text.slice(0, 300)).toBeUndefined();
@@ -291,7 +291,7 @@ describe("search", () => {
     expect(r.isError).toBeUndefined();
     const doc = json(r);
     expect(doc.catalog).toEqual(expect.arrayContaining([
-      { source: "shop", kind: "table", schema: "main", table: "regions", column: null, text: "main.regions" },
+      { source: "shop", kind: "table", schema: "main", table: "regions", column: null, text: "regions" },
       expect.objectContaining({ source: "shop", kind: "column", table: "customers", column: "region_id" }),
     ]));
     expect(doc.tools.map((t: { name: string }) => t.name)).toEqual(["revenue-by-region"]);
@@ -309,7 +309,7 @@ describe("search", () => {
   it("matches the whole text, as catalog.search does, not each word of it", async () => {
     const c = await connect(base());
     expect(json(await call(c, "search", { text: " ORDER_date " })).catalog).toEqual([
-      { source: "shop", kind: "column", schema: "main", table: "orders", column: "order_date", text: expect.stringMatching(/^main\.orders\.order_date /) },
+      { source: "shop", kind: "column", schema: "main", table: "orders", column: "order_date", text: "order_date" },
     ]);
     expect(json(await call(c, "search", { text: "order date" })).catalog).toEqual([]);
   });
@@ -351,7 +351,7 @@ export default async function () {
     const c = await connect(base({ configPath, notesDir: join(configPath, "..", "notes"), sources: { toString: { connect: async () => fakeAdapter("toString", [], { shop }) } } }));
     const r = await call(c, "search", { text: "regions" });
     expect(r.isError, r.content[0]!.text.slice(0, 300)).toBeUndefined();
-    expect(json(r).catalog).toEqual([{ source: "toString", kind: "table", schema: "main", table: "regions", column: null, text: "main.regions" }]);
+    expect(json(r).catalog).toEqual([{ source: "toString", kind: "table", schema: "main", table: "regions", column: null, text: "regions" }]);
   });
 });
 

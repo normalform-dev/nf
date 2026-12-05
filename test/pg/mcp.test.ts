@@ -118,12 +118,12 @@ describe("nf mcp with its three tools", () => {
     expect(r.content[0]!.text).toMatch(/nf run --mode apply --approve <token>/);
   }, 60_000);
 
-  it("gives the run tool the budget of --budget, and search and describe the whole catalog", async () => {
+  it("gives the run tool and search the budget of --budget, and describe the whole catalog", async () => {
     const { client } = await start(["--config", join(dir, "nf.yaml"), "--budget", "statements=1", "--quiet"], { NF_RUNS_DIR: runsDir }, dir);
     const r = await call(client, "run", { script: revenue, args: { year: 2025 } });
     expect(r.isError).toBe(true);
     expect(json(r)).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" }, budget: { statements: { total: 1 } } });
-    // search reads one statement per source and one per table, more than the budget of 1.
+    // search is one catalog.search call, which costs one statement however many tables it reads.
     expect((await call(client, "search", { text: "region" })).isError).toBeUndefined();
     expect((await call(client, "describe", {})).isError).toBeUndefined();
   }, 60_000);

@@ -2,7 +2,8 @@
 // run the script in the sandbox, and answer each call at the bridge. The bridge is the one checkpoint:
 // the mode of the run, the budgets, the evidence and the journal all live here, the same for every engine.
 import { createHash, randomBytes } from "node:crypto";
-import type { Adapter, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
+import type { Adapter, CatalogColumn, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
+import { type CachedCatalog, cachedCatalog, measuresOf, PROFILE_COLUMNS, PROFILE_TOP, profileParts, profileRow, SAMPLE_DEFAULT, SAMPLE_MAX, sampleParts, SEARCH_COLUMNS, SEARCH_LIMIT, searchCatalog } from "./catalog-content.js";
 import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, RestrictedError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
 import { guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
@@ -197,7 +198,7 @@ const sha = (x: unknown) => createHash("sha256").update(typeof x === "string" ? 
 const rowsDigest = (rows: Record<string, unknown>[]) => sha(rows.map((row) => JSON.stringify(row)).sort());
 const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply", "tool"]);
 const CACHEABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
-const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys", "notes"]);
+const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys", "notes", "search"]);
 const SAMPLE = 3;
 /** Keys per statement when a change reads its rows by primary key: far below any engine's parameter limit. */
 const KEY_CHUNK = 1000;
@@ -584,12 +585,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     /**
      * The catalog reads that check a named tool's template parameters. They are not evidence, but each spends one
      * statement of the budget, as a catalog call does, after the time budget is checked, and holds the source's slot.
+     * With `charge` false a read spends no statement, for the reads behind catalog content (see catalogFor).
      */
-    const catalogReader = (adapter: Adapter, sourceName: string): CatalogReader => {
+    const catalogReader = (adapter: Adapter, sourceName: string, charge = true): CatalogReader => {
       const read = async <T>(f: () => Promise<T>): Promise<T> => {
         if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
-        takeStatements(1);
+        if (charge) takeStatements(1);
         const sem = semaphores.get(sourceName)!;
         await sem.acquire();
         try {
@@ -599,6 +601,37 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         }
       };
       return { tables: () => read(() => adapter.catalog.tables()), columns: (table) => read(() => adapter.catalog.columns(table)) };
+    };
+    /**
+     * The catalog reads of catalog.search, catalog.sample and catalog.profile: catalogReader's, each made once per run
+     * and source and shared by every later call. Never used on a replay, which sends nothing. They check the time
+     * budget and hold the source's slot, but spend no statement themselves: the design note has a search send no
+     * statement, so its reads of every table's columns cannot spend a budget that a schema of a few hundred tables
+     * would exceed. resolveTable charges the lookup of a sample's or a profile's table itself, when it reads.
+     */
+    const catalogs = new Map<string, CachedCatalog>();
+    const catalogFor = (source: string): CachedCatalog => {
+      let c = catalogs.get(source);
+      if (!c) catalogs.set(source, (c = cachedCatalog(catalogReader(adapters.get(source)!, source, false))));
+      return c;
+    };
+    /**
+     * A statement that catalog.profile built from the catalog, checked in place of restrictResult. It names a table
+     * that holds a restricted column only to measure it, and selects no restricted column's values: for such a column
+     * it builds only the counts. So naming such a table does not refuse it, but every other reason a statement is
+     * exposed does, such as a view, which may show a restricted value under another name, and so does a result column
+     * whose origin is restricted. Only the bridge marks a statement as built, through call()'s `internal` argument,
+     * which nothing a script sends can set.
+     */
+    const restrictBuilt = <T extends Pick<ExecuteResult, "rows" | "columns">>(source: string, text: string, res: T): T => {
+      const keyed = restricted.get(source);
+      if (!keyed) return res;
+      const e = keyed.exposure(text);
+      const other = e ? [...e.views, ...e.relations, ...e.routines, ...e.statements] : [];
+      if (other.length) throw new RestrictedError(`catalog.profile: the table is or names ${other.join(", ")}, which may show a restricted column's values, so it is not profiled on a source with restricted columns`);
+      const hidden = res.columns.filter((c) => keyed.isRestricted(c.origin)).map((c) => c.name);
+      if (hidden.length) throw new RestrictedError(`catalog.profile: ${hidden.join(", ")} would return a restricted column's values`);
+      return res;
     };
 
     /**
@@ -635,8 +668,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         semaphores.set(WORKSPACE, new Semaphore(concurrency));
       }));
 
-    /** `internal.load`: the statement fills a workspace table, so it has no row limit but the rows budget left. */
-    const call = async (c: Record<string, unknown>, internal: { load?: boolean } = {}): Promise<unknown> => {
+    /**
+     * `internal.load`: the statement fills a workspace table, so it has no row limit but the rows budget left.
+     * `internal.built`: catalog.profile built the statement from the catalog, and restrictBuilt checks its result.
+     */
+    const call = async (c: Record<string, unknown>, internal: { load?: boolean; built?: boolean } = {}): Promise<unknown> => {
       const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown; limit?: number };
       const kind = String(c.kind);
       /** A named tool runs like a sql call once the toolbox has made its statement. */
@@ -673,6 +709,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "catalog") {
           const name = String(c.name);
           const params = Array.isArray(c.params) ? c.params : [];
+          // Search checks its arguments first, so that any bad argument to it is BAD_ARGS, as the bridge schema says.
+          if (name === "search" && (params.length !== 1 || typeof params[0] !== "string" || !params[0].trim())) throw new UsageError("catalog.search(text): give the text to look for", "BAD_ARGS");
           if (!CATALOG_CALLS.has(name) || params.length > 1 || params.some((p) => typeof p !== "string")) throw new UsageError(`catalog.${name}: not a catalog call`, "SCRIPT_BAD_STATEMENT");
           if (name === "notes" && params.length !== 1) throw new UsageError("catalog.notes(table): name the table", "SCRIPT_BAD_STATEMENT");
           ev.statement = `catalog.${name}(${params.map((p) => JSON.stringify(p)).join(", ")})`;
@@ -749,13 +787,19 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // sql and catalog: these run on the source and spend the budget
         // A load has no row limit of its own: it may read every row the budget has left, and stops with the
         // budget error when its statement has more, so that a workspace table never holds a cut result.
-        const limit = isSql ? (internal.load ? Number.MAX_SAFE_INTEGER : (options.limit ?? defaultLimit)) : Infinity;
+        // A search returns at most SEARCH_LIMIT rows and is cut there, not stopped; any other catalog call is cut only
+        // by the rows budget, which stops the run.
+        const search = kind === "catalog" && c.name === "search";
+        const limit = isSql ? (internal.load ? Number.MAX_SAFE_INTEGER : (options.limit ?? defaultLimit)) : search ? SEARCH_LIMIT : Infinity;
         if (isSql && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
-        // Notes are read afresh on a resume: a note accepted earlier may since have been rejected or gone stale.
-        const cached = kind === "catalog" && c.name === "notes" ? undefined : cache.get(key);
+        // Notes are read afresh on a resume, by catalog.notes and catalog.search: a note accepted earlier may since
+        // have been rejected or gone stale.
+        const cached = kind === "catalog" && (c.name === "notes" || search) ? undefined : cache.get(key);
         // A journaled result passes through the restricted columns again, in case the earlier run had none. A named
         // tool's result is a statement's result too, so it passes through them as a sql call's does.
-        const hit = cached && isSql ? restrictResult(restricted.get(sourceName), r!.text, cached as unknown as ExecuteResult & JournalEntry, true) : cached;
+        // A statement that catalog.profile built is checked by restrictBuilt, here as on a fresh result.
+        const journaled = cached as unknown as ExecuteResult & JournalEntry;
+        const hit = cached && isSql ? (internal.built ? restrictBuilt(sourceName, r!.text, journaled) : restrictResult(restricted.get(sourceName), r!.text, journaled, true)) : cached;
         if (hit) {
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
           folder?.append({ ...hit, ref });
@@ -764,6 +808,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         let reserved = 0;
         try {
           if (spent.rows >= limits.rows) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
+          // A search reads the catalogs here, before it takes the source's slot, because each read takes the slot of
+          // the source it reads. Each read the run has not made before spends a statement.
+          const found = search
+            ? await searchCatalog(String((c.params as unknown[])[0]), sourceNames.map((name) => ({ name, catalog: catalogFor(name) })), opts.notesDir ?? null, warnInvalid)
+            : undefined;
           if (isSql && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
             takeStatements(1);
             const est = (await adapter!.explain(tagged(adapter!, r!.text, ref), r!.params)).estimatedRows;
@@ -796,11 +845,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             if (isSql) reservedRows += maxRows = reserved = Math.min(limit, left);
             takeStatements(1);
             if (kind === "catalog") {
-              const rows = c.name === "notes"
-                ? await catalogNotes(adapter!, sourceName, String((c.params as unknown[])[0]))
-                : (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
-              maxRows = Math.max(0, limits.rows - spent.rows - reservedRows);
-              res = { rows: rows.slice(0, maxRows), columns: columnsOf(rows), truncated: rows.length > maxRows };
+              const rows = found
+                ? (found as unknown as Record<string, unknown>[])
+                : c.name === "notes"
+                  ? await catalogNotes(adapter!, sourceName, String((c.params as unknown[])[0]))
+                  : (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
+              maxRows = Math.max(0, Math.min(limit, limits.rows - spent.rows - reservedRows));
+              res = { rows: rows.slice(0, maxRows), columns: found ? SEARCH_COLUMNS : columnsOf(rows), truncated: rows.length > maxRows };
             } else {
               // The call's evidence ref is its call id. Past the call's deadline the runtime cancels this
               // call only; a halt of the whole run cancels everything with cancel() instead.
@@ -819,7 +870,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           // statement with a column that has no origin is refused, before the rows reach the meters, the
           // evidence, the journal or the sandbox. A named tool's statement passes here as a sql call's does. The
           // check reads r.text, the statement without the trace comment that only the copy sent to the source carries.
-          if (isSql) res = restrictResult(restricted.get(sourceName), r!.text, res);
+          if (isSql) res = internal.built ? restrictBuilt(sourceName, r!.text, res) : restrictResult(restricted.get(sourceName), r!.text, res);
           spent.rows += res.rows.length;
           const ranAt = new Date().toISOString();
           const ms = Math.round(performance.now() - t);
@@ -1255,7 +1306,134 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
     };
 
+    /**
+     * The table that catalog.sample or catalog.profile names, read through the run's cached catalog as catalog.columns
+     * takes it: its columns, as the catalog stores their names, and which of them are restricted. A table the catalog
+     * does not know is BAD_ARGS. The answer is journaled, so that a replay, which neither reads a catalog nor knows the
+     * restricted columns, builds the same statements.
+     */
+    const resolveTable = async (source: string, table: unknown, what: string): Promise<{ columns: CatalogColumn[]; restricted: string[] }> => {
+      if (typeof table !== "string" || !table) throw new UsageError(`${what}: name a table, as catalog.columns takes it`, "BAD_ARGS");
+      const key = keyOf(["table", source, table]);
+      const unknown = `${what}: source ${source} has no table ${table}`;
+      if (opts.replay) {
+        const e = replayed.get(key);
+        if (!e) stop("REPLAY_MISS", `${what} (${table}) is not in the journal of ${opts.replay}: a replay sends nothing`);
+        if (e!.error) throw new UsageError(unknown, "BAD_ARGS");
+        return { columns: e!.columns as CatalogColumn[], restricted: (e!.restricted as string[] | undefined) ?? [] };
+      }
+      // The lookup costs one statement when the run reads it, and nothing when an earlier call already did.
+      const columns = await catalogFor(source).columns(table, () => takeStatements(1));
+      if (!columns.length) {
+        folder?.append({ key, ref: "", kind: "table", source, error: { code: "BAD_ARGS", message: unknown } });
+        throw new UsageError(unknown, "BAD_ARGS");
+      }
+      const keyed = restricted.get(source);
+      const hidden = columns.filter((c) => keyed?.isRestricted({ schema: c.schema, table: c.table, column: c.name })).map((c) => c.name);
+      folder?.append({ key, ref: "", kind: "table", source, columns, restricted: hidden });
+      return { columns, restricted: hidden };
+    };
+    /** Check that a sample or a profile names a configured source, which the workspace is not. */
+    const contentSource = (source: string, what: string) => {
+      if (source === WORKSPACE || !cards.has(source)) throw new UsageError(`${what}: source ${source} is not configured; the workspace has no ${what}`, "SCRIPT_BAD_STATEMENT");
+    };
+    const optionsOf = (c: Record<string, unknown>) => (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown };
+
+    /**
+     * catalog.sample(table, n): SELECT * from the table with the card's limit form for n rows, sent through call() as a
+     * sql call, so that the guard, the budgets, the journal, trace tags and restricted columns apply as to any
+     * statement. Its one evidence entry is of kind sql, labelled with the call. A sample that cannot be built, such as
+     * one of a table the catalog does not know, gets an entry of its own that records the failure.
+     */
+    const sample = async (c: Record<string, unknown>): Promise<unknown> => {
+      const t = performance.now();
+      const source = String(c.source);
+      const options = optionsOf(c);
+      const params = Array.isArray(c.params) ? c.params : [];
+      const label = typeof options.label === "string" && options.label ? options.label : `catalog.sample(${params.map((p) => JSON.stringify(p)).join(", ")})`;
+      try {
+        contentSource(source, "catalog.sample");
+        const n = params.length > 1 ? params[1] : SAMPLE_DEFAULT;
+        if (params.length > 2 || typeof n !== "number" || !Number.isSafeInteger(n) || n < 1 || n > SAMPLE_MAX)
+          throw new UsageError(`catalog.sample(table, n): n is a whole number of rows from 1 to ${SAMPLE_MAX}`, "BAD_ARGS");
+        const { columns } = await resolveTable(source, params[0], "catalog.sample");
+        const parts = sampleParts(cards.get(source)!, columns[0]!.schema, columns[0]!.table, n);
+        return await call({ kind: "sql", source, parts, options: { ...options, label, limit: n } });
+      } catch (e) {
+        const ev: EvidenceEntry = { ref: `q${evidence.length + 1}`, phase: typeof options.phase === "string" ? options.phase : null, label, kind: "sql", source };
+        evidence.push(ev);
+        return failed(e, ev, undefined, undefined, t, "");
+      }
+    };
+
+    /**
+     * catalog.profile(table): one statement per column, which profileParts builds from the catalog, each sent through
+     * call() as a sql call marked as built, so that each is an evidence entry and its rows count. The profile itself is
+     * an entry of kind catalog whose rows are the column profiles; they count nothing more, because the statements'
+     * rows already did. A profile is kept for the rest of the run, so asking again sends nothing and adds no entry.
+     */
+    const profiles = new Map<string, Promise<unknown>>();
+    const profile = (c: Record<string, unknown>): Promise<unknown> => {
+      const params = Array.isArray(c.params) ? c.params : [];
+      const key = JSON.stringify([String(c.source), params]);
+      let p = profiles.get(key);
+      if (!p) {
+        p = measure(c, params);
+        profiles.set(key, p);
+        // Only a profile that succeeded is kept.
+        void p.then((a) => (a as { error?: unknown }).error && profiles.delete(key));
+      }
+      return p;
+    };
+    const measure = async (c: Record<string, unknown>, params: unknown[]): Promise<unknown> => {
+      const t = performance.now();
+      const source = String(c.source);
+      const options = optionsOf(c);
+      const statement = `catalog.profile(${params.map((p) => JSON.stringify(p)).join(", ")})`;
+      const ev: EvidenceEntry = {
+        ref: `q${evidence.length + 1}`, phase: typeof options.phase === "string" ? options.phase : null,
+        label: typeof options.label === "string" && options.label ? options.label : statement, kind: "catalog", source, statement,
+      };
+      evidence.push(ev);
+      try {
+        contentSource(source, "catalog.profile");
+        if (params.length !== 1) throw new UsageError("catalog.profile(table): name one table", "BAD_ARGS");
+        const { columns, restricted: hidden } = await resolveTable(source, params[0], "catalog.profile");
+        const card = cards.get(source)!;
+        const plans = columns.map((col) => {
+          const isRestricted = hidden.includes(col.name);
+          return { col, isRestricted, measures: measuresOf(col, isRestricted) };
+        });
+        const answers = (await Promise.all(
+          plans.map(({ col, measures }) =>
+            call(
+              { kind: "sql", source, parts: profileParts(card, col.schema, col.table, col.name, measures), options: { phase: ev.phase, label: `catalog.profile ${col.table}.${col.name}`, limit: PROFILE_TOP } },
+              { built: true },
+            ),
+          ),
+        )) as { ref?: string; rows?: Record<string, unknown>[]; cached?: boolean; error?: { code: string; message: string; ref?: string; stop?: boolean } }[];
+        const stopped = answers.find((a) => a.error?.stop);
+        if (stopped) {
+          ev.error = { code: stopped.error!.code, message: stopped.error!.message };
+          return stopped;
+        }
+        const rows = plans.map(({ col, isRestricted, measures }, i) => profileRow(col, measures, isRestricted, answers[i]!.ref ?? answers[i]!.error?.ref ?? "", answers[i]!));
+        const ms = Math.round(performance.now() - t);
+        const cached = answers.every((a) => a.cached);
+        Object.assign(ev, { rows: rows.length, truncated: false, elapsed_ms: ms, cached, ran_at: new Date().toISOString() });
+        group(ev.phase);
+        progress(`  ${ev.ref} · ${source} · ${ev.label} · ${rows.length} columns`);
+        return { ref: ev.ref, label: ev.label, columns: PROFILE_COLUMNS, rows, truncated: false, source, elapsedMs: ms, cached };
+      } catch (e) {
+        return failed(e, ev, undefined, undefined, t, "");
+      }
+    };
+
     const hostCall = async (op: string, payload: unknown): Promise<unknown> => {
+      const kind = (payload as { kind?: unknown } | null)?.kind;
+      const name = (payload as { name?: unknown } | null)?.name;
+      if (op === "call" && kind === "catalog" && name === "sample") return sample(payload as Record<string, unknown>);
+      if (op === "call" && kind === "catalog" && name === "profile") return profile(payload as Record<string, unknown>);
       if (op === "call" && (payload as { kind?: unknown } | null)?.kind === "load") return load(payload as Record<string, unknown>);
       if (op === "call") return call(payload as Record<string, unknown>);
       if (op === "save") return save(payload as { name: string; rows: unknown[] });

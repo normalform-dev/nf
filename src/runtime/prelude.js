@@ -113,7 +113,15 @@
     const cat = (fn) => (...a) => query({ kind: "catalog", source: name, name: fn, params: a });
     return Object.freeze({
       name, card, sql: makeSql(name),
-      catalog: Object.freeze({ schemas: cat("schemas"), tables: cat("tables"), columns: cat("columns"), keys: cat("keys"), notes: cat("notes") }),
+      catalog: Object.freeze({
+        schemas: cat("schemas"), tables: cat("tables"), columns: cat("columns"), keys: cat("keys"), notes: cat("notes"),
+        /** Table names, column names and accepted notes that contain the text, on every source of the run. */
+        search: (text) => query({ kind: "catalog", source: name, name: "search", params: [text] }),
+        /** SELECT * from the table, n rows (10 when n is left out, at most 100), as a sql call. */
+        sample: (table, n) => query({ kind: "catalog", source: name, name: "sample", params: n === undefined ? [table] : [table, n] }),
+        /** One profile row per column of the table. */
+        profile: (table) => query({ kind: "catalog", source: name, name: "profile", params: [table] }),
+      }),
       notes: Object.freeze({
         /** Propose a field note about a table or column of this source. It is written as proposed when the run returns. */
         propose: (n) => {

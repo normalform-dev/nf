@@ -7,7 +7,6 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod";
 import type { Adapter, CatalogColumn, CatalogTable } from "../../spec/adapter.js";
 import { tablesDts } from "../cli/typesgen.js";
-import { readNotes } from "../notes/index.js";
 import { EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { type Mode, readMeta, run, type RunOptions, type RunOutcome, type SourceSpec } from "../runtime/run.js";
@@ -54,37 +53,19 @@ const matches = (needle: string, ...fields: (string | null | undefined)[]) => fi
 export const SEARCH_LIMIT = 50;
 
 /**
- * The limits that the two runs which read a whole catalog, search and describe without a statement, take in place
- * of those of nf.yaml. The adapter contract reads columns one table at a time, so their statements, the catalog rows
- * they read and the size of describe's result grow with the catalog and not with the question, and the budgets of
- * nf.yaml, sized for a script's own work, would stop them on a catalog of a few hundred tables, where nf types has no
- * limit. The seconds budget still applies to them, and bounds what they ask of the database.
+ * The limits that the run which reads a whole catalog, describe without a statement, takes in place of those of
+ * nf.yaml. The adapter contract reads columns one table at a time, so its statements, the catalog rows
+ * it reads and the size of its result grow with the catalog and not with the question, and the budgets of
+ * nf.yaml, sized for a script's own work, would stop it on a catalog of a few hundred tables, where nf types has no
+ * limit. The seconds budget still applies to it, and bounds what it asks of the database.
  */
 export const CATALOG_LIMITS = { statements: Number.MAX_SAFE_INTEGER, rows: Number.MAX_SAFE_INTEGER, resultBytes: Number.MAX_SAFE_INTEGER } as const;
 
-// The script search runs. It builds catalog.search's rows as the phase 3 design defines them: the tables and
-// columns whose names hold the text, and the accepted field notes whose text holds it, at most 50, tables first.
-// catalog.search is not in the runtime yet, so the script reads catalog.tables of each source, catalog.columns of
-// each table, and catalog.notes of each table that the host found an accepted note about whose text matches.
-// catalog.notes leaves out a note that has gone stale.
+// The script search runs: catalog.search, which searches every source of the run and reads only the catalogs and
+// the notes folder. The run gets every source, so the search covers them all.
 const SEARCH_SCRIPT = `export const meta = { name: "mcp-search", description: "Finds the tables, columns and field notes that match the search text", sources: "many" };
 export default async function (args) {
-  const hit = (s) => s !== null && s !== undefined && String(s).toLowerCase().includes(args.text);
-  const tables = [], columns = [], notes = [];
-  for (const s of sources) {
-    for (const t of await s.catalog.tables()) {
-      const q = t.schema + "." + t.name;
-      if (hit(t.name)) tables.push({ source: s.name, kind: "table", schema: t.schema, table: t.name, column: null, text: q });
-      for (const c of await s.catalog.columns(q))
-        if (hit(c.name)) columns.push({ source: s.name, kind: "column", schema: t.schema, table: t.name, column: c.name, text: q + "." + c.name + " " + c.nativeType });
-    }
-    for (const [source, q] of args.noteTables) {
-      if (source !== s.name) continue;
-      for (const n of await s.catalog.notes(q))
-        if (hit(n.text)) notes.push({ source: s.name, kind: "note", schema: n.schema, table: n.table, column: n.column, text: n.text });
-    }
-  }
-  return [...tables, ...columns, ...notes].slice(0, args.limit);
+  return await catalog.search(args.text);
 }
 `;
 
@@ -169,20 +150,6 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   const isSource = (s: string) => Object.hasOwn(o.sources, s);
   /** The options of a run that reads a whole catalog: those of every run, with CATALOG_LIMITS. */
   const catalogRun = (): Omit<RunOptions, "script" | "sources"> => ({ ...common(), budget: { ...o.budget, ...CATALOG_LIMITS } });
-  /**
-   * The [source, table] pairs that an accepted field note whose text holds the needle is about, read from the note
-   * files. search reads only these with catalog.notes, which leaves out a note that has gone stale. A list rather
-   * than an object keyed by source, so that a source named like a prototype member, such as toString, reads nothing.
-   */
-  const noteTables = (needle: string): [string, string][] => {
-    const out: [string, string][] = [];
-    if (!o.notesDir) return out;
-    for (const n of names) {
-      const accepted = readNotes(o.notesDir, n).notes.map((f) => f.note).filter((x) => x.status === "accepted" && matches(needle, x.text));
-      for (const t of new Set(accepted.map((x) => `${x.subject.schema}.${x.subject.table}`))) out.push([n, t]);
-    }
-    return out;
-  };
   const unknownSource = (s: string) => refuse(`there is no source ${s}. Sources: ${names.join(", ")}`);
   /** The sources of a script's run: the default one, and every other one too when its meta says sources: "many". */
   async function sourcesFor(script: string, first: string): Promise<{ sources: Record<string, SourceSpec>; defaultSource: string }> {
@@ -206,7 +173,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     async ({ text: t }) => {
       const needle = t.trim().toLowerCase();
       if (!needle) return refuse("search: give the text to look for in text");
-      const out = await run({ ...catalogRun(), script: SEARCH_SCRIPT, args: { text: needle, limit: SEARCH_LIMIT, noteTables: noteTables(needle) }, sources: o.sources, defaultSource: names[0]! });
+      const out = await run({ ...common(), script: SEARCH_SCRIPT, args: { text: t.trim() }, sources: o.sources, defaultSource: names[0]! });
       if (out.exit !== EXIT.ok) return envelopeResult(out);
       return text({
         run: out.envelope.run.id,
