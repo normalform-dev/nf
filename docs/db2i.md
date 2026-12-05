@@ -7,7 +7,7 @@ This page connects `nf` to Db2 for i on an IBM i and runs the example revenue sc
 ## What you need
 
 - `nf` built as the [README](../README.md#build-nf) describes, in a clone of this repository.
-- Java 8 or later (`java -version`), Maven 3 (`mvn -version`), and git with read access to `github.com/normalform-dev/mapepire-jdbc`.
+- Java 8 or later (`java -version`), Maven 3 (`mvn -version`), and git with read access to `github.com/normalform-dev/nf-jdbc-bridge`.
 - An IBM i whose database host server is running, which you can start with `STRHOSTSVR SERVER(*DATABASE)`.
 - A user profile and password on that IBM i. To load the sample shop, the profile must be able to create a library, or you need an empty library that it may create tables in.
 
