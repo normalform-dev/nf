@@ -1,0 +1,37 @@
+# Normal Form (nf)
+
+An agent writes one TypeScript script per question; `nf` runs it in a QuickJS sandbox, checks every database call at the bridge, and prints one JSON envelope with the result and its evidence. The plan is [docs/ROADMAP.md](docs/ROADMAP.md); progress and decisions go in [docs/V1-LOG.md](docs/V1-LOG.md).
+
+## Layout
+
+| Path | What it holds |
+|---|---|
+| `spec/` | The contracts: `script.d.ts` (what a script sees), `adapter.d.ts` (what a database implements), `envelope.schema.json` |
+| `src/runtime/` | Sandbox, bridge (`run.ts`), budgets, journal, errors and exit codes (`errors.ts`) |
+| `src/adapters/postgres/` | The PostgreSQL adapter, level 3 |
+| `src/cli/` | The `nf` command and `nf.yaml` loading |
+| `test/unit/` | Tests that need nothing running; `fake.ts` is a scriptable adapter |
+| `test/pg/` | Integration tests against a real PostgreSQL |
+
+Untracked `.mjs` files under `src/`, `bin/`, `test/conformance.test.mjs` and `test/fixtures/` are an older prototype from another session. Read them for ideas; never commit them.
+
+## Checks
+
+Run all three before a pull request:
+
+```bash
+npm run typecheck && npm test && npm run test:pg
+```
+
+The PostgreSQL tests reseed their database. When more than one agent works at once, each uses its own database in the compose container (`npm run db:up` starts it):
+
+```bash
+node scripts/test-db.mjs shop_<you> && NF_PGDATABASE=shop_<you> npm run test:pg
+```
+
+## Rules
+
+- Never read, print or commit `.env`. Stage files by explicit path, never `git add -A`.
+- Every change reaches `main` through a pull request whose CI is green. No attribution lines in commits.
+- Change the contracts in `spec/` only when the task says so; every adapter and the runtime depend on them.
+- User-facing docs (`README.md`, `docs/reference.md`, `docs/security.md`) change with the behaviour they describe.

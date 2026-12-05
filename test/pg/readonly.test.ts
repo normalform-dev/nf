@@ -10,7 +10,7 @@ import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;
-const adminUrl = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/shop`;
+const adminUrl = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
 const shop = resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop");
 const admin = new pg.Client({ connectionString: adminUrl });
 const META = `export const meta = { name: "readonly-test", description: "a write attempt" };\n`;
