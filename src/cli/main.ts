@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // nf: the Normal Form command line. stdout carries one JSON document and nothing else; progress goes to stderr.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
@@ -13,6 +12,9 @@ import { toolsetTools } from "../toolbox/tools.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
 import { type ConnectorAdapter, conformancePath, connectSource } from "./connector.js";
 import { tablesDts, tsconfig } from "./typesgen.js";
+import { listSavedScripts, loadSavedScript, saveScriptFromRun, scriptsDir } from "../scripts/index.js";
+import { listRuns, runsDirOf, showRun } from "./runs.js";
+import { listSources } from "./sources.js";
 
 const VERSION = "0.1.0";
 const HELP = `nf ${VERSION}: one script per question, one evidence envelope per run.
@@ -27,6 +29,14 @@ Usage:
   nf adapter test [source]           Run the conformance suite against a source that holds the seeded
                                      shop, print its report and keep it in .nf/conformance/<source>.json
                                      beside nf.yaml
+  nf sources [--check]               The sources, with type, engine and conformance level; --check signs on to
+                                     each and makes a run's identity check
+  nf runs                            The runs in the runs folder, newest first
+  nf runs show <run id>              The envelope of one run
+  nf scripts                         The saved scripts in scripts/ beside nf.yaml, with their parameters
+  nf scripts save <name> --from-run <run id>
+                                     Save a run's script as scripts/<name>.ts
+  nf run --script <name> [options]   Run a saved script
 
 Options of run:
   --config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)
@@ -40,6 +50,8 @@ Options of run:
   --replay <run id>      Send nothing: answer every call from an earlier run's journal
   --runs-dir <dir>       Where run folders are kept (default: $NF_RUNS_DIR, then runsDir in the config, then ~/.nf/runs)
   --no-journal           Keep no run folder
+  --script <name>        Run the saved script scripts/<name>.ts beside nf.yaml, in place of a script file
+  --sql-commenter        Add /*nf_run='<id>',nf_ref='<ref>'*/ to each statement sent (also traceTags: true in nf.yaml)
   --quiet                No progress on stderr
   --compact              Print the JSON document on one line, whatever the command and even on failure
   --tools-file <file>    An MCP Toolbox tools.yaml whose sources and tools the run may use (repeatable).
@@ -55,7 +67,7 @@ const COMPACT = process.argv.slice(2).includes("--compact");
 const out = (doc: unknown) => process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
 const err = (line: string) => process.stderr.write(line + "\n");
 
-const COMMANDS = ["run", "check", "catalog", "types", "adapter"];
+const COMMANDS = ["run", "check", "catalog", "types", "adapter", "sources", "runs", "scripts"];
 const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${COMMANDS.join(", ")}`);
 
 function readScript(file: string | undefined): { text: string; path: string } {
@@ -142,7 +154,7 @@ async function main(argv: string[]): Promise<number> {
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     err(HELP);
     // stdout carries one JSON document even here, so a caller that reads only stdout still sees why nf failed.
-    if (!cmd) throw new UsageError("give a command: run, check, catalog, types or adapter");
+    if (!cmd) throw new UsageError(`give a command: ${COMMANDS.join(", ")}`);
     return EXIT.ok;
   }
   if (cmd === "--version" || cmd === "-v") {
@@ -162,6 +174,10 @@ async function main(argv: string[]): Promise<number> {
         approve: { type: "string" }, budget: { type: "string" }, resume: { type: "string" }, replay: { type: "string" },
         "runs-dir": { type: "string" }, "no-journal": { type: "boolean" }, quiet: { type: "boolean" }, compact: { type: "boolean" },
         out: { type: "string" }, schema: { type: "string" }, scripts: { type: "string" },
+        check: { type: "boolean" },
+        script: { type: "string" },
+        "sql-commenter": { type: "boolean" },
+        "from-run": { type: "string" },
         "tools-file": { type: "string", multiple: true }, toolset: { type: "string" }, auth: { type: "string", multiple: true },
       },
     });
@@ -184,11 +200,49 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
 
+  if (cmd === "runs") {
+    const [sub, id, ...extra] = positionals;
+    if ((sub !== undefined && sub !== "show") || extra.length || (sub === undefined && id !== undefined)) throw new UsageError("nf runs takes no argument, or show <run id>");
+    // The runs folder needs no nf.yaml when --runs-dir or NF_RUNS_DIR names it, or when there is none to read.
+    let configRunsDir: string | undefined;
+    if (!values["runs-dir"] && !process.env.NF_RUNS_DIR) {
+      try {
+        configRunsDir = loadConfig(values.config).runsDir;
+      } catch (e) {
+        if (!(e instanceof UsageError && e.code === "NO_CONFIG" && !values.config && !process.env.NF_CONFIG)) throw e;
+      }
+    }
+    const runsDir = runsDirOf(values["runs-dir"], configRunsDir);
+    out(sub === "show" ? showRun(runsDir, id) : { runsDir, runs: listRuns(runsDir) });
+    return EXIT.ok;
+  }
+
   const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [] });
   const names = values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
 
+  if (cmd === "sources") {
+    if (positionals.length) throw new UsageError("nf sources takes no argument");
+    const sources = await listSources(cfg, { check: values.check === true });
+    out({ sources });
+    const failed = sources.find((s) => s.check && !s.check.ok);
+    return failed ? exitOf(failed.check!.error!.code) : EXIT.ok;
+  }
+
+  if (cmd === "scripts") {
+    const [sub, name, ...extra] = positionals;
+    if (sub === undefined) {
+      out({ dir: scriptsDir(cfg.path), scripts: await listSavedScripts(cfg.path) });
+      return EXIT.ok;
+    }
+    if (sub !== "save" || !name || extra.length || !values["from-run"]) throw new UsageError("nf scripts takes no argument, or save <name> --from-run <run id>");
+    out({ ok: true, ...(await saveScriptFromRun(cfg.path, runsDirOf(values["runs-dir"], cfg.runsDir), name, values["from-run"])) });
+    return EXIT.ok;
+  }
+
   if (cmd === "run") {
-    const script = readScript(positionals[0]);
+    if (values.script !== undefined && positionals[0] !== undefined) throw new UsageError("give a script file or --script <name>, not both");
+    const saved = values.script !== undefined ? loadSavedScript(cfg.path, values.script) : undefined;
+    const script = saved ? { text: saved.text, path: saved.path } : readScript(positionals[0]);
     const mode = (values.mode ?? "observe") as Mode;
     // The flags are checked before the runs folder is created, so that a mistyped flag leaves nothing behind.
     if (!["observe", "propose", "apply"].includes(mode)) throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
@@ -197,7 +251,7 @@ async function main(argv: string[]): Promise<number> {
     const identity = parseAuth(values.auth ?? []);
     if ((values.toolset !== undefined || Object.keys(identity).length) && !cfg.toolbox)
       throw new UsageError("--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file");
-    const runsDir = values["no-journal"] ? null : resolve(values["runs-dir"] ?? process.env.NF_RUNS_DIR ?? cfg.runsDir ?? join(homedir(), ".nf", "runs"));
+    const runsDir = values["no-journal"] ? null : runsDirOf(values["runs-dir"], cfg.runsDir);
     if (runsDir) {
       try {
         mkdirSync(runsDir, { recursive: true, mode: 0o700 });
@@ -218,6 +272,8 @@ async function main(argv: string[]): Promise<number> {
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
       progress: values.quiet ? () => {} : err,
+      traceTags: values["sql-commenter"] === true || cfg.traceTags === true,
+      ...(saved?.argsSchema ? { argsSchema: saved.argsSchema } : {}),
       ...(cfg.toolbox ? { toolbox: cfg.toolbox, identity, ...(values.toolset !== undefined ? { toolset: values.toolset } : {}) } : {}),
     });
     out(outcome.envelope);

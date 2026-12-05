@@ -10,10 +10,11 @@
     },
     "infoAnswer": {
       "type": "object",
-      "description": "The answer to info, as JSON text: the sources of the run and their dialect cards, and the named tools the run offers when it has MCP Toolbox files.",
+      "description": "The answer to info, as JSON text: the sources of the run and their dialect cards, the run's arguments, and the named tools the run offers when it has MCP Toolbox files.",
       "required": ["defaultSource", "sources"],
       "additionalProperties": false,
       "properties": {
+        "args": { "description": "The run's arguments, which the prelude puts in the global args. The default function receives the same value. Absent means {}." },
         "defaultSource": { "type": "string", "description": "The source that the global sql and catalog use." },
         "sources": {
           "type": "array",

@@ -40,6 +40,8 @@ export interface Config {
   /** Where run folders are kept, relative to the config file. */
   runsDir?: string;
   budget?: Record<string, number>;
+  /** Add a trace comment to each statement a run sends, as --sql-commenter does. */
+  traceTags?: boolean;
   /** The MCP Toolbox files that nf.yaml's toolbox: list or --tools-file named, read into one set of named tools. */
   toolbox?: Toolbox;
 }
@@ -146,10 +148,13 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = 
       if (problem) throw new UsageError(`${path}: budget.${problem}`, "BAD_CONFIG");
     }
   }
+  const traceTags = (doc as { traceTags?: unknown }).traceTags;
+  if (traceTags !== undefined && typeof traceTags !== "boolean") throw new UsageError(`${path}: traceTags: use true or false`, "BAD_CONFIG");
   return {
     ...cfg,
     ...(raw.runsDir ? { runsDir: resolve(dirname(path), raw.runsDir) } : {}),
     ...(raw.budget ? { budget: raw.budget } : {}),
+    ...(traceTags ? { traceTags } : {}),
   };
 }
 

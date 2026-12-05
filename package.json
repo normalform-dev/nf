@@ -4,6 +4,16 @@
   "private": true,
   "description": "Normal Form: an agent writes one script per question; the database side answers with one evidence envelope",
   "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./spec/*": "./spec/*",
+    "./package.json": "./package.json"
+  },
   "license": "UNLICENSED",
   "bin": {
     "nf": "dist/src/cli/main.js"

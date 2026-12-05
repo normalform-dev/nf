@@ -187,6 +187,8 @@
     phase: (title) => { phaseNow = String(title); hostSync("phase", phaseNow); },
     log: (m) => { hostSync("log", String(m)); },
     budget: Object.freeze({ statements: meter("statements"), rows: meter("rows"), seconds: secondsMeter }),
+    /** The run's arguments, the same value the default function receives. A saved script reads them here. */
+    args: info.args === undefined ? {} : info.args,
     save: (name, rows) => {
       if (!Array.isArray(rows)) throw new TypeError("save: pass an array of rows");
       return host("save", stringify({ name: String(name), rows })).then((json) => {

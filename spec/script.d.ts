@@ -219,3 +219,9 @@ declare const tools: { readonly [name: string]: (args?: Record<string, Bindable 
  * save (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.
  */
 declare function save(name: string, rows: readonly object[]): Promise<Artifact>;
+// Arguments
+/**
+ * The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines.
+ * The default function receives the same value. A saved script reads its values here.
+ */
+declare const args: { readonly [name: string]: any };
