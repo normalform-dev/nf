@@ -278,9 +278,10 @@ interface Write { source: string; text: string; params: unknown[]; verb: Verb; t
 /**
  * Where the verb and the table of a proposed write are read from: the statement must start with its verb. The
  * table's name must end where white space, a comment, a parenthesis or a semicolon starts, so that a name this
- * cannot read whole, such as U&"..." with Unicode escapes, is refused rather than read as its first word.
+ * cannot read whole, such as U&"..." with Unicode escapes, is refused rather than read as its first word. ONLY is a
+ * reserved word, never a table's name, so it is not read as one when the name after it cannot be read.
  */
-const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?((?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)(?:\.(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*))?)(?=$|[\s(;]|--|\/\*)/i;
+const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?(?!ONLY(?![\w$]))((?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)(?:\.(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*))?)(?=$|[\s(;]|--|\/\*)/i;
 /**
  * The alias a write gives its table, read right after the table name: `[AS] alias`, past white space and
  * comments. A word that can follow the table name in its own right is not an alias, so `ALIAS_FOLLOWERS`

@@ -69,12 +69,22 @@ describe("a proposed DELETE keeps restricted values out of its before sample", (
     expect(r.fileLeaks).toEqual([]);
   });
 
-  it('written as U&"order_lines": refused, because propose cannot read the name whole', async () => {
-    const r = await attempt('export default async () => propose(sql`DELETE FROM U&"order_lines" AS u WHERE id <= 3`)');
-    expect(r.out.exit).toBe(EXIT.refused);
-    expect(r.out.envelope.error?.code).toBe("REFUSED");
+  for (const target of ['U&"order_lines"', 'ONLY U&"order_lines"'])
+    it(`written as ${target}: refused, because propose cannot read the name whole`, async () => {
+      const r = await attempt(`export default async () => propose(sql\`DELETE FROM ${target} AS u WHERE id <= 3\`)`);
+      expect(r.out.exit).toBe(EXIT.refused);
+      expect(r.out.envelope.error?.code).toBe("REFUSED");
+      expect(r.envLeaks).toEqual([]);
+      expect(r.fileLeaks).toEqual([]);
+    });
+
+  it("of the table named with ONLY: the restricted column holds tokens", async () => {
+    const r = await attempt("export default async () => propose(sql`DELETE FROM ONLY order_lines WHERE id <= 3`)");
+    expect(r.out.exit).toBe(EXIT.ok);
+    const change = r.out.envelope.result as Change;
+    expect(change.table).toBe("order_lines");
+    for (const row of change.sample.before) expect(row.sku).toMatch(TOKEN);
     expect(r.envLeaks).toEqual([]);
-    expect(r.fileLeaks).toEqual([]);
   });
 
   it("through an updatable view: the before sample is withheld, with a warning", async () => {
