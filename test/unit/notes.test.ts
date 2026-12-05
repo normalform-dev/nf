@@ -64,9 +64,16 @@ describe("notes.propose", () => {
     const c = readNote(ids[1]!);
     expect(c.subject).toEqual({ schema: "public", table: "orders", column: "status" });
     expect(c.columns_digest).toBe(columnsDigest(table.columns, "status"));
-    // A note is not evidence and spends nothing: one statement, the SELECT.
+    // A note is not evidence, but its read of the columns counts a statement: the SELECT and one per note.
     expect(envelope.evidence).toHaveLength(1);
-    expect(envelope.budget.statements.spent).toBe(1);
+    expect(envelope.budget.statements.spent).toBe(3);
+  });
+
+  it("counts each proposal against the statement budget", async () => {
+    const { envelope } = await go(PROPOSE, { budget: { statements: 2 } });
+    expect(envelope.error?.code).toBe("BUDGET_EXCEEDED");
+    expect(envelope.notes).toBeUndefined();
+    expect(existsSync(dir)).toBe(false);
   });
 
   it("keeps an existing note with the same id, and whatever a person decided about it", async () => {

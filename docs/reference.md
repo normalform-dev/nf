@@ -39,7 +39,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--mode <mode>` | `run` | `observe` | `observe`, `propose` or `apply` |
 | `--approve <t1,t2>` | `run` | None | Change tokens that may be applied. Only `apply` mode uses them |
 | `--budget <k=v,...>` | `run` | See [Budgets](#budgets) | Sets limits. Each item is `key=value` with a key from the budget table. Values are whole numbers of 0 or more, except `seconds`, which may have a fractional part such as `0.5` |
-| `--resume <run id>` | `run` | None | Answers each `sql`, `describe`, `explain` and `catalog` call that succeeded in the earlier run from its journal, and sends the rest. `propose` and `apply` always run again |
+| `--resume <run id>` | `run` | None | Answers each `sql`, `describe`, `explain` and `catalog` call that succeeded in the earlier run from its journal, and sends the rest. `propose` and `apply` always run again, and so does `catalog.notes`, because a note may have been accepted, rejected or gone stale since |
 | `--replay <run id>` | `run` | None | Connects to nothing and sends nothing. It answers every call from the earlier run's journal and stops with `REPLAY_MISS` on a call the journal does not have |
 | `--runs-dir <dir>` | `run` | `$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `~/.nf/runs` | Where run folders are kept. `--runs-dir` wins over all three |
 | `--no-journal` | `run` | Off | Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused |
@@ -209,7 +209,7 @@ const { id } = await notes.propose({
 });
 ```
 
-`table` names the table as `catalog.columns` takes it, `column` is present only for a note about one column, and `evidence` lists the refs of this run's evidence entries whose results support the note. Every mode allows `notes.propose`, `observe` included, because a note changes nothing until a person accepts it. The call sends no statement of the script's own, has no evidence entry and spends no budget, although `nf` reads the table's columns to learn the note's subject.
+`table` names the table as `catalog.columns` takes it, `column` is present only for a note about one column, and `evidence` lists the refs of this run's evidence entries whose results support the note. Every mode allows `notes.propose`, `observe` included, because a note changes nothing until a person accepts it. The call has no evidence entry, but `nf` reads the table's columns to learn the note's subject, and that read counts one statement against the `statements` budget, so the budget also limits how many notes a run can propose. A replay reads nothing and counts nothing.
 
 `nf` ends the run with `BAD_ARGS` when an evidence ref names no entry of this run, names an entry on another source than the note's, or appears twice, when the evidence list is empty, when the table or the column is not in the source's catalog, and when the text is empty. The run ends even when the script catches the exception. A run with no notes folder, which only happens when `run()` is called as a library without one, stops `notes.propose` with `REFUSED`.
 

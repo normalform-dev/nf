@@ -341,8 +341,12 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const evidence: EvidenceEntry[] = [];
   const changes: Envelope["changes"] = [];
   const artifacts: Envelope["artifacts"] = [];
-  /** Notes the script proposed, by id, written when the run returns; and the ids the envelope lists. */
+  /**
+   * Notes the script proposed, by id, written when the run returns; the ids a replay took from the journal; and
+   * the ids the envelope lists, filled only once the run has returned.
+   */
   const proposedNotes = new Map<string, Note>();
+  const replayedNoteIds = new Set<string>();
   const noteIds: string[] = [];
   const warnings: string[] = [];
   const spent = { statements: 0, rows: 0, resultBytes: 0, artifactBytes: 0 };
@@ -959,8 +963,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     };
     /**
      * notes.propose: check the proposal, read the subject's columns, and keep the note until the run returns. The
-     * note is not evidence and sends no statement of the script's own, so it has no ref and spends no budget. A
-     * replay sends nothing, so it takes the note's id from the journal. A refusal ends the run, like a refused save.
+     * note is not evidence, so it has no ref, but its read of the columns spends one statement, so that the statement
+     * budget bounds both the reads and the notes a run can write. A replay sends nothing, so it takes the note's id
+     * from the journal and spends nothing. A refusal ends the run, like a refused save.
      */
     const proposeNote = async (req: NoteRequest) => {
       try {
@@ -970,10 +975,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           const e = replayed.get(key);
           if (!e) stop("REPLAY_MISS", `notes.propose (${p.table}) is not in the journal of ${opts.replay}: a replay sends nothing`);
           const id = (e!.note as Note).id;
-          if (!noteIds.includes(id)) noteIds.push(id);
+          replayedNoteIds.add(id);
           return { id };
         }
         if (!opts.notesDir) stop("REFUSED", "notes.propose: this run has no notes folder");
+        takeStatements(1);
         const note = await buildNote(p, runId, adapters.get(p.source)!.catalog);
         proposedNotes.set(note.id, note);
         folder?.append({ key, ref: "", kind: "note", source: note.source, note: note as unknown as Record<string, unknown> });
@@ -1049,6 +1055,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     if (spent.resultBytes > limits.resultBytes)
       return failWith("BUDGET_EXCEEDED", `the result is ${spent.resultBytes} bytes and this run allows ${limits.resultBytes}. Return totals, or save() the rows`);
     // Field notes are written only by a run that returned, as proposed. A replay writes none: the run it replays did.
+    noteIds.push(...replayedNoteIds);
     if (proposedNotes.size && opts.notesDir) {
       try {
         const { written, existing } = writeProposed(opts.notesDir, [...proposedNotes.values()]);
