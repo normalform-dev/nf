@@ -36,5 +36,6 @@ node scripts/test-db.mjs shop_<you> && NF_PGDATABASE=shop_<you> npm run test:pg
 
 - Never read, print or commit `.env`. Stage files by explicit path, never `git add -A`.
 - Every change reaches `main` through a pull request whose CI is green. No attribution lines in commits.
+- Land a pull request with `scripts/land.sh <number>`, not `gh pr merge`. Several sessions merge into `main` at once; the script lands one pull request at a time, rebases it onto the current `main`, merges only the head commit whose CI passed, and waits for `main`'s CI before the next one lands. If it stops on a conflict (exit 10), resolve the conflict in the worktree it names, push, and run it again.
 - Change the contracts in `spec/` only when the task says so; every adapter and the runtime depend on them.
 - User-facing docs (`README.md`, `docs/reference.md`, `docs/security.md`) change with the behaviour they describe.
