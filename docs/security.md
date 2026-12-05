@@ -14,6 +14,7 @@ This page explains what keeps a Normal Form run from changing a database, what i
 | Approval | `apply` commits only a change that was proposed in the same run and whose token the caller passed with `--approve`. Each token applies once per run: a second `apply()` of it is refused even when the script starts both at once, and a token whose apply failed cannot be tried again in that run. Across runs, a [ledger](reference.md#the-ledger-of-applied-tokens) in the runs directory records each token that a run applied, or may have applied, and later runs refuse it. `propose` adds `RETURNING <target>.*` itself, naming the target table by its alias when the statement gives it one, and refuses a statement with its own `RETURNING` clause, so the token covers whole rows of the target table and nothing else. The token is bound to the statement and its parameters, and also to the rows. A `DELETE` is bound to the rows it removes. An `UPDATE` of a table with a primary key is bound to its rows before and after the change, unless it changes primary key values, as [what it does not protect against](#what-it-does-not-protect-against) explains. `apply` checks those rows inside its transaction and rolls back if they differ |
 | The sandbox | The script runs in QuickJS with no network, no file system, no clock and no randomness, within 64 MB of memory, a 64 KB stack (roughly 340 nested calls of a simple function), and 2 seconds of CPU between calls. The script can read the total of its time budget but not the time spent, which would be a clock |
 | Budgets | Limits on statements, rows, time, estimated rows, result size and saved bytes stop a runaway script |
+| The workspace | `local` is an in-memory DuckDB that holds only the tables the run loaded. It cannot read files, URLs or extensions, and it runs only a single `SELECT` per statement, in every mode. [The workspace](#the-workspace) below explains both |
 
 ## What it does not protect against
 
@@ -23,6 +24,24 @@ This page explains what keeps a Normal Form run from changing a database, what i
 - **Side effects that the guard cannot see.** The guard reads only the text of the statement. It does not see a listed routine that a view, a function of your own or an extension's function calls, and it does not know the routines of extensions other than `dblink` and `tablefunc`, whose `crosstab` and `connectby` run SQL text that the guard does not read. It checks nothing in `propose` and `apply` mode. The reading identity's privileges remain the floor, so do not grant it functions that reach outside the database.
 - **Data that persuades a model.** Text in a row can contain instructions. Normal Form limits what a persuaded model can do, not what it believes.
 - **The run folders.** The journal holds the rows each statement returned. Keep the runs directory private, and use `--no-journal` where rows must not be stored.
+
+## The workspace
+
+The workspace, `local`, is an in-memory DuckDB database that `nf` opens inside its own process for one run and deletes when the run ends. DuckDB can normally read files and URLs, with functions such as `read_csv`, `read_text`, `read_parquet` and `glob`, a file name used as a table, `ATTACH`, `COPY ... TO`, `EXPORT DATABASE` and extensions such as `httpfs`. A script that could use them would read anything the `nf` process can read, such as a `.env` file, the token key or another run's journal. `nf` therefore opens DuckDB with these settings:
+
+| Setting | Value | Why |
+|---|---|---|
+| `enable_external_access` | `false` | DuckDB refuses every read or write of a file or URL, and `ATTACH`, `COPY` and `EXPORT` with it |
+| `temp_directory` | empty | DuckDB spills nothing to disk. This also empties `allowed_directories`, which DuckDB otherwise lets a query read even with external access off |
+| `autoload_known_extensions`, `autoinstall_known_extensions` | `false` | A query cannot make DuckDB load or download an extension such as `httpfs` |
+| `allow_community_extensions`, `allow_unsigned_extensions` | `false` | `INSTALL` and `LOAD` of an extension from outside DuckDB's own set are refused |
+| `lock_configuration` | `true` | No statement can change any setting after the workspace opens, with `SET` or `RESET` alike |
+
+The database is opened with no path, which leaves `allowed_paths` empty: opening it as `:memory:` would allow a file of that name in the working directory. The time zone is set to UTC before the configuration is locked.
+
+On top of those settings, `nf` runs a `local.sql` statement only when DuckDB's own parser classifies it as a single `SELECT`. It refuses everything else, such as `CREATE`, `INSERT`, `SET`, `PRAGMA`, `ATTACH`, `COPY`, `INSTALL` and `LOAD`, with `READ_ONLY`, in every mode. The guard also refuses, before DuckDB sees the statement, a call of a table function that reads files, such as `read_csv` or `read_text`, and a statement that starts with one of those keywords. A file that DuckDB refuses to read ends the run with `DENIED`. The unit tests check each of these refusals against a real file beside the test that must not be read.
+
+The workspace holds only rows that the run was allowed to read, so it adds nothing a script could not read already. Its tables reach no source: `nf` creates and fills them on the host side, and `propose` and `apply` refuse a workspace statement. A load counts every row against the `rows` budget, but nothing limits the memory that a `local.sql` statement uses, apart from the run's time budget, which cancels it. A large join in the workspace therefore uses memory in the `nf` process.
 
 ## Set up the identities
 
