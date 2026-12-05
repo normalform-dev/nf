@@ -8,7 +8,7 @@ import { type CachedCatalog, cachedCatalog, measuresOf, PROFILE_COLUMNS, PROFILE
 import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, RestrictedError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
 import { cutName, guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
-import { hintOf, SCRIPT_GLOBALS } from "./hints.js";
+import { hintOf, MORE_BUDGET, SCRIPT_GLOBALS } from "./hints.js";
 import { Ledger, type LedgerLine } from "./ledger.js";
 import { buildNote, checkProposal, type Note, type NoteRequest, notesAbout, writeProposed } from "../notes/index.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
@@ -205,14 +205,13 @@ const rowsDigest = (rows: Record<string, unknown>[]) => sha(rows.map((row) => JS
 const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply", "tool"]);
 /** Advice for causes of a code whose entry in hints.ts would mislead. */
 const NEXT = {
-  statements: "Send fewer statements, for example by merging them or by reading once and reusing the rows. If the question needs more, run it again with a larger --budget statements=<n>.",
-  rows: "Read fewer rows: aggregate or filter in SQL, or set a smaller .opts({ limit }). If the question needs more, run it again with a larger --budget rows=<n>.",
-  load: "Load fewer rows: filter or aggregate the query in SQL before local.table loads it. If the question needs more, run it again with a larger --budget rows=<n>.",
+  statements: `Send fewer statements, for example by merging them or by reading once and reusing the rows. ${MORE_BUDGET}`,
+  rows: `Read fewer rows: aggregate or filter in SQL, or set a smaller .opts({ limit }). ${MORE_BUDGET}`,
+  load: `Load fewer rows: filter or aggregate the query in SQL before local.table loads it. ${MORE_BUDGET}`,
+  artifact: `Save fewer rows or columns. ${MORE_BUDGET}`,
   propose: "Give propose() one INSERT, UPDATE or DELETE on one table, written as the message says.",
   workspace: "The workspace runs one SELECT per call and reads no files or URLs: make a table with local.table from a query or from rows the script holds, and read it with local.sql.",
 } as const;
-/** The kinds of call that --resume answers from the journal when they succeeded; propose and apply always run again. */
-const RESUMABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
 const CACHEABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
 const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys", "notes", "search"]);
 const SAMPLE = 3;
@@ -422,6 +421,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
    * entry's error is also what the journal and the sandbox get; the envelope adds next and see only in finish.
    */
   const siteNext = new Map<string, string>();
+  /**
+   * The refs of the calls that succeeded and that --resume of this run would answer from its journal, by the rules of
+   * the cache below: not propose or apply, not a workspace statement, and not catalog.notes or catalog.search.
+   */
+  const resumable = new Set<string>();
   const spent = { statements: 0, rows: 0, resultBytes: 0, artifactBytes: 0 };
   /**
    * What the calls the journal answered cost the run that journaled them. Such a call spends nothing, but the script's
@@ -490,8 +494,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     let error = body.error && advised(body.error, body.error.next);
     // A query failed after other calls succeeded: a resume answers those from this run's journal. A replay journals
     // nothing of its own to resume from.
-    if (error && exit === EXIT.query && folder && !opts.replay && evidence.some((ev) => !ev.error && RESUMABLE.has(ev.kind)))
-      error = { ...error, next: `${error.next} Fix the statement and rerun with --resume ${runId}; the calls that succeeded are answered from the journal.` };
+    if (error && exit === EXIT.query && folder && !opts.replay && evidence.some((ev) => !ev.error && resumable.has(ev.ref)))
+      error = { ...error, next: `${error.next} Fix the statement and rerun with --resume ${runId}; the calls the journal can answer are not sent again.` };
     const envelope: Envelope = {
       ok: exit === EXIT.ok,
       script: { name: meta?.name ?? null, sha256, path: folder ? `${folder.dir}/script.ts` : null },
@@ -845,6 +849,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         }
         ev.label ||= kind === "catalog" ? ev.statement! : kind === "apply" ? `apply ${ev.token}` : (r?.canonical ?? "").replace(/\s+/g, " ").slice(0, 60);
         key = keyOf(keyParts);
+        // Whether a resume of this run answers the call from its journal once it succeeds, as the cache's rules decide.
+        const answerable = CACHEABLE.has(kind) && sourceName !== WORKSPACE && !(kind === "catalog" && (c.name === "notes" || c.name === "search"));
 
         // The guard of observe mode: a statement that calls a routine with side effects, or that is a
         // session statement, from the card's lists is refused before it is sent. A replay sends nothing and
@@ -881,6 +887,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           const columns = hit ? (hit.columns as Column[]) : await adapter!.describe(tagged(adapter!, r!.text, ref));
           Object.assign(ev, { columns: columns.length, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
           journal(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, columns });
+          if (answerable) resumable.add(ref);
           return { columns };
         }
         if (kind === "explain") {
@@ -890,6 +897,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           const explain = hit ? (hit.explain as { estimatedRows: number | null; plan: string }) : await adapter!.explain(tagged(adapter!, r!.text, ref), r!.params);
           Object.assign(ev, { estimated_rows: explain.estimatedRows, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
           journal(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, explain });
+          if (answerable) resumable.add(ref);
           return { explain };
         }
         if (kind === "propose") return await propose(adapter!, r!, ev, key, t);
@@ -915,6 +923,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           creditFrom(cached, !internal.load);
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
           journal({ ...hit, ref });
+          if (answerable) resumable.add(ref);
           return reply(ev, hit as unknown as ExecuteResult, true, hit.elapsed_ms ?? 0);
         }
         let reserved = 0;
@@ -990,6 +999,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           Object.assign(ev, { rows: res.rows.length, truncated: res.truncated, elapsed_ms: ms, cached: false, ran_at: ranAt });
           if (res.truncated && maxRows < limit) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${ref} had more rows than the ${maxRows} left`, NEXT.rows);
           journal({ key, ref, kind, source: sourceName, statement: ev.statement, params: ev.params, columns: res.columns, rows: res.rows, truncated: res.truncated, elapsed_ms: ms, ran_at: ranAt });
+          if (answerable) resumable.add(ref);
           group(ev.phase);
           progress(`  ${ref} · ${sourceName} · ${ev.label} · ${res.rows.length} rows${res.truncated ? " (cut)" : ""} · ${ms} ms`);
           return reply(ev, res, false, ms);
@@ -1270,7 +1280,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (!folder) stop("REFUSED", "save: this run keeps no run folder (--no-journal)", "Run the script again without --no-journal, or return the rows instead of saving them.");
         const { path, bytes } = folder!.saveArtifact(name, rows, (bytes) => {
           if (spent.artifactBytes + bytes > limits.artifactBytes)
-            stop("BUDGET_EXCEEDED", `save: ${name} is ${bytes} bytes, and ${limits.artifactBytes - spent.artifactBytes} of the artifact budget of ${limits.artifactBytes} bytes are left`, "Save fewer rows or columns. If the question needs them, run it again with a larger --budget artifactBytes=<n>.");
+            stop("BUDGET_EXCEEDED", `save: ${name} is ${bytes} bytes, and ${limits.artifactBytes - spent.artifactBytes} of the artifact budget of ${limits.artifactBytes} bytes are left`, NEXT.artifact);
         });
         spent.artifactBytes += bytes;
         const a = { artifact: name, path, rows: rows.length, columns: Object.keys((rows[0] as object) ?? {}) };

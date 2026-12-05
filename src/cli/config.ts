@@ -82,7 +82,7 @@ export function findConfig(explicit?: string): string {
 
 /** The advice of NO_CONFIG when no file was named: where nf looks, and a minimal nf.yaml for one PostgreSQL source. */
 const NO_CONFIG_NEXT = [
-  "Stop and tell the person what the message says: nf needs an nf.yaml in the current folder or a folder above it, up to the repository root, or one named with --config.",
+  "Stop and tell the person what the message says: nf reads nf.yaml or nf.yml in the current folder, or the file that --config or NF_CONFIG names.",
   "A minimal nf.yaml for one PostgreSQL source, whose reading user's password is in the variable NF_READER_PASSWORD, reads:",
   "sources:",
   "  shop:",

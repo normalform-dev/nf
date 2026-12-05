@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { findConfig } from "../../src/cli/config.js";
 import { CODES, UsageError } from "../../src/runtime/errors.js";
-import { CODE_DOCS, hintOf, type Owner, SCRIPT_GLOBALS } from "../../src/runtime/hints.js";
+import { CODE_DOCS, hintOf, MORE_BUDGET, type Owner, SCRIPT_GLOBALS } from "../../src/runtime/hints.js";
 import { run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts } from "./fake.js";
 
@@ -145,7 +145,7 @@ describe("next and see in the envelope", () => {
 
 describe("the resume hint", () => {
   const script = "export default async () => { await sql`SELECT id FROM orders`; return sql`SELECT nope FROM t`; }";
-  const resume = (id: string) => ` Fix the statement and rerun with --resume ${id}; the calls that succeeded are answered from the journal.`;
+  const resume = (id: string) => ` Fix the statement and rerun with --resume ${id}; the calls the journal can answer are not sent again.`;
 
   it("is added when a run with a journal fails with exit 3 after a call succeeded", async () => {
     const dir = runsDir();
@@ -165,6 +165,54 @@ describe("the resume hint", () => {
     expect(noJournal.envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
     const first = await run(opts("export default async () => sql`SELECT nope FROM t`", fakeAdapter("db", [badColumn]), { runsDir: runsDir() }));
     expect(first.envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
+  });
+
+  it("is left out when only calls that a resume sends again succeeded", async () => {
+    // A resume reads notes afresh, so catalog.search and catalog.notes are sent again, and so is every workspace
+    // statement, whose answer depends on the tables the resumed run loads.
+    for (const script of [
+      "export default async () => { await catalog.search('orders'); return sql`SELECT nope FROM t`; }",
+      "export default async () => { await catalog.notes('orders'); return sql`SELECT nope FROM t`; }",
+      "export default async () => { await local.table('w', [{ id: 1 }]); await local.sql`SELECT id FROM w`; return sql`SELECT nope FROM t`; }",
+    ]) {
+      const { exit, envelope } = await run(opts(script, fakeAdapter("db", [badColumn]), { runsDir: runsDir() }));
+      expect(exit, script).toBe(3);
+      expect(envelope.evidence.some((ev) => !ev.error), script).toBe(true);
+      expect(envelope.error!.next, script).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
+    }
+  });
+
+  it("is added after a load whose query a resume answers from the journal", async () => {
+    const dir = runsDir();
+    const failing = "export default async () => { await local.table('w', sql`SELECT id FROM orders`); return sql`SELECT nope FROM t`; }";
+    const first = await run(opts(failing, fakeAdapter("db", [badColumn, good]), { runsDir: dir }));
+    expect(first.exit).toBe(3);
+    expect(first.envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next + resume(first.envelope.run.id));
+    const fixed = "export default async () => { await local.table('w', sql`SELECT id FROM orders`); return (await local.sql`SELECT count(*) AS n FROM w`)[0].n; }";
+    const resumed = await run(opts(fixed, fakeAdapter("db", [good]), { runsDir: dir, resume: first.envelope.run.id }));
+    expect(resumed.exit).toBe(0);
+    expect(resumed.envelope.evidence.find((ev) => ev.kind === "sql" && ev.source === "db")!.cached).toBe(true);
+  });
+});
+
+describe("the advice for a spent budget", () => {
+  it("never tells the agent to raise a limit with --budget", () => {
+    for (const [code, doc] of Object.entries(CODE_DOCS)) expect(doc.next, code).not.toMatch(/--budget/);
+    expect(CODE_DOCS.BUDGET_EXCEEDED.next).toContain(MORE_BUDGET);
+    expect(CODE_DOCS.TIME_EXCEEDED.next).toContain(MORE_BUDGET);
+  });
+
+  it("says to restructure, then to raise meta.budget or ask the person", async () => {
+    const two = "export default async () => { await sql`SELECT id FROM orders`; return sql`SELECT id FROM orders WHERE id = 1`; }";
+    const fromCaller = await run(opts(two, fakeAdapter("db", [good]), { budget: { statements: 1 } }));
+    const fromMeta = await run(opts(`export const meta = { name: "two", description: "two", budget: { statements: 1 } };\n${two}`, fakeAdapter("db", [good])));
+    for (const { exit, envelope } of [fromCaller, fromMeta]) {
+      expect(exit).toBe(6);
+      expect(envelope.error!.code).toBe("BUDGET_EXCEEDED");
+      expect(envelope.error!.next).toMatch(/^Send fewer statements/);
+      expect(envelope.error!.next).toContain(MORE_BUDGET);
+      expect(envelope.error!.next).not.toMatch(/--budget/);
+    }
   });
 });
 
@@ -254,7 +302,7 @@ describe("NO_CONFIG", () => {
 
   it("gives a minimal nf.yaml for one PostgreSQL source when no file was named", () => {
     delete process.env.NF_CONFIG;
-    // An empty folder outside any repository, so that no nf.yaml is found in it or above it.
+    // An empty folder, so that no nf.yaml is found in it.
     const empty = mkdtempSync(join(tmpdir(), "nf-hints-noconfig-"));
     const cwd = process.cwd();
     let error: unknown;
