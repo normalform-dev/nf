@@ -219,6 +219,11 @@ const NO_NOTES = "notes.propose: this run has no notes folder";
 /** The PostgreSQL adapter's refusal of a view or function whose effect can outlive the transaction (effects.ts). */
 const OUTSIDE = /whose effect can outlive the transaction/;
 /**
+ * Whether a database error is that refusal as the adapter raised it, before anything was sent. The engine's own
+ * errors carry a SQLSTATE, so an engine message that quotes a value holding the same words does not count.
+ */
+const isOutside = (e: DbError) => e.code === "READ_ONLY" && !e.sqlstate && OUTSIDE.test(e.message);
+/**
  * The advice for a journaled cause whose code's entry in hints.ts would mislead, read from the error's code and
  * message alone. The journal keeps only those, so a replay finds the same advice as the run it replays.
  */
@@ -1250,8 +1255,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       let isStop: boolean;
       if (e instanceof DbError) {
         // The engine's message on an exposed statement may quote a restricted value, so only its code and SQLSTATE remain.
-        // The check reads the statement without its trace comment, as the evidence keeps it.
-        const scrub = ev.statement ? restricted.get(ev.source) : undefined;
+        // The check reads the statement without its trace comment, as the evidence keeps it. The adapter's own effects
+        // refusal is kept: nf builds it from catalog names before anything is sent, so it quotes no value, and the
+        // journal must hold it for a replay to give the same advice as the run.
+        const scrub = ev.statement && !isOutside(e) ? restricted.get(ev.source) : undefined;
         const message = scrub?.exposure(ev.statement!) ? scrub.withheldMessage(e.code, e.sqlstate) : e.message;
         err = { code: e.code, message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...(e.position !== undefined ? { position: e.position } : {}), ...(e.candidates ? { candidates: e.candidates } : {}) };
         // The engine's message and position may quote the statement as it was sent, trace comment and all.
@@ -1278,10 +1285,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
       Object.assign(ev, { elapsed_ms: Math.round(performance.now() - t), error: err });
       // The raise site's own advice stays on the host: the journal and the sandbox get the error without it. The
-      // cause is read from the error as raised, before a restricted column's scrub replaces its message.
+      // cause is read from the error as it is journaled, so that a replay finds the same advice.
       const next =
         (e instanceof StopError || e instanceof UsageError || e instanceof SignOnError ? e.next : undefined) ??
-        causeNext(err.code, (e as Error)?.message ?? "", ev.source);
+        causeNext(err.code, err.message, ev.source);
       if (next) siteNext.set(ev.ref, next);
       // A failed call is journaled under its key, so that a replay gives the same failure. A resume runs it again.
       if (key && e instanceof DbError && !opts.replay)
