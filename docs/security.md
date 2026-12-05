@@ -46,6 +46,34 @@ The envelope's `sources[].connector` records the package name and version of the
 
 The example SQLite connector opens its file read-only and runs only `SELECT`, `WITH` and `VALUES`, alone or after `EXPLAIN`. It refuses every other statement before SQLite compiles it, because SQLite applies many `PRAGMA` settings, some of them for the whole process, while it compiles them. It runs each statement in a child process, which it kills at the statement's deadline. It reports a file that the `nf` process can write as an identity that may write, so make the file read-only, as [Write a connector](connectors.md) shows.
 
+## Db2 for i
+
+A [Db2 for i source](db2i.md) has no role that the engine guarantees can only read, so `nf` puts these layers on its read path instead:
+
+| Protection | What it does |
+|---|---|
+| The profile's authority | Every read runs as the user profile in `nf.yaml`. The objects that profile cannot change are the floor, as on PostgreSQL |
+| A connection that refuses changes | The reading connection is opened with the jt400 property `access=read call`, which refuses `INSERT`, `UPDATE`, `DELETE`, DDL and `SET` before they reach Db2 |
+| Commitment control and a rollback after each statement | The reading connection runs under commitment control, and `nf` rolls back after every statement. A change hidden inside a query, such as `SELECT * FROM FINAL TABLE (INSERT ...)`, therefore fails on a table that is not journaled and is rolled back on one that is |
+| Identity checks at sign-on | `nf` reads the profile's special authorities from `QSYS2.USER_INFO`, together with those its group profiles give it, and refuses a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` with `IDENTITY_UNSAFE` unless the source sets `allowSpecialAuthorities` |
+| Statements refused in every mode | `nf` refuses `SET`, `CALL`, calls of the system routines that act outside the statement, such as `QSYS2.QCMDEXC` and `QSYS2.IFS_WRITE`, and JDBC escape clauses such as `{call X}`, which jt400 would turn into a `CALL`. It refuses them in `propose` and `apply` runs too, because on Db2 for i neither the connection nor commitment control stops a program. The [reference](reference.md#the-guard-of-observe-mode) lists the routines |
+
+`nf` reports every Db2 for i profile as one that may write, because a new object grants `*PUBLIC` the `*CHANGE` authority unless its library or a system value says otherwise, and `nf` does not read the authority of every object at sign-on. A Db2 for i source must therefore set `allowWritableReader: true`, and every envelope carries a warning that the reading identity may write.
+
+A profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` can reach every object on the system, including programs that a user-defined function or a trigger runs, so `nf` refuses it even when the source sets `allowWritableReader`. Set `allowSpecialAuthorities: true` on the source only when no other profile is available, such as on a test system. `nf` then accepts the profile, and every envelope carries a warning that names the special authorities, so a run with them can be told apart from an ordinary one.
+
+These layers do not cover:
+
+- **Programs that run inside a statement.** A trigger, a user-defined function or a view can call a program, and `nf` does not see it. Such a program's effect outside the database, such as a data queue entry or an IFS file, is not undone by the rollback.
+- **Tables that are not journaled.** Commitment control refuses a change to them, but a program that changes them with commitment control `*NONE` is not refused.
+
+To set up the profile:
+
+1. Create a user profile for `nf` with no special authorities and `LMTCPB(*YES)`.
+2. Grant it `*USE` authority to the tables agents may read and to their library, and nothing more.
+3. Make sure `*PUBLIC` has `*EXCLUDE` or `*USE` authority to the tables the profile must not change, because the profile holds whatever `*PUBLIC` holds.
+4. Run `nf catalog` and check that `identity.reasons` names no special authority.
+
 ## allowWritableReader
 
 Set `allowWritableReader: true` only when no read-only role is available. The read-only transaction is then the only guard on the read path, and every envelope carries a warning that says so.

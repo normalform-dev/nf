@@ -21,6 +21,12 @@ export interface SourceSpec {
    * the only guard, and the envelope says so. Default false: such an identity is refused.
    */
   allowWritableReader?: boolean;
+  /**
+   * Allow a reading identity that is not safe, such as a Db2 for i profile with *ALLOBJ, and name its reasons in
+   * a warning in the envelope. nf.yaml sets it only for a Db2 for i source (allowSpecialAuthorities). Default
+   * false: such an identity is refused.
+   */
+  allowUnsafeIdentity?: boolean;
 }
 
 export interface RunOptions {
@@ -61,6 +67,15 @@ function connectorOf(adapter: Adapter): { connector?: { package: string | null; 
       ...(c.level === "proven" || c.level === "declared" ? { level: c.level } : {}),
     },
   };
+}
+
+/**
+ * The qualified database job that the source's reader signed on in, which the mapepire adapter reports on Db2 for
+ * i. It is read once, at sign-on: a reader that a cancel without an answer replaced runs its later reads in another job.
+ */
+function jobOf(adapter: Adapter): { job?: string } {
+  const job = (adapter as { job?: unknown }).job;
+  return typeof job === "string" && job ? { job } : {};
 }
 
 export interface EnvelopeError {
@@ -111,6 +126,8 @@ export interface Envelope {
      * path, and whether the conformance kit proved its level or the card only declares it.
      */
     connector?: { package: string | null; version: string | null; level?: "proven" | "declared" };
+    /** The qualified job name (number/user/name) that the source's reader signed on in, on Db2 for i. */
+    job?: string;
   }[];
   result?: unknown;
   error?: EnvelopeError;
@@ -427,7 +444,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         cards.set(name, adapter.card);
         checkContract(name, adapter.card?.contract);
         const id: Identity = adapter.identity;
-        if (!id.safe) throw new SignOnError(name, `source ${name}: the identity ${id.user} can bypass read-only mode (${id.reasons.join(", ")}). Sign on as a role without these privileges`, "IDENTITY_UNSAFE");
+        if (!id.safe && !spec.allowUnsafeIdentity)
+          throw new SignOnError(name, `source ${name}: the identity ${id.user} can bypass read-only mode (${id.reasons.join(", ")}). Sign on as a role without these privileges`, "IDENTITY_UNSAFE");
+        if (!id.safe) warnings.push(`source ${name}: the reading identity ${id.user} can bypass read-only mode (${id.reasons.join(", ")}), and the source accepts it`);
         if (id.canWrite && !spec.allowWritableReader)
           throw new SignOnError(name, `source ${name}: the reading identity ${id.user} may write (${id.reasons.join(", ") || "it holds a write privilege"}). Sign on as a read-only role, or set allowWritableReader for this source to rely on the engine's read-only session alone`, "IDENTITY_MAY_WRITE");
         if (id.canWrite) warnings.push(`source ${name}: the reading identity ${id.user} may write; only the engine's read-only ${adapter.card.features.readOnly} guards the read path`);
@@ -436,6 +455,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           identity: { user: id.user, can_write: id.canWrite },
           read_only: [...(id.canWrite ? [] : ["identity"]), adapter.card.features.readOnly].filter((v, i, a) => a.indexOf(v) === i),
           ...connectorOf(adapter),
+          ...jobOf(adapter),
         });
         semaphores.set(name, new Semaphore(concurrency));
       }
