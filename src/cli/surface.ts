@@ -27,8 +27,11 @@ export interface Surface {
   /** Every error code, from CODES, CODE_DOCS and STOP_EXIT. */
   codes: { code: string; exit: number; owner: string; meaning: string; next: string; endsRun: boolean }[];
   exits: { exit: number; meaning: string; codes: string[] }[];
-  /** The envelope's top-level fields, and the error's fields that the schema describes. */
-  envelope: { field: string; required: boolean; description: string }[];
+  /**
+   * The envelope's top-level fields, and the error's fields that the schema describes. detail is what a field holds
+   * beyond the schema's one-line description, which the reference and nf guide envelope print after it.
+   */
+  envelope: { field: string; required: boolean; description: string; detail?: string }[];
   /** The budget keys and their defaults, null for a limit that is off by default. */
   limits: { key: string; default: number | null }[];
   /** One line per global, for the MCP run tool's description. */

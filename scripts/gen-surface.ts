@@ -138,9 +138,9 @@ export function readScriptApi(text: string): { globals: GlobalDoc[]; meta: Surfa
 }
 
 /**
- * What a top-level field holds beyond its one-line description in the schema, appended to that description, so that
- * the reference's table and nf guide envelope (and the MCP guide tool) both carry it. The field names here are the
- * schema's own; spec/envelope.schema.json describes each of them in full.
+ * What a top-level field holds beyond its one-line description in the schema. surface.json keeps it as the field's
+ * detail, so that the reference's table and nf guide envelope (and the MCP guide tool) both print it after the
+ * description. The field names here are the schema's own; spec/envelope.schema.json describes each of them in full.
  */
 const ENVELOPE_DETAIL: Record<string, string> = {
   script: "It holds the script's `name`, its `sha256` and the `path` of the copy kept in the run folder",
@@ -161,8 +161,7 @@ function readEnvelope(schema: Record<string, unknown>): Surface["envelope"] {
   const out: Surface["envelope"] = [];
   for (const [field, p] of Object.entries(props)) {
     const detail = ENVELOPE_DETAIL[field];
-    const description = p.description ?? "";
-    out.push({ field, required: required.has(field), description: detail ? `${description.replace(/\.?$/, ".")} ${detail}` : description });
+    out.push({ field, required: required.has(field), description: p.description ?? "", ...(detail ? { detail } : {}) });
     if (field === "error") {
       const e = defs.error!;
       for (const [k, v] of Object.entries(e.properties ?? {}))
@@ -257,7 +256,7 @@ function regions(s: Surface, src: Sources): Record<string, string> {
     ),
     envelope: table(
       ["Field", "Required", "Contents"],
-      s.envelope.map((e) => [code(e.field), e.required ? "Yes" : "No", cell(e.description)]),
+      s.envelope.map((e) => [code(e.field), e.required ? "Yes" : "No", cell(e.detail ? `${e.description.replace(/\.?$/, ".")} ${e.detail}` : e.description)]),
     ),
   };
 }

@@ -17,7 +17,7 @@ import { type Config, loadConfig } from "./config.js";
 import { commandHelp, firstSentence, TOP_COMMANDS, topHelp } from "./options.js";
 import { runsDirOf } from "./runs.js";
 import { configSources, type ListedSource, listSources, type SourceEntry, toolboxSources } from "./sources.js";
-import { type MemberDoc, surface } from "./surface.js";
+import { type MemberDoc, type Surface, surface } from "./surface.js";
 
 /** The default guide's cap, and --all's, on examples/nf.yaml. */
 export const GUIDE_BYTES = 12_000;
@@ -373,13 +373,15 @@ function fitDefault(compose: Compose): string {
  * --all: the default followed by every topic, in at most GUIDE_ALL_BYTES. The full script.d.ts and errors topics
  * replace the default's indexes of globals and errors. When the topics do not all fit, they are taken in the order
  * of what a script needs most, a topic that does not fit is named at the end instead, and the index it would have
- * replaced stays in the default. A topic that fits only when the saved scripts are listed by name gets them listed so.
+ * replaced stays in the default. A topic that fits only when the saved scripts are listed by name gets them listed so,
+ * and the envelope topic that does not fit in full is taken without its fields' detail.
  */
 function allText(compose: Compose, mcp: boolean | undefined): string {
-  const topics: [string, string][] = [
+  // A third text is a shorter form of the topic, taken when the full one does not fit.
+  const topics: [string, string, string?][] = [
     ["script", scriptTopic()],
     ["errors", errorsTopic()],
-    ["envelope", envelopeTopic()],
+    ["envelope", envelopeTopic(false, mcp), envelopeTopic(true, mcp)],
     ["meta", metaTopic()],
     ["examples", examplesTopic(mcp)],
     ["commands", `## Commands\n\n${topHelp()}`],
@@ -398,11 +400,17 @@ function allText(compose: Compose, mcp: boolean | undefined): string {
   const taken = new Set<string>();
   let brief = false;
   const fits = (b: boolean) => Buffer.byteLength(textOf(taken, b)) <= GUIDE_ALL_BYTES;
-  for (const [t] of topics) {
+  // Whether the text fits as it is, or once the saved scripts are listed by name, which then stays so.
+  const take = () => fits(brief) || (!brief && fits(true) && (brief = true));
+  for (const topic of topics) {
+    const [t, , shorter] = topic;
     taken.add(t);
-    if (fits(brief)) continue;
-    if (!brief && fits(true)) brief = true;
-    else taken.delete(t);
+    if (take()) continue;
+    if (shorter !== undefined) {
+      topic[1] = shorter;
+      if (take()) continue;
+    }
+    taken.delete(t);
   }
   return textOf(taken, brief);
 }
@@ -433,10 +441,19 @@ function metaTopic(): string {
   return ["## Script meta", "", "`export const meta = { ... } satisfies ScriptMeta`. nf reads it as JSON before the script starts.", "", ...surface().meta.map((m) => `- \`${m.name}${m.required ? "" : "?"}: ${m.type}\`${m.doc ? `: ${m.doc.replace(/\s+/g, " ")}` : ""}`)].join("\n");
 }
 
-function envelopeTopic(): string {
+/** The envelope's fields. brief leaves out each field's detail, for --all when the full topic does not fit. */
+function envelopeTopic(brief = false, mcp?: boolean): string {
   // The descriptions are the reference's rows, whose links point into the reference, so a link keeps only its text.
   const unlink = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
-  return ["## The envelope", "", "Every run prints one, on every database. Read `ok`, then `result` or `error.next`, then `warnings` and `evidence`.", "", ...surface().envelope.map((e) => `- \`${e.field}\`${e.required ? "" : " (optional)"}: ${unlink(e.description)}`)].join("\n");
+  const line = (e: Surface["envelope"][number]) => unlink(e.detail && !brief ? `${e.description.replace(/\.?$/, ".")} ${e.detail}` : e.description);
+  return [
+    "## The envelope",
+    "",
+    "Every run prints one, on every database. Read `ok`, then `result` or `error.next`, then `warnings` and `evidence`.",
+    "",
+    ...surface().envelope.map((e) => `- \`${e.field}\`${e.required ? "" : " (optional)"}: ${line(e)}`),
+    ...(brief ? ["", `${topicRef(mcp, "envelope")} gives each field in full.`] : []),
+  ].join("\n");
 }
 
 /** Every code, grouped by who fixes it. A code marked "ends the run" ends it even inside parallel and pipeline. */

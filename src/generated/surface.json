@@ -867,17 +867,20 @@
     {
       "field": "script",
       "required": true,
-      "description": "The script that ran. It holds the script's `name`, its `sha256` and the `path` of the copy kept in the run folder"
+      "description": "The script that ran",
+      "detail": "It holds the script's `name`, its `sha256` and the `path` of the copy kept in the run folder"
     },
     {
       "field": "run",
       "required": true,
-      "description": "The run itself. It holds the run `id`, the `mode`, `elapsed_ms`, the run it resumed (`resumed_from`) and whether it was a `replay`"
+      "description": "The run itself",
+      "detail": "It holds the run `id`, the `mode`, `elapsed_ms`, the run it resumed (`resumed_from`) and whether it was a `replay`"
     },
     {
       "field": "sources",
       "required": true,
-      "description": "The sources the run used, each with its engine and the identity it read as. Each entry gives the source's `engine`, `version`, conformance `level`, the version of the adapter contract its adapter implements (`contract`), its reading `identity` and its `read_only` mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `\"proven\"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `\"declared\"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name"
+      "description": "The sources the run used, each with its engine and the identity it read as",
+      "detail": "Each entry gives the source's `engine`, `version`, conformance `level`, the version of the adapter contract its adapter implements (`contract`), its reading `identity` and its `read_only` mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `\"proven\"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `\"declared\"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name"
     },
     {
       "field": "result",
@@ -937,12 +940,14 @@
     {
       "field": "evidence",
       "required": true,
-      "description": "One entry per call the script made, in the order the calls started. Each entry gives the statement, its canonical form (`portable`), its `params`, its `rows`, its timing, and whether the journal answered it (`cached`). A call of a named tool has `kind: \"tool\"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell"
+      "description": "One entry per call the script made, in the order the calls started",
+      "detail": "Each entry gives the statement, its canonical form (`portable`), its `params`, its `rows`, its timing, and whether the journal answered it (`cached`). A call of a named tool has `kind: \"tool\"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell"
     },
     {
       "field": "changes",
       "required": true,
-      "description": "One entry per change the script proposed. Each entry gives the change's `token`, `verb`, `table`, `affected` rows and whether it was `applied`"
+      "description": "One entry per change the script proposed",
+      "detail": "Each entry gives the change's `token`, `verb`, `table`, `affected` rows and whether it was `applied`"
     },
     {
       "field": "artifacts",
@@ -962,7 +967,8 @@
     {
       "field": "budget",
       "required": true,
-      "description": "Each limit of the run and how much of it the run spent. It has `artifact_bytes` for `save()`, and `estimated_rows` when that limit is set"
+      "description": "Each limit of the run and how much of it the run spent",
+      "detail": "It has `artifact_bytes` for `save()`, and `estimated_rows` when that limit is set"
     }
   ],
   "limits": [

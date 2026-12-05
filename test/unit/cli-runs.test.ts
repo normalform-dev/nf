@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/cli/config.js";
 import { listRuns, showRun } from "../../src/cli/runs.js";
 import { configSources, listSources, type SourceEntry } from "../../src/cli/sources.js";
+import { SignOnError } from "../../src/runtime/errors.js";
 import { hintOf } from "../../src/runtime/hints.js";
 import { run } from "../../src/runtime/run.js";
 import { type Fake, fakeAdapter, opts } from "./fake.js";
@@ -143,12 +144,16 @@ describe("nf sources", () => {
       entries: [
         entry("ok", ok), entry("writes", writes), entry("allowed", allowed, { allowWritableReader: true }), entry("unsafe", unsafe), entry("contract", contract),
         entry("down", () => Promise.reject(new Error("refused"))),
+        entry("own", () => Promise.reject(new SignOnError("own", "source own: no route", "SIGN_ON_FAILED", "Open the port first."))),
       ],
     });
     expect(rows.map((r) => [r.name, r.check?.ok, r.check?.error?.code ?? null])).toEqual([
       ["ok", true, null], ["writes", false, "IDENTITY_MAY_WRITE"], ["allowed", true, null], ["unsafe", false, "IDENTITY_UNSAFE"],
-      ["contract", false, "ADAPTER_CONTRACT"], ["down", false, "INTERNAL"],
+      ["contract", false, "ADAPTER_CONTRACT"], ["down", false, "INTERNAL"], ["own", false, "SIGN_ON_FAILED"],
     ]);
+    // A failure carries the code's next, or the raise site's own when it gives one, and the guide topic.
+    expect(rows[1]!.check!.error).toMatchObject({ next: hintOf("IDENTITY_MAY_WRITE").next, see: "nf guide IDENTITY_MAY_WRITE" });
+    expect(rows[6]!.check!.error).toMatchObject({ next: "Open the port first.", see: "nf guide SIGN_ON_FAILED" });
     expect(rows[0]).toMatchObject({ engine: "fake", level: 2, conformance: "declared", check: { identity: { user: "reader", safe: true, can_write: false, reasons: [] }, warnings: [] } });
     expect(rows[2]!.check!.warnings![0]).toMatch(/may write/);
     expect([ok, writes, allowed, unsafe, contract].every((a) => a.closed)).toBe(true);

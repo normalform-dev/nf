@@ -163,6 +163,8 @@ describe("the default guide", () => {
     const text = await guideText(input(), [], true);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(GUIDE_ALL_BYTES);
     expect(text).toContain("\n## script.d.ts\n");
+    // The envelope stays, without its fields' detail when the full topic does not fit.
+    expect(text).toContain("\n## The envelope\n");
     const left = /Left out to stay under 40000 bytes: (.*)\.\n$/.exec(text)?.[1] ?? "";
     for (const [topic, heading] of [["script", "## script.d.ts"], ["meta", "## Script meta"], ["envelope", "## The envelope"], ["errors", "## Error codes"], ["examples", "## Examples"], ["commands", "## Commands"]])
       expect(text.includes(`\n${heading}\n`) !== left.includes(`nf guide ${topic}`), topic).toBe(true);
