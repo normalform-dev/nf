@@ -16,10 +16,11 @@ export const ARMS = ["A", "B", "nf"];
 
 /** Characters of one tool result the model sees. Longer results are cut, in every arm alike. */
 export const MAX_TOOL_CHARS = 20_000;
-/** Rows one execute_sql call of arm A returns, the same as nf's default limit per call. */
-const A_ROWS = 1000;
-/** Rows one execute_sql call inside arm B's code returns. The code sees them, the model sees what it returns. */
-const B_ROWS = 10_000;
+/**
+ * Rows one statement fetches, in every arm: execute_sql in A and B, and a call without its own limit in nf.
+ * The harness keeps all of them for scoring; the model sees what fits in MAX_TOOL_CHARS.
+ */
+export const MAX_ROWS = 10_000;
 
 const SUBMIT = {
   name: "submit_answer",
@@ -107,11 +108,11 @@ export async function createArm(name, { pool, database }) {
 
 function armA(pool, stats, keep) {
   return {
-    system: `Your tool is execute_sql. It runs one SQL statement in PostgreSQL's dialect and returns its columns and up to ${A_ROWS} rows, with an id for the result. Explore the schema through information_schema or pg_catalog when you need to.`,
+    system: `Your tool is execute_sql. It runs one SQL statement in PostgreSQL's dialect and returns its columns and up to ${MAX_ROWS} rows, with an id for the result. You see at most ${MAX_TOOL_CHARS} characters of a result, but the whole result counts as your answer when you submit it. Explore the schema through information_schema or pg_catalog when you need to.`,
     tools: [
       {
         name: "execute_sql",
-        description: `Run one SQL statement and return its columns and up to ${A_ROWS} rows, with the result's id.`,
+        description: `Run one SQL statement and return its columns and up to ${MAX_ROWS} rows, with the result's id.`,
         input_schema: { type: "object", properties: { sql: { type: "string" } }, required: ["sql"], additionalProperties: false },
         strict: true,
       },
@@ -120,9 +121,9 @@ function armA(pool, stats, keep) {
       async execute_sql({ sql }) {
         stats.statements++;
         try {
-          const r = await runOne(pool, String(sql), A_ROWS);
+          const r = await runOne(pool, String(sql), MAX_ROWS);
           const id = keep(r.rows);
-          return { text: show({ result_id: id, columns: r.columns, rows: r.rows, truncated: r.truncated }) };
+          return { text: show({ result_id: id, columns: r.columns, row_count: r.rows.length, truncated: r.truncated, rows: r.rows }) };
         } catch (e) {
           count(stats, e);
           return { text: show({ error: dbError(e) }), isError: true };
@@ -136,7 +137,7 @@ function armB(pool, stats, keep) {
   const execute = async (statement) => {
     stats.statements++;
     try {
-      const r = await runOne(pool, statement, B_ROWS);
+      const r = await runOne(pool, statement, MAX_ROWS);
       return r.rows.map((row) => Object.fromEntries(r.columns.map((c, i) => [c, row[i]])));
     } catch (e) {
       count(stats, e);
@@ -144,9 +145,9 @@ function armB(pool, stats, keep) {
     }
   };
   return {
-    system: `Your tool is run_code. It runs the body of an async JavaScript function in a sandbox. Inside it, \`await execute_sql(statement)\` runs one SQL statement in PostgreSQL's dialect and returns its rows as an array of objects keyed by column name, up to ${B_ROWS} rows; it throws an Error when the statement fails. \`console.log\` output is returned to you. The sandbox has no other way out: no network, no files, no require or import.
+    system: `Your tool is run_code. It runs the body of an async JavaScript function in a sandbox. Inside it, \`await execute_sql(statement)\` runs one SQL statement in PostgreSQL's dialect and returns its rows as an array of objects keyed by column name, up to ${MAX_ROWS} rows; it throws an Error when the statement fails. Give every column of a statement its own name, because two columns with one name become one key. \`console.log\` output is returned to you. The sandbox has no other way out: no network, no files, no require or import.
 
-The function's return value is the code's result, and it gets an id. To submit an answer, return the answer table as an array of rows, each an array of values in column order. Explore the schema through information_schema or pg_catalog when you need to.`,
+The function's return value is the code's result, and it gets an id. You see at most ${MAX_TOOL_CHARS} characters of a result, but the whole result counts as your answer when you submit it. To submit an answer, return the answer table as an array of rows, each an array of values in column order. Explore the schema through information_schema or pg_catalog when you need to.`,
     tools: [
       {
         name: "run_code",
@@ -196,7 +197,7 @@ async function armNf(database, stats, keep) {
   return {
     system: `Your tools are Normal Form's. run_script runs one TypeScript script in a sandbox and returns its evidence envelope: the script's return value as \`result\` (with an id), or its \`error\`, and one evidence entry per database call. catalog lists the tables, or a table's columns and keys. describe returns the columns a statement would produce, without running it.
 
-A script is one module: \`export const meta = { name: "kebab-case-name", description: "..." } satisfies ScriptMeta;\` and then \`export default async function () { ... }\`. It imports nothing. It asks for rows with the \`sql\` tagged template, where every \${value} becomes a bound parameter, and combines them in ordinary TypeScript. A call returns at most 1000 rows unless it sets \`.opts({ limit })\`. To submit an answer, return the answer table as an array of rows, each an array of values in column order.
+A script is one module: \`export const meta = { name: "kebab-case-name", description: "..." } satisfies ScriptMeta;\` and then \`export default async function () { ... }\`. It imports nothing. It asks for rows with the \`sql\` tagged template, where every \${value} becomes a bound parameter, and combines them in ordinary TypeScript. A call returns at most ${MAX_ROWS} rows unless it sets \`.opts({ limit })\`. You see at most ${MAX_TOOL_CHARS} characters of an envelope, but the whole result counts as your answer when you submit it. To submit an answer, return the answer table as an array of rows, each an array of values in column order.
 
 These are the globals a script sees (spec/script.d.ts):
 
@@ -229,6 +230,7 @@ ${scriptApi}
           sources: { [database]: { connect: () => runtime.connectPostgres(cfg) } },
           runsDir: null,
           mode: "observe",
+          defaultLimit: MAX_ROWS,
         });
         for (const e of envelope.evidence) {
           if (!["sql", "describe", "explain", "catalog"].includes(e.kind)) continue;

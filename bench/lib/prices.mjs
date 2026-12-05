@@ -1,5 +1,6 @@
-// Dollars per million tokens on the Claude API, standard tier, as published on 2026-11-03. A 5-minute
-// cache write costs 1.25 times the input price. Check https://platform.claude.com/docs/en/about-claude/pricing
+// Dollars per million tokens on the Claude API, standard tier, from https://platform.claude.com/docs/en/about-claude/pricing
+// as checked on 2026-12-05. cacheWrite is the 5-minute cache write, which is what the harness uses. Claude
+// Haiku 5.5 costs more for a prompt over 100,000 tokens; the row holds its price below that. Check the page
 // before a full run and update this table when a price changes.
 export const PRICES = {
   "claude-sonnet-5-5": { input: 2, output: 10, cacheWrite: 2.5, cacheRead: 0.1 },

@@ -8,11 +8,13 @@ Every arm runs the same agent loop with the same model, the same question text a
 
 | Arm | Tools | What reaches the database |
 |---|---|---|
-| A | `execute_sql`, which runs one SQL statement per call and returns up to 1,000 rows | A plain `pg` connection |
-| B | `run_code`, which runs JavaScript in a QuickJS sandbox where `await execute_sql(statement)` returns up to 10,000 rows | A plain `pg` connection, through a sandbox written for the benchmark that shares no code with `nf` |
+| A | `execute_sql`, which runs one SQL statement per call and returns its rows | A plain `pg` connection |
+| B | `run_code`, which runs JavaScript in a QuickJS sandbox where `await execute_sql(statement)` returns a statement's rows as objects | A plain `pg` connection, through a sandbox written for the benchmark that shares no code with `nf` |
 | nf | `run_script`, which runs an `nf` script with the library's `run()` and returns its envelope; `catalog`, which lists the tables or one table's columns and keys; and `describe`, which returns the columns a statement would produce | `nf`'s PostgreSQL adapter, from the build in `dist/` |
 
 All three sign on as `bench_reader`, a role that holds `SELECT` on the benchmark's tables and nothing else, and whose sessions start read-only. Each arm ends a question by calling `submit_answer` with the id of an earlier tool result, such as `r3`. The harness takes that result's rows as the answer, so no arm types its answer twice and no answer is executed a second time. A code or script result becomes rows this way: an array of arrays is used as it is, an array of objects gives each object's values in order, and a single value becomes one row with one column.
+
+Every arm reads at most 10,000 rows from one statement, and the harness stores and scores all the rows a tool result holds. The model, however, sees at most 20,000 characters of each tool result, so a large result reaches it cut short, with a note saying so. Because arm B returns rows as objects, two columns with the same name collapse into one key; its instructions therefore ask the model to give every column a distinct name. Arm A keeps both columns, and `nf` reports the duplicate as an error.
 
 The `nf` arm is a baseline, not the design's arm C: the workspace, catalog content and field notes that arm C adds arrive in phase 3. The model in this arm sees the script API from [spec/script.d.ts](../spec/script.d.ts) in its instructions, and sees each envelope without the fields that are the same on every run (the run id, the script's hash, the sources and the budget).
 
