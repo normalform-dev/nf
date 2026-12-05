@@ -48,6 +48,12 @@ export const PINS = {
     lock: "https://raw.githubusercontent.com/crystaldba/postgres-mcp/v0.3.0/uv.lock",
     python: "3.13",
   },
+  "agent-sdk": {
+    name: "@anthropic-ai/claude-agent-sdk",
+    version: "0.3.337",
+    note: "Not a server: the agent of Part 2, with the Claude Code build it bundles. Installed here rather than in the package's own dependencies, because it is 465 MB.",
+    install: [["npm", ["init", "-y"]], ["npm", ["install", "--ignore-scripts", "@anthropic-ai/claude-agent-sdk@0.3.337"]]],
+  },
   dbhub: {
     name: "@bytebase/dbhub",
     version: "2.1.0",

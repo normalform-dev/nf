@@ -12,8 +12,8 @@ import { ROOT } from "./lib/servers.mjs";
 /** The seed of the BIRD sample, and the seed of the benchmark split it is drawn from. */
 export const SAMPLE_SEED = 20261205;
 export const SPLIT_SEED = 1;
-export const BIRD_COUNT = 60;
-export const BIRD_COUNT_REDUCED = 40;
+export const BIRD_COUNT = 150;
+export const BIRD_COUNT_REDUCED = 60;
 /** A BIRD question whose gold has more rows than this belongs to the large-result kind, not to the sample. */
 const BIRD_MAX_GOLD_ROWS = 100;
 
@@ -172,7 +172,7 @@ export async function crossGold(adminUrl, shopDb, crmDb) {
 
 /**
  * Every task of a run. pilot selects the estimate's tasks instead of the scored ones; birdCount the size of the
- * BIRD sample (60, or 40 when the estimate projects more than the design allows).
+ * BIRD sample (150, or 60 when the estimate projects more than the design allows).
  */
 export function tasks({ pilot = false, birdCount = BIRD_COUNT } = {}) {
   const questions = loadBird();

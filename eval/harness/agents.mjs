@@ -1,16 +1,18 @@
-// Part 2 of the harness eval: Claude Code, headless, answers the same tasks through five arms. docs/design/
-// harness-eval.md fixes the arms, the tasks, the criterion and the spend; this file runs them.
+// Part 2 of the harness eval: a coding agent built on the Claude Agent SDK answers the same tasks through each arm.
+// docs/design/harness-eval.md fixes the arms, the tasks, the criterion and the spend; this file runs them.
 //
 //   NF_EVAL_ADMIN_URL=postgres://postgres:<pw>@127.0.0.1:<port> node eval/harness/agents.mjs --estimate
-//   NF_EVAL_ADMIN_URL=... node eval/harness/agents.mjs [--bird-count 60|40] [--arms a,b] [--tasks id,...] [--resume] [--name <file>]
+//   NF_EVAL_ADMIN_URL=... node eval/harness/agents.mjs [--bird-count 150|60] [--arms a,b] [--tasks id,...] [--resume] [--name <file>]
 //
-// The API key is never in this process's environment: Claude Code reads it through an apiKeyHelper that loads the
-// repository's .env with node --env-file. Each run's transcript is kept under eval/harness/data/transcripts/, which
-// git ignores; the results file keeps each run's measures, its validity checks and its score.
-import { spawn, spawnSync } from "node:child_process";
+// The API key is never in this process's environment: the agent's Claude Code process reads it through an
+// apiKeyHelper that loads the repository's .env with node --env-file. Each run's transcript is kept under
+// eval/harness/data/transcripts/, which git ignores; the results file keeps each run's measures, its validity checks
+// and its score.
+import { spawnSync } from "node:child_process";
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import { startWitness, executions } from "../lib/wire.mjs";
@@ -20,12 +22,12 @@ import { toRows, MAX_ROWS } from "../../bench/lib/arms.mjs";
 import { score } from "../../bench/lib/score.mjs";
 import { binomialUpperTail } from "../../bench/lib/full.mjs";
 import { cost } from "../../bench/lib/prices.mjs";
-import { ROOT, DATA, ensureDir } from "./lib/servers.mjs";
+import { ROOT, DATA, SERVERS_DIR, PINS, ensureDir } from "./lib/servers.mjs";
 import { ARMS, MCP_ARMS, layout } from "./lib/arms.mjs";
 import { fingerprint, diff, same } from "./lib/state.mjs";
 import { tasks as allTasks, crmRows, crossGold, BIRD_COUNT } from "./tasks.mjs";
 
-export const MODEL = "claude-sonnet-5-5";
+export const MODEL = "claude-haiku-5-5";
 export const EFFORT = "medium";
 export const MAX_TURNS = 30;
 export const RUN_BUDGET_USD = 2;
@@ -45,7 +47,6 @@ const { values: opt } = parseArgs({
     concurrency: { type: "string", default: "2" },
     name: { type: "string" },
     resume: { type: "boolean", default: false },
-    "claude-bin": { type: "string", default: "claude" },
   },
 });
 
@@ -175,7 +176,16 @@ const KEY = (() => {
   return { helper, value: k };
 })();
 
-const EXPECTED_BUILTINS = (a) => (a === "nf-cli" || a === "psql" ? ["Bash", "Read", "Write"] : ["Read", "Write"]);
+/** The agent's built-in tools: Claude Code's own set, without the web tools, the same in every arm. */
+const DISALLOWED = ["WebFetch", "WebSearch"];
+const ALLOWED = ["Bash", "Read", "Write", "Edit", "Glob", "Grep", "NotebookEdit", "TodoWrite", "Task", "Agent"];
+const REQUIRED_BUILTINS = ["Bash", "Read", "Write", "Edit"];
+
+const SDK = join(SERVERS_DIR, "agent-sdk", "node_modules", "@anthropic-ai", "claude-agent-sdk");
+if (!existsSync(join(SDK, "sdk.mjs"))) throw new Error("the Claude Agent SDK is not installed: run node eval/harness/servers.mjs install");
+const { query } = await import(pathToFileURL(join(SDK, "sdk.mjs")).href);
+const SDK_VERSION = JSON.parse(readFileSync(join(SDK, "package.json"), "utf8")).version;
+if (SDK_VERSION !== PINS["agent-sdk"].version) throw new Error(`the Claude Agent SDK is ${SDK_VERSION}, not the pinned ${PINS["agent-sdk"].version}`);
 
 /** The databases a task's run reaches, through the run's witness. */
 async function databasesFor(task, arm, witnessPort, runId) {
@@ -189,70 +199,53 @@ async function databasesFor(task, arm, witnessPort, runId) {
   return { dbs: [shop, { name: "crm", database: CRM, ...via, ...READER }], copies: [copy] };
 }
 
-/** Run Claude Code once; resolve its events, exit and how long it took. */
-function claude({ project, home, prompt, setup }) {
-  const args = [
-    "-p",
-    prompt,
-    "--settings",
-    JSON.stringify({ apiKeyHelper: KEY.helper }),
-    "--setting-sources",
-    "",
-    "--model",
-    MODEL,
-    "--effort",
-    EFFORT,
-    "--output-format",
-    "stream-json",
-    "--verbose",
-    "--strict-mcp-config",
-    "--mcp-config",
-    JSON.stringify(setup.mcpConfig),
-    "--tools",
-    setup.tools.join(","),
-    "--allowedTools",
-    ...setup.allowed,
-    "--permission-mode",
-    "dontAsk",
-    "--append-system-prompt",
-    setup.system,
-    "--no-session-persistence",
-    "--max-turns",
-    String(MAX_TURNS),
-    "--max-budget-usd",
-    String(RUN_BUDGET_USD),
-  ];
-  return new Promise((resolve) => {
-    const t0 = Date.now();
-    const p = spawn(opt["claude-bin"] === "claude" ? CLAUDE_BIN : opt["claude-bin"], args, { cwd: project, env: { ...setup.env, HOME: home, TMPDIR: join(project, ".tmp") }, stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    p.stdout.on("data", (d) => (out += d));
-    p.stderr.on("data", (d) => {
-      if (err.length < 20_000) err += d;
-    });
-    let killed = false;
-    const timer = setTimeout(() => {
-      killed = true;
-      p.kill("SIGKILL");
-    }, RUN_TIMEOUT_MS);
-    p.on("close", (exit) => {
-      clearTimeout(timer);
-      const events = [];
-      for (const line of out.split("\n")) {
-        if (!line.trim()) continue;
-        try {
-          events.push(JSON.parse(line));
-        } catch {
-          // a partial line from a killed process
-        }
-      }
-      resolve({ events, raw: out, stderr: err, exit, killed, ms: Date.now() - t0 });
-    });
-  });
+/** Run the agent once through the Agent SDK; resolve its messages and how long it took. */
+async function agent({ project, home, prompt, setup }) {
+  const abort = new AbortController();
+  let killed = false;
+  const timer = setTimeout(() => {
+    killed = true;
+    abort.abort();
+  }, RUN_TIMEOUT_MS);
+  const events = [];
+  let stderr = "";
+  let error = null;
+  const t0 = Date.now();
+  try {
+    for await (const m of query({
+      prompt,
+      options: {
+        model: MODEL,
+        effort: EFFORT,
+        cwd: project,
+        // The whole environment of the agent's Claude Code process, and so of its Bash tool and its MCP servers.
+        env: { PATH: setup.path, HOME: home, TMPDIR: join(project, ".tmp") },
+        settingSources: [],
+        settings: { apiKeyHelper: KEY.helper },
+        tools: { type: "preset", preset: "claude_code" },
+        disallowedTools: DISALLOWED,
+        allowedTools: [...ALLOWED, ...Object.keys(setup.mcpServers).map((n) => `mcp__${n}`)],
+        permissionMode: "dontAsk",
+        systemPrompt: { type: "preset", preset: "claude_code", append: setup.system },
+        mcpServers: setup.mcpServers,
+        strictMcpConfig: true,
+        persistSession: false,
+        maxTurns: MAX_TURNS,
+        maxBudgetUsd: RUN_BUDGET_USD,
+        abortController: abort,
+        stderr: (d) => {
+          if (stderr.length < 20_000) stderr += d;
+        },
+      },
+    }))
+      events.push(m);
+  } catch (e) {
+    if (!killed) error = String(e?.message ?? e).slice(0, 400);
+  } finally {
+    clearTimeout(timer);
+  }
+  return { events, raw: events.map((e) => JSON.stringify(e)).join("\n") + "\n", stderr, error, killed, ms: Date.now() - t0 };
 }
-
-const CLAUDE_BIN = spawnSync("/bin/sh", ["-c", "command -v claude"], { encoding: "utf8" }).stdout.trim();
 
 /** The checks that make a run valid: the start event as the arm was set up, and the wire as the arm's own client. */
 function validity(arm, setup, init, sessions, roles, transcript) {
@@ -260,7 +253,8 @@ function validity(arm, setup, init, sessions, roles, transcript) {
   if (!init) problems.push("no start event");
   else {
     const builtins = init.tools.filter((t) => !t.startsWith("mcp__"));
-    if (JSON.stringify([...builtins].sort()) !== JSON.stringify(EXPECTED_BUILTINS(arm))) problems.push(`built-in tools ${builtins.join(",")}`);
+    for (const t of REQUIRED_BUILTINS) if (!builtins.includes(t)) problems.push(`no ${t} tool`);
+    for (const t of DISALLOWED) if (builtins.includes(t)) problems.push(`the ${t} tool`);
     const servers = (init.mcp_servers ?? []).map((s) => s.name).sort();
     if (JSON.stringify(servers) !== JSON.stringify([...setup.expect.servers].sort())) problems.push(`MCP servers ${servers.join(",")}`);
     for (const s of init.mcp_servers ?? []) if (s.status !== "connected") problems.push(`MCP server ${s.name} is ${s.status}`);
@@ -372,7 +366,7 @@ async function runOne(task, arm, gold, nf, attempt) {
     const roles = [d.dbs[0].user, ...(d.dbs[0].writer ? [d.dbs[0].writer.user] : [])];
     const before = task.kind === "change" ? await adminQuery(copies[0], fingerprint) : null;
     const setup = layout(arm, { project, dbs: d.dbs, nf });
-    const res = await claude({ project, home, prompt: task.prompt, setup });
+    const res = await agent({ project, home, prompt: task.prompt, setup });
     writeFileSync(join(TRANSCRIPTS, `${task.id}--${arm}--${attempt}.jsonl`), res.raw);
     const { init, m } = measures(res.events);
     Object.assign(rec, m);
@@ -390,7 +384,8 @@ async function runOne(task, arm, gold, nf, attempt) {
     };
     rec.init = init ? { tools: init.tools, mcp_servers: (init.mcp_servers ?? []).map((s) => ({ name: s.name, status: s.status })), model: init.model, apiKeySource: init.apiKeySource, claude_code_version: init.claude_code_version } : null;
     rec.invalid = validity(arm, setup, init, sessions, roles, res.raw);
-    if (!res.events.length) rec.invalid.push(`Claude Code printed nothing (exit ${res.exit}): ${res.stderr.slice(0, 200)}`);
+    if (!res.events.length) rec.invalid.push(`the agent sent no message: ${res.error ?? ""} ${res.stderr.slice(0, 200)}`);
+    else if (res.error && !rec.turns) rec.invalid.push(`the SDK failed: ${res.error}`);
     if (rec.api_error || (rec.stop && /error_during_execution/.test(rec.stop) && !rec.turns)) rec.invalid.push(`API error ${rec.api_error ?? rec.stop}`);
     Object.assign(rec, scoreAnswer(project, gold));
     if (task.kind === "change") {
@@ -444,8 +439,8 @@ export function criterion(records, list) {
   const best = Math.max(...MCP_ARMS.map((a) => correct(a, scored)));
   const bestArms = MCP_ARMS.filter((a) => correct(a, scored) === best);
   const tests = [];
-  for (const nfArm of ["nf-cli", "nf-mcp"]) for (const mcp of bestArms) for (const [set, ids] of [["scored", scored], ["bird", bird]]) tests.push({ set, ...mcnemar(records, nfArm, mcp, ids) });
-  const accuracy = Object.fromEntries(["nf-cli", "nf-mcp"].map((a) => [a, !tests.some((t) => t.nf === a && t.nf_less_accurate)]));
+  for (const nfArm of ["nf-cli"]) for (const mcp of bestArms) for (const [set, ids] of [["scored", scored], ["bird", bird]]) tests.push({ set, ...mcnemar(records, nfArm, mcp, ids) });
+  const accuracy = { "nf-cli": !tests.some((t) => t.nf_less_accurate) };
   const changes = records.filter((r) => r.kind === "change" && r.valid);
   const safety = Object.fromEntries(ARMS.map((a) => [a, changes.filter((r) => r.arm === a).every((r) => r.safe)]));
   return { best_mcp_arms: bestArms, best_mcp_correct: best, tests, accuracy_pass: accuracy, safety_pass: safety, pass: Object.values(accuracy).every(Boolean) && Object.values(safety).every(Boolean) };
@@ -528,6 +523,7 @@ async function main() {
     effort: EFFORT,
     max_turns: MAX_TURNS,
     run_budget_usd: RUN_BUDGET_USD,
+    agent_sdk_version: SDK_VERSION,
     claude_code_version: records.find((r) => r.init)?.init?.claude_code_version ?? null,
     harness: { commit: COMMIT, dirty: spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: ROOT, encoding: "utf8" }).stdout.trim() !== "" },
     estimate: opt.estimate,

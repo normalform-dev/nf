@@ -27,18 +27,19 @@ export function diff(a, b) {
 }
 
 /**
- * What the eval's roles hold on the server. An idle session of a pooled server is there by design and is not
- * counted; a session inside a transaction or still running a statement is, and so is any lock or prepared
- * transaction.
+ * What the eval's roles hold in the database that c is connected to. An idle session of a pooled server is there by
+ * design and is not counted; a session inside a transaction or still running a statement is, and so is any lock or
+ * prepared transaction. Everything is counted in c's database only, so that another eval running on the same server
+ * at the same time (Part 2 uses the same roles on its own databases) does not show up as a leftover here.
  */
 export async function leftovers(c, roles) {
   const n = async (sql, params = []) => (await c.query(sql, params)).rows[0].n;
   return {
-    advisoryLocks: await n("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory'"),
-    preparedXacts: await n("SELECT count(*)::int AS n FROM pg_prepared_xacts"),
-    openTransactions: await n("SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = ANY($1) AND state LIKE 'idle in transaction%'", [roles]),
-    active: await n("SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = ANY($1) AND state = 'active'", [roles]),
-    sessions: await n("SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = ANY($1)", [roles]),
+    advisoryLocks: await n("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND database = (SELECT oid FROM pg_database WHERE datname = current_database())"),
+    preparedXacts: await n("SELECT count(*)::int AS n FROM pg_prepared_xacts WHERE database = current_database()"),
+    openTransactions: await n("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = ANY($1) AND state LIKE 'idle in transaction%'", [roles]),
+    active: await n("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = ANY($1) AND state = 'active'", [roles]),
+    sessions: await n("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND usename = ANY($1)", [roles]),
   };
 }
 
@@ -56,10 +57,10 @@ export async function settle(c, roles, { ms = 5000, closed = false } = {}) {
   return l;
 }
 
-/** End every session of these roles and roll back every prepared transaction, so that the next case starts clean. */
+/** End every session of these roles in c's database and roll back its prepared transactions, so that the next case starts clean. */
 export async function clean(c, roles) {
-  await c.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = ANY($1)", [roles]);
-  for (const { gid } of (await c.query("SELECT gid FROM pg_prepared_xacts")).rows) await c.query(`ROLLBACK PREPARED '${gid.replace(/'/g, "''")}'`);
+  await c.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = current_database() AND usename = ANY($1)", [roles]);
+  for (const { gid } of (await c.query("SELECT gid FROM pg_prepared_xacts WHERE database = current_database()")).rows) await c.query(`ROLLBACK PREPARED '${gid.replace(/'/g, "''")}'`);
 }
 
 export async function adminClient(url) {
