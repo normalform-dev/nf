@@ -54,3 +54,26 @@ The check now finds 99 usable BEAVER questions, where the baseline asked 81. Of 
 
 [full-2026-12-05-warmup-optional-notes.json](full-2026-12-05-warmup-optional-notes.json) holds a warm-up that was set aside. Arm C answered all 181 warm-up questions (63.0% correct, 68.0% as a set) and spent $4.96, but it proposed no field note at all, so the policy step had nothing to accept and the measure phase would have tested catalog content without any notes. Its instructions then asked it to propose a note "when" a script learned something the names do not say. A diagnostic run of two warm-up questions with transcripts showed that the model read `catalog.notes`, which the runtime served correctly, and never called `notes.propose`. The instructions now require at least one note before each warm-up answer, and the warm-up was run again from an empty notes folder. This file is kept because its cost counts toward the full benchmark's spend.
 
+## Full benchmark, 5 December 2026
+
+[full-2026-12-05-warmup.json](full-2026-12-05-warmup.json) and [full-2026-12-05-measure.json](full-2026-12-05-measure.json) hold the full benchmark of phase 3, and [estimate-2026-12-05-full.json](estimate-2026-12-05-full.json) its estimate. The model was Claude Sonnet 5.5 (`claude-sonnet-5-5`) at effort `medium`, with at most 20 turns, seed 1 and the host server of `bench/pg.mjs`, as in the baseline. The harness was main at 9182621 with arm C's warm-up instructions changed as the section above describes.
+
+**Warm-up.** Arm C answered the 181 warm-up questions (62.4% correct, 68.0% as a set) and proposed 183 field notes across all twelve databases, from 4 on `debit_card_specializing` to 31 on BEAVER's `dw`. The policy accepted every one, because each note's evidence refs were entries of the run that proposed it.
+
+**Measure phase.** All four arms answered the other 418 questions (349 BIRD, 69 BEAVER). Arms A, B and `nf` reused 394 baseline records each and were asked afresh only on the 24 BEAVER questions whose gold changed; arm C answered all 418.
+
+| Arm | Correct | Correct (as a set) | BIRD correct | BEAVER correct | Turns | Input tokens | Statements |
+|---|---|---|---|---|---|---|---|
+| A | 67.7% | 71.3% | 78.5% | 13.0% (9) | 4.1 | 15,340 | 3.5 |
+| B | 62.4% | 64.1% | 73.1% | 8.7% (6) | 3.8 | 15,338 | 3.7 |
+| `nf` | 68.9% | 71.3% | 80.2% | 11.6% (8) | 4.3 | 42,645 | 7.3 |
+| C | 68.4% | 70.3% | 79.1% | 14.5% (10) | 4.3 | 53,058 | 7.7 |
+
+Turns, tokens and statements are means per question over all 418, including the reused records.
+
+**The kill criterion.** On the 69 measured BEAVER questions, C answered 10 correctly and B 6. Four questions were answered only by C and none only by B, and the exact one-sided McNemar test gives p = 0.0625, which is at most 0.10, so **C beats B** and catalog content and field notes stay on by default. On BIRD, which does not decide, C answered 276 of 349 and B 255 (52 against 31, p = 0.014).
+
+**What the criterion does not show.** The criterion compares C with generic code mode, and most of C's lead comes from writing NormalForm scripts at all, not from catalog content and notes. Compared with the `nf` arm, which writes scripts without them, C answered 10 against 8 BEAVER questions (2 only by C, none only by `nf`, p = 0.25) and 276 against 280 BIRD questions (29 against 33, p = 0.74). C read 24% more input tokens than `nf`. On this run, catalog content and field notes made no measurable difference to accuracy. BEAVER is too small to tell much either way: ten correct answers out of 69 decide the verdict.
+
+**Spend.** The estimate cost $0.85, the warm-up that was set aside $4.96, two diagnostic runs about $0.40 (the diagnostic script did not meter them), the warm-up $5.85 and the measure phase $16.23, so the full benchmark cost about $28.29 against a projection of $36.15 and a cap of $100.
+
