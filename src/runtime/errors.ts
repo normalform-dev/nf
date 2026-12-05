@@ -100,6 +100,7 @@ export const CODES = {
   BAD_RUN_ID: EXIT.usage,
   NO_SUCH_RUN: EXIT.usage,
   ADAPTER_CONTRACT: EXIT.usage,
+  NOT_SEEDED: EXIT.usage,
   // Sign-on.
   IDENTITY_UNSAFE: EXIT.signOn,
   IDENTITY_MAY_WRITE: EXIT.signOn,

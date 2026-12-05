@@ -16,8 +16,28 @@ export interface ConnectorInfo {
   path: string;
   package: string | null;
   version: string | null;
+  /** "proven" when the conformance kit's report for the source shows this package and version at the card's level. */
+  level?: "proven" | "declared";
 }
 export type ConnectorAdapter = Adapter & { readonly connector: ConnectorInfo };
+
+/** Where `nf adapter test` writes the conformance report of a source: under .nf/conformance beside nf.yaml. */
+export const conformancePath = (configDir: string, source: string) => join(configDir, ".nf", "conformance", `${source}.json`);
+
+/**
+ * Whether the kit proved the connector's level. It did when the source's conformance report names the same
+ * package and version and shows that the connector reached the level its card states. A connector named by a
+ * path has no version that the report could be tied to, so its level is always declared.
+ */
+function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknown): "proven" | "declared" {
+  if (!info.package || !info.version) return "declared";
+  try {
+    const r = JSON.parse(readFileSync(conformancePath(dir, source), "utf8")) as { connector?: { package?: unknown; version?: unknown }; declared?: unknown; reached?: unknown };
+    return r.connector?.package === info.package && r.connector.version === info.version && r.declared === level && r.reached === level ? "proven" : "declared";
+  } catch {
+    return "declared";
+  }
+}
 
 /** Connect one source of nf.yaml, whose path is configPath. */
 export function connectSource(s: SourceConfig, configPath: string): Promise<Adapter> {
@@ -116,7 +136,7 @@ async function connectModule(s: SourceConfig, dir: string): Promise<ConnectorAda
       "BAD_CONFIG",
     );
   }
-  return wrap(adapter, s.name, info);
+  return wrap(adapter, s.name, { ...info, level: levelOf(s.name, dir, info, adapter.card.level) });
 }
 
 const ERROR_CODES = new Set<string>(["UNKNOWN_COLUMN", "UNKNOWN_TABLE", "SYNTAX", "READ_ONLY", "DENIED", "TYPE", "TIMEOUT", "SIGN_ON_FAILED", "OTHER"] satisfies ErrorCode[]);

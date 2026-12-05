@@ -381,8 +381,8 @@
       "description": "The call's options: the current phase, merged with whatever the script passed to .opts(). The host reads phase, label and limit and ignores any other key.",
       "required": ["phase"],
       "properties": {
-        "phase": { "type": ["string", "null"], "description": "The title of the script's current phase, or null before the first phase() call." },
-        "label": { "description": "The call's label in the envelope. The host uses it when it is a string." },
+        "phase": { "description": "The title of the script's current phase, or null before the first phase() call, unless the script set another with .opts({ phase }). The host refuses a value that is neither a string nor null with BAD_ARGS." },
+        "label": { "description": "The call's label in the envelope. The host refuses a value that is not a string with BAD_ARGS." },
         "limit": { "description": "For sql: the most rows the call fetches. The host refuses a value that is not a whole number of zero or more with SCRIPT_BAD_STATEMENT; without one it fetches the run's default limit." }
       }
     },

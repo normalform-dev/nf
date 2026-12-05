@@ -2,13 +2,14 @@
 // nf: the Normal Form command line. stdout carries one JSON document and nothing else; progress goes to stderr.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { runConformance } from "../conformance/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
-import { type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
+import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
-import { connectSource } from "./connector.js";
+import { type ConnectorAdapter, conformancePath, connectSource } from "./connector.js";
 import { tablesDts, tsconfig } from "./typesgen.js";
 
 const VERSION = "0.1.0";
@@ -21,6 +22,9 @@ Usage:
   nf types [--source s] [--out dir] [--scripts dir]
                                      Write script.d.ts, tables.d.ts and a tsconfig.json that
                                      checks the scripts in --scripts (default ./scripts)
+  nf adapter test [source]           Run the conformance suite against a source that holds the seeded
+                                     shop, print its report and keep it in .nf/conformance/<source>.json
+                                     beside nf.yaml
 
 Options of run:
   --config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)
@@ -37,14 +41,15 @@ Options of run:
   --quiet                No progress on stderr
   --compact              Print the JSON document on one line, whatever the command and even on failure
 
-Exit codes: 0 returned, 1 script failed, 2 usage, 3 query failed, 4 refused, 5 sign-on, 6 budget spent, 7 approval.`;
+Exit codes: 0 returned, 1 script failed, 2 usage, 3 query failed, 4 refused, 5 sign-on, 6 budget spent, 7 approval.
+nf adapter test exits 0 when the source reaches the level its card states, and 1 when it reaches a lower one.`;
 
 // --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
 const COMPACT = process.argv.slice(2).includes("--compact");
 const out = (doc: unknown) => process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
 const err = (line: string) => process.stderr.write(line + "\n");
 
-const COMMANDS = ["run", "check", "catalog", "types"];
+const COMMANDS = ["run", "check", "catalog", "types", "adapter"];
 const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${COMMANDS.join(", ")}`);
 
 function readScript(file: string | undefined): { text: string; path: string } {
@@ -108,7 +113,7 @@ async function main(argv: string[]): Promise<number> {
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     err(HELP);
     // stdout carries one JSON document even here, so a caller that reads only stdout still sees why nf failed.
-    if (!cmd) throw new UsageError("give a command: run, check, catalog or types");
+    if (!cmd) throw new UsageError("give a command: run, check, catalog, types or adapter");
     return EXIT.ok;
   }
   if (cmd === "--version" || cmd === "-v") {
@@ -181,11 +186,42 @@ async function main(argv: string[]): Promise<number> {
     return outcome.exit;
   }
 
+  if (cmd === "adapter") {
+    const [sub, source, ...extra] = positionals;
+    if (sub !== "test" || extra.length) throw new UsageError("nf adapter takes one subcommand: nf adapter test [source]");
+    if (source && values.source) throw new UsageError("nf adapter test: name the source once, as an argument or with --source");
+    const name = source ?? (names.length === 1 ? names[0] : undefined);
+    if (!name) throw new UsageError("nf adapter test reads one source");
+    const s = resolveSource(cfg, name);
+    // The suite connects once for its own calls and once more for each run; the first adapter names the connector.
+    let connector: ConnectorAdapter["connector"] | undefined;
+    const report = await runConformance({
+      connect: async () => {
+        const adapter = await connectSource(s, cfg.path);
+        connector ??= (adapter as Partial<ConnectorAdapter>).connector;
+        return adapter;
+      },
+      allowWritableReader: s.allowWritableReader === true,
+    });
+    const doc = { source: name, connector: connector ? { package: connector.package, version: connector.version } : null, ...report };
+    const file = conformancePath(dirname(cfg.path), name);
+    try {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
+    } catch (e) {
+      throw new UsageError(`cannot write the conformance report to ${file}: ${(e as Error).message}`);
+    }
+    out(doc);
+    return report.reached === report.declared ? EXIT.ok : EXIT.script;
+  }
+
   if (cmd === "catalog" || cmd === "types") {
     if (names.length !== 1) throw new UsageError(`${cmd} reads one source`);
     const s = resolveSource(cfg, names[0]!);
     const adapter = await connectSource(s, cfg.path);
     try {
+      // The same check a run makes before its script starts.
+      checkContract(names[0]!, adapter.card?.contract);
       if (cmd === "catalog") {
         const table = positionals[0];
         if (table) out({ source: adapter.name, columns: await adapter.catalog.columns(table), keys: await adapter.catalog.keys(table) });

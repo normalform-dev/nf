@@ -38,7 +38,8 @@
 
   let phaseNow = null;
   const send = (call, options = {}) =>
-    host("call", stringify({ ...call, options: { phase: phaseNow, ...options } })).then((json) => {
+    // .opts({ phase }) overrides the current phase; an undefined one, which JSON would drop, does not.
+    host("call", stringify({ ...call, options: { ...options, phase: options.phase === undefined ? phaseNow : options.phase } })).then((json) => {
       const r = parse(json);
       if (r.error) throw r.error.stop ? new StopError(r.error) : new CallError(r.error);
       return r;

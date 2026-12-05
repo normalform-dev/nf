@@ -239,7 +239,7 @@ Replace `db.example.com`, `sales` and the role name with your own. Leave out `wr
 
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
-- [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example.
+- [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example, and how `nf adapter test` checks that a connector reaches the level its card states.
 - [docs/ROADMAP.md](docs/ROADMAP.md) describes the phases after this one.
 
 ## Development

@@ -1,7 +1,7 @@
 // The nf command line: every failure it reports is one JSON document on stdout with a documented code and
 // exit code, --budget refuses values the envelope cannot carry, and nf types gives every table a distinct,
 // valid interface name. The CLI tests spawn the built CLI; no database is needed.
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -26,10 +26,7 @@ describe("nf command line", () => {
   const config = join(tmp, "nf.yaml");
   const script = join(tmp, "s.ts");
   beforeAll(() => {
-    // Other files may have type errors while they are being edited; tsc still emits, so a failed build is tolerated.
-    try {
-      execFileSync("npm", ["run", "build"], { cwd: root, stdio: "ignore" });
-    } catch {}
+    // test/unit/build.ts built dist before this file started.
     expect(existsSync(cli)).toBe(true);
     // Port 1 refuses at once, so a run that gets past the flags fails on sign-on, not on usage.
     writeFileSync(config, "sources:\n  db:\n    type: postgres\n    host: 127.0.0.1\n    port: 1\n    database: x\n    user: x\n    password: x\n");

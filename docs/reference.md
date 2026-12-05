@@ -11,12 +11,13 @@ This page lists every command, option, setting, limit and code of `nf` 0.1.0. Fo
 | `nf catalog` | Signs on to one source and reads its catalog | `source`, `card`, `identity`, `schemas`, and the `tables` of one schema |
 | `nf catalog <table>` | Reads the columns and keys of one table. Write the table as `schema.table` to name a schema; `--schema` does not apply here | `source`, `columns`, `keys` |
 | `nf types` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder | `{"ok": true, "wrote": [<three paths>]}` |
+| `nf adapter test [source]` | Runs the [conformance suite](#the-conformance-suite) against one source, which must hold the seeded shop, and keeps its report in `.nf/conformance/<source>.json` beside `nf.yaml`. The source is the argument, or `--source`, or the first source in the file | The [report](#the-conformance-suite) |
 | `nf --version`, `nf -v` | Prints the version | `{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact` |
 | `nf --help`, `nf -h`, `nf help` | Prints the usage to stderr and exits 0 | Nothing |
 
-Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the four commands.
+Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the five commands.
 
-When `check`, `catalog` or `types` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
+When `check`, `catalog`, `types` or `adapter test` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
 
 ```json
 { "ok": false, "error": { "code": "USAGE", "message": "..." } }
@@ -28,8 +29,8 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 
 | Option | Commands | Default | Meaning |
 |---|---|---|---|
-| `--config <file>` | `run`, `catalog`, `types` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml` |
-| `--source <a,b>` | `run`, `catalog`, `types` | The first source in the file | The sources the run may use. The first is the one `sql` and `catalog` use. `catalog` and `types` take exactly one |
+| `--config <file>` | `run`, `catalog`, `types`, `adapter test` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml` |
+| `--source <a,b>` | `run`, `catalog`, `types`, `adapter test` | The first source in the file | The sources the run may use. The first is the one `sql` and `catalog` use. `catalog`, `types` and `adapter test` take exactly one, and `adapter test` takes it either here or as its argument, not both |
 | `--args <json \| @file>` | `run`, `check` | `{}` | The script's arguments as JSON, or `@` and a file that holds them. They are checked against `meta.args` before anything is sent |
 | `--mode <mode>` | `run` | `observe` | `observe`, `propose` or `apply` |
 | `--approve <t1,t2>` | `run` | None | Change tokens that may be applied. Only `apply` mode uses them |
@@ -193,18 +194,53 @@ On PostgreSQL the list holds the routines whose effect outlives the read-only tr
 
 The list of session statements on PostgreSQL holds only `DO`, because a `DO` block's body is a string that `nf` does not read, so a listed routine could run inside it. A `SET` statement needs no refusal, because the rollback after each statement undoes the setting it changes. The source's card, which `nf catalog` prints, carries both lists as `guard.sideEffectRoutines` and `guard.sessionStatements`.
 
+## The conformance suite
+
+`nf adapter test <source>` runs the conformance suite, which checks that an adapter or a connector does what [spec/adapter.d.ts](../spec/adapter.d.ts) asks at the level its card states. It needs only the source, whose database must hold the shop that [examples/seed.mjs](../examples/seed.mjs) generates, because the suite compares what comes back with values it carries, such as Central's 2025 revenue of 1,463,915.10. For a PostgreSQL source, `npm run db:seed` writes those rows; for another engine, create the tables of `DDL` in `examples/seed.mjs` and insert the rows that its `generate()` returns, as [examples/connectors/sqlite/seed.mjs](../examples/connectors/sqlite/seed.mjs) does for SQLite.
+
+Each case of the suite belongs to a level and names the card field or adapter function behind it. The suite runs every case up to the level the card states and skips the cases above it, which do not count. Most cases call the adapter directly, and the rest go through a run, as a script would, because the guard, `propose`, `apply` and the ledger live in `nf` itself:
+
+| Level | What the cases check |
+|---|---|
+| 1 | The card is valid against `spec/card.schema.json` and states contract 1.x, which the envelope records. `execute` binds parameters in the card's style, returns at most `maxRows` rows and sets `truncated` when there were more, stops a statement at its deadline with `TIMEOUT`, and reports `UNKNOWN_COLUMN`, `UNKNOWN_TABLE` and `SYNTAX`. Integers arrive as numbers, a `DECIMAL(12,2)` as a string with two decimals and a date as `YYYY-MM-DD`. `sql.decimal` and `sql.bucket` render SQL that the engine runs. The four catalog calls return rows of the contract's shape, and the revenue script returns the oracle's figures through a run. In `observe` mode, `nf` refuses every routine on `guard.sideEffectRoutines` and every statement on `guard.sessionStatements` before sending it; a case whose list is empty is skipped |
+| 2 | `describe` gives a statement's columns and types, and answers a statement that would run for hours at once without changing anything. `explain` answers the same statement at once, with an estimate when `features.rowEstimate` says so. The engine refuses an `UPDATE`, a `DELETE`, an `INSERT` and a `CREATE TABLE` on the read path with `READ_ONLY`, and the card's `features.readOnly` is `connection` or `transaction`. A `DENIED` fails the case, because it shows only that the account lacks the privilege, not that the engine refuses the write; when your engine checks privileges first, test with a reading account that may write and set `allowWritableReader: true` on the source. `cancel(callId)` stops one of two long statements started at once while the other keeps running, and ignores an id that is not running. An adapter that refuses a second statement while one runs is tested on one statement instead, unless its card states `features.concurrentStatements`. An error's `position`, when the adapter gives one, counts code points |
+| 3 | `transaction` sees its own write and leaves nothing when it rolls back, and keeps its write when it commits. In a run, `propose` touches nothing, `apply` needs the approved token, and a token is bound to its rows, so that the same change on changed rows gets a new token that is not approved. A second run that applies an approved token that an earlier run applied is refused by the ledger |
+
+Before it sends anything that could write, the suite reads the database to check that it holds the seeded shop: the number of rows in each of the four tables, the name of customer 42, and the status of orders 7 and 8, which must be the seed's or one that the suite itself writes. When the database is not the shop, the suite stops with `NOT_SEEDED` and exit 2, having sent only those reads, and writes no report. At level 2 the suite sends writes to the read path, which must refuse them; if one goes through, the case fails and the shop must be seeded again. At level 3 it changes the status of orders 7 and 8 through the writer and then sets them to the seed's statuses, whatever they held before, and it keeps the ledger of its runs in a temporary folder that it removes. When a level 1 case fails, the suite skips the level 3 cases, which could no longer count. Run the suite only against a database that holds nothing but the seeded shop.
+
+`nf adapter test` prints the report as JSON and writes the same document to `.nf/conformance/<source>.json`, in the folder that holds `nf.yaml`. It exits 0 when the source reaches the level its card states, and 1 when it reaches a lower one. A source that cannot sign on exits as the other commands do.
+
+| Field | Contents |
+|---|---|
+| `source` | The source's name |
+| `connector` | For a `type: module` source, the connector's `package` and `version`, both `null` for a connector named by a path; `null` for a PostgreSQL source |
+| `engine`, `version`, `contract` | From the card |
+| `declared` | The level the card states |
+| `tested` | The highest level the suite tested, which is the declared level. Its cases can still be skipped, as the level 3 cases are after a level 1 failure |
+| `reached` | The highest level at which every case that ran passed, together with every level below it, or 0 when a level 1 case failed |
+| `ok` | `true` when `reached` equals `declared` |
+| `counts` | How many cases passed, failed and were skipped |
+| `cases` | Each case's `id`, `level`, `title`, `behind` (the card field or adapter function it tests), `status` (`pass`, `fail` or `skipped`), `elapsed_ms`, and a `message` that says why it failed or was skipped, or adds a remark to a pass |
+| `ran_at`, `elapsed_ms` | When the suite started, and how long it took |
+
+A run's envelope reports a connector's level as `"proven"` in `sources[].connector.level` when the report beside `nf.yaml` names the connector's package and version and shows that it reached the level its card states. Otherwise it reports `"declared"`, and always for a connector named by a path, which has no version that the report could be tied to. A new version of the connector is therefore `declared` until `nf adapter test` runs again.
+
+The suite is also a library function, `runConformance({ connect, seed?, level?, allowWritableReader? })` in `src/conformance/`, which takes a function that returns a new adapter on each call, an optional function that seeds the shop first, and an optional level to test up to instead of the card's. `allowWritableReader` is passed to each run as the source's `allowWritableReader`, so set it when the reading account may write, or every case that goes through a run fails with `IDENTITY_MAY_WRITE`. The function rejects with a `NOT_SEEDED` error when the database is not the seeded shop.
+
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The script returned a result |
 | 1 | The script failed while it ran: an exception, an unknown column, a CPU, memory or stack limit, a bad statement or artifact name, or a return value that has no JSON form or does not match `meta.returns`. A CPU limit that the script reaches while its module loads or while `nf` reads `meta` also exits 1, under `nf run` and `nf check` alike |
-| 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id, or a source whose adapter implements a contract version that `nf` does not support |
+| 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id, or a source whose adapter implements a contract version that `nf` does not support. A call option of the wrong type, which the bridge finds while the script runs, also exits 2 |
 | 3 | A query failed and the script did not handle it, or a replay met a call its journal does not have |
 | 4 | A statement or action was refused by the run mode, the guard of observe mode, the engine's read-only mode or the identity's privileges |
 | 5 | Sign-on failed, or the identity was refused |
 | 6 | A budget was spent |
 | 7 | An approval is missing, the token was already applied or tried in this run, the ledger shows that an earlier run applied it, or the change no longer matches its proposal |
+
+`nf adapter test` uses 0 and 1 differently: it exits 0 when the source reaches the level its card states, and 1 when it reaches a lower one.
 
 ## Error codes
 
@@ -238,11 +274,12 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded. A CPU limit reached while it loaded is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
 | `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
 | `BAD_META` | 2 | `meta` is missing or invalid. A CPU limit reached while `nf` reads it, in a getter or a `toJSON`, is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
-| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args` | Before the script starts |
+| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args`. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase | Yes |
 | `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, and a level 1 connector whose source does not set `readOnlyAccount: true` | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
 | `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
-| `ADAPTER_CONTRACT` | 2 | A source's adapter states no contract version in its card, states one that is not `MAJOR.MINOR`, or implements a major version other than 1. `nf` accepts any minor version of contract 1, because a minor version only adds optional members. The message names the source and both versions | Before the script starts |
+| `NOT_SEEDED` | 2 | `nf adapter test` found that the source's database does not hold the seeded shop, so it sent nothing that could write. The message lists what differs, such as a table's row count or the status of order 7 | Before the suite's cases start |
+| `ADAPTER_CONTRACT` | 2 | A source's adapter states no contract version in its card, states one that is not `MAJOR.MINOR`, or implements a major version other than 1. `nf` accepts any minor version of contract 1, because a minor version only adds optional members. The message names the source and both versions. `nf catalog` and `nf types` refuse such an adapter in the same way | Before the script starts |
 
 `nf catalog` and `nf types` exit with the same codes, so a database error there exits 3, and `DENIED` or `READ_ONLY` exits 4.
 
@@ -255,7 +292,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `ok` | `true` when the script returned a result |
 | `script` | The script's name, its SHA-256 and the path of the copy kept in the run folder |
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
-| `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path |
+| `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `"proven"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `"declared"` otherwise |
 | `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
 | `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
