@@ -12,7 +12,7 @@ Most examples need only the shop of [`examples/nf.yaml`](../nf.yaml). From the r
 npx nf run examples/scripts/first-query.ts --config examples/nf.yaml
 ```
 
-Without `--config`, nf reads `nf.yaml` in the current folder, or the file that `NF_CONFIG` names. Pass the arguments that the manifest lists with `--args`, and the mode with `--mode`:
+Without `--config`, nf reads the file that `NF_CONFIG` names, or else the nearest `nf.yaml` or `nf.yml` from the current folder up to the repository root, as [Where nf finds nf.yaml](../../docs/reference.md#where-nf-finds-nfyaml) describes. The repository's root has no `nf.yaml`, so a command run there needs `--config examples/nf.yaml`. Pass the arguments that the manifest lists with `--args`, and the mode with `--mode`:
 
 ```bash
 npx nf run examples/scripts/lookup.ts --config examples/nf.yaml --args '{"customer":5,"month":"2024-10"}'

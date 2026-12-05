@@ -3,12 +3,13 @@
 // together the examples use every global, member and meta field; and every error code that a script fixes has a
 // recovery pair in examples/recover or a reason in EXEMPT, as does every cause of REFUSED in REFUSED_CAUSES.
 // test/pg/examples.test.ts runs them.
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 import { CODES } from "../../src/runtime/errors.js";
+import { CODE_DOCS } from "../../src/runtime/hints.js";
 import { type Manifest, type RecoveryRun, readHeader, surfaceNames } from "./examples-lib.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -18,18 +19,6 @@ const scripts = readdirSync(scriptsDir).filter((f) => f.endsWith(".ts")).sort();
 const manifest = JSON.parse(readFileSync(join(scriptsDir, "manifest.json"), "utf8")) as Manifest;
 const text = (file: string) => readFileSync(file, "utf8");
 const pairs = readdirSync(recoverDir).sort().flatMap((code) => readdirSync(join(recoverDir, code)).sort().map((cause) => ({ code, cause, dir: join(recoverDir, code, cause) })));
-
-/**
- * The codes a script fixes. src/runtime/hints.ts gives each code an owner in CODE_DOCS; until that file is on main,
- * this list stands in for its owner "script". The test reads CODE_DOCS whenever the file exists, so the list then
- * goes unused and can be deleted.
- */
-const SCRIPT_OWNED_UNTIL_CODE_DOCS = [
-  "UNKNOWN_COLUMN", "UNKNOWN_TABLE", "SYNTAX", "TYPE", "TIMEOUT", "REFUSED", "READ_ONLY", "RESTRICTED", "BUDGET_EXCEEDED",
-  "ESTIMATE_EXCEEDED", "TIME_EXCEEDED", "SCRIPT_ERROR", "SCRIPT_UNKNOWN_COLUMN", "SCRIPT_CPU_LIMIT", "SCRIPT_MEMORY_LIMIT",
-  "SCRIPT_STACK_LIMIT", "SCRIPT_BAD_STATEMENT", "BAD_ARTIFACT_NAME", "RESULT_INVALID", "BAD_SCRIPT", "SCRIPT_SYNTAX", "BAD_META",
-  "BAD_ARGS", "TOO_MANY_SOURCES", "NO_SOURCE", "OTHER",
-];
 
 /** Script-owned codes that no single script run on the seeded shop can end with, and why. */
 const EXEMPT: Record<string, string> = {
@@ -59,13 +48,8 @@ const REFUSED_CAUSES: Record<string, { pair: string } | { exempt: string }> = {
   "a call it did not await": { exempt: "the script has already returned, so this refusal never ends a run" },
 };
 
-async function scriptOwned(): Promise<string[]> {
-  // A path in a variable, so that the type check does not need the file before it exists.
-  const hints = join(root, "src", "runtime", "hints.ts");
-  if (!existsSync(hints)) return SCRIPT_OWNED_UNTIL_CODE_DOCS;
-  const docs = ((await import(hints)) as { CODE_DOCS: Record<string, { owner: string }> }).CODE_DOCS;
-  return Object.entries(docs).filter(([, d]) => d.owner === "script").map(([code]) => code);
-}
+/** The codes a script fixes: those whose owner in CODE_DOCS is script. */
+const scriptOwned = Object.entries(CODE_DOCS).filter(([, d]) => d.owner === "script").map(([code]) => code);
 
 describe("the examples in examples/scripts", () => {
   it("are at least twenty-five, each starting with its Question and Uses lines", () => {
@@ -189,12 +173,11 @@ describe("the recovery pairs in examples/recover", () => {
     }
   });
 
-  it("cover every code whose owner is script, with a pair or a reason it has none", async () => {
-    const owned = await scriptOwned();
+  it("cover every code whose owner is script, with a pair or a reason it has none", () => {
     const covered = new Set(pairs.map((p) => p.code));
-    expect(owned.filter((c) => !covered.has(c) && !(c in EXEMPT))).toEqual([]);
+    expect(scriptOwned.filter((c) => !covered.has(c) && !(c in EXEMPT))).toEqual([]);
     for (const c of Object.keys(EXEMPT)) {
-      expect(Object.keys(CODES), `${c} is an error code`).toContain(c);
+      expect(scriptOwned, `${c} is an error code whose owner is script`).toContain(c);
       expect(covered.has(c), `${c} has a pair and an exemption`).toBe(false);
     }
   });
