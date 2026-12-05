@@ -12,7 +12,7 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createLockedInstance, openDuckdb } from "../../src/adapters/duckdb/index.js";
 import { columnsDigest, type Note, noteId } from "../../src/notes/index.js";
-import { profileParts, SEARCH_LIMIT } from "../../src/runtime/catalog-content.js";
+import { measuresOf, profileParts, SEARCH_LIMIT } from "../../src/runtime/catalog-content.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { TOKEN } from "../../src/runtime/restricted.js";
 import { render } from "../../src/runtime/render.js";
@@ -294,14 +294,20 @@ describe("catalog.profile", () => {
     expect(envelope.warnings.join(" ")).toMatch(/q4 .* failed: TYPE/);
   });
 
-  it("gives json, bytes and large objects only their counts, and a boolean no range", () => {
+  it("gives json, bytes and large objects only their counts, and a range only to numbers, dates and strings", () => {
     const card = shopSource().card;
-    const text = (type: string, nativeType: string, restricted = false) =>
-      render({ card, fragments: { bucket: () => "", decimal: () => "" } }, profileParts(card, "s", "t", "c", (["json", "bytes"].includes(type) || /LOB/.test(nativeType) ? "counts" : restricted ? "distinct" : type === "boolean" ? "top" : "full"))).text;
-    expect(text("json", "json")).toBe('SELECT COUNT(*) AS "total", COUNT(*) - COUNT("c") AS "nulls" FROM "s"."t"');
-    expect(text("text", "CLOB")).toBe('SELECT COUNT(*) AS "total", COUNT(*) - COUNT("c") AS "nulls" FROM "s"."t"');
-    expect(text("text", "text", true)).toBe('SELECT COUNT(*) AS "total", COUNT(*) - COUNT("c") AS "nulls", COUNT(DISTINCT "c") AS "distinct_values" FROM "s"."t"');
-    expect(text("boolean", "boolean")).not.toMatch(/MIN|MAX/);
+    const m = (type: CatalogColumn["type"], nativeType: string, restricted = false) => measuresOf({ type, nativeType }, restricted);
+    expect([m("json", "jsonb"), m("bytes", "bytea"), m("unknown", "integer[]"), m("text", "CLOB"), m("text", "XML"), m("json", "json", true)]).toEqual(["counts", "counts", "counts", "counts", "counts", "counts"]);
+    expect([m("text", "text", true), m("integer", "integer", true)]).toEqual(["distinct", "distinct"]);
+    expect([m("boolean", "boolean"), m("text", "uuid")]).toEqual(["top", "top"]);
+    expect([m("integer", "INTEGER"), m("decimal", "numeric(10,2)"), m("float", "DOUBLE"), m("date", "DATE"), m("timestamp", "timestamptz"), m("text", "character varying(80)"), m("text", "VARGRAPHIC")]).toEqual(Array(7).fill("full"));
+    const text = (measures: ReturnType<typeof measuresOf>) => render({ card, fragments: { bucket: () => "", decimal: () => "" } }, profileParts(card, "s", "t", "c", measures)).text;
+    expect(text("counts")).toBe('SELECT COUNT(*) AS "total", COUNT(*) - COUNT("c") AS "nulls" FROM "s"."t"');
+    expect(text("distinct")).toBe('SELECT COUNT(*) AS "total", COUNT(*) - COUNT("c") AS "nulls", COUNT(DISTINCT "c") AS "distinct_values" FROM "s"."t"');
+    expect(text("top")).not.toMatch(/MIN|MAX/);
+    expect(text("full")).toBe(
+      'SELECT s."total", s."nulls", s."distinct_values", s."min_value", s."max_value", t."value", t."n" FROM (SELECT COUNT(*) AS "total", COUNT(*) - COUNT("c") AS "nulls", COUNT(DISTINCT "c") AS "distinct_values", MIN("c") AS "min_value", MAX("c") AS "max_value" FROM "s"."t") s LEFT JOIN (SELECT "c" AS "value", COUNT(*) AS "n" FROM "s"."t" GROUP BY "c" ORDER BY 2 DESC, 1 LIMIT 5) t ON 1 = 1',
+    );
   });
 
   it("is answered from the journal on --replay", async () => {

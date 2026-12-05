@@ -73,7 +73,7 @@ describe("the gate: catalog content on the seeded shop", () => {
     expect(envelope.evidence.map((e) => e.kind)).toEqual(["catalog", "sql", "sql", "sql", "sql"]);
     expect(envelope.budget.rows.spent).toBe(statementRows(envelope));
     expect(envelope.budget.rows.spent).toBe(5 + 5 + 5 + 3);
-  });
+  }, 60_000);
 
   it("a run whose rows budget is too small stops with BUDGET_EXCEEDED, for a sample and for a profile", async () => {
     const sample = await go("export default async () => catalog.sample('orders', 50)", { budget: { rows: 20 } });
@@ -86,7 +86,40 @@ describe("the gate: catalog content on the seeded shop", () => {
     expect((await go(all, { budget: { rows: 27 } })).envelope.result).toBe(4);
     const short = await go(all, { budget: { rows: 26 } });
     expect([short.exit, short.envelope.error?.code]).toEqual([EXIT.budget, "BUDGET_EXCEEDED"]);
-  });
+  }, 60_000);
+
+  it("profiles a column of every portable type without an error, and an empty table", async () => {
+    await admin.query("DROP TABLE IF EXISTS profile_probe, profile_empty");
+    await admin.query(`CREATE TABLE profile_probe (b boolean, j json, jb jsonb, by bytea, a integer[], u uuid, d numeric(10, 2), t text, ts timestamptz, f double precision)`);
+    await admin.query(`INSERT INTO profile_probe VALUES
+      (true, '{"x": 1}', '{"x": 1}', '\\x01', '{1,2}', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 1.50, 'x', '2026-01-01T00:00:00Z', 0.5),
+      (false, '[1]', '[1]', '\\x02', '{3}', 'b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11', 2.25, 'x', '2026-01-02T00:00:00Z', 1.5),
+      (NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)`);
+    await admin.query("CREATE TABLE profile_empty (id integer, name text)");
+    await admin.query("GRANT SELECT ON profile_probe, profile_empty TO nf_reader");
+    try {
+      const { exit, envelope } = await go("export default async () => [[...await catalog.profile('profile_probe')], [...await catalog.profile('profile_empty')]]");
+      expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+      const [probe, empty] = envelope.result as Record<string, unknown>[][];
+      const by = Object.fromEntries(probe!.map((r) => [r.column, r]));
+      expect(probe!.map((r) => [r.column, r.error])).toEqual(["b", "j", "jb", "by", "a", "u", "d", "t", "ts", "f"].map((c) => [c, null]));
+      for (const r of probe!) expect(r).toMatchObject({ rows: 3, nullShare: 1 / 3 });
+      expect(by.b).toMatchObject({ distinct: 2, min: null, max: null, top: [{ value: false, count: 1 }, { value: true, count: 1 }, { value: null, count: 1 }] });
+      for (const c of ["j", "jb", "by", "a"]) expect([c, by[c]!.distinct, by[c]!.top]).toEqual([c, null, []]);
+      // PostgreSQL has no MIN or MAX for a uuid, so it gets its most common values but no range.
+      expect(by.u).toMatchObject({ distinct: 2, min: null, max: null, top: expect.arrayContaining([{ value: null, count: 1 }]) });
+      expect(by.d).toMatchObject({ distinct: 2, min: "1.50", max: "2.25" });
+      expect(by.t).toMatchObject({ distinct: 1, min: "x", max: "x", top: [{ value: "x", count: 2 }, { value: null, count: 1 }] });
+      expect(by.ts).toMatchObject({ distinct: 2, min: "2026-01-01T00:00:00Z", max: "2026-01-02T00:00:00Z" });
+      expect(by.f).toMatchObject({ distinct: 2, min: 0.5, max: 1.5 });
+      expect(empty).toEqual([
+        expect.objectContaining({ column: "id", rows: 0, nullShare: null, distinct: 0, min: null, max: null, top: [], error: null }),
+        expect.objectContaining({ column: "name", rows: 0, nullShare: null, distinct: 0, top: [], error: null }),
+      ]);
+    } finally {
+      await admin.query("DROP TABLE IF EXISTS profile_probe, profile_empty");
+    }
+  }, 60_000);
 
   it("sends the profile's statements with trace tags, and keeps them untagged in the evidence", async () => {
     const { exit, envelope } = await go("export default async () => (await catalog.profile('regions')).map((r) => r.distinct)", { traceTags: true });

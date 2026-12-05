@@ -132,14 +132,16 @@ export type Measures = "counts" | "distinct" | "top" | "full";
 /**
  * The measures of a column. A restricted column gets only its distinct count and its nulls, so that no value, and no
  * token a script could match against a sample, leaves it. A column whose values an engine cannot compare, such as
- * PostgreSQL's json or a large object on Db2 for i, gets only its counts, and a boolean has no smallest or largest
- * value on PostgreSQL, so it gets no range.
+ * PostgreSQL's json or a large object on Db2 for i, gets only its counts. Only numbers, dates, timestamps and
+ * character strings get a range, because MIN and MAX do not exist for every other type on every engine: PostgreSQL
+ * has them neither for a boolean nor for a uuid.
  */
 export function measuresOf(column: Pick<CatalogColumn, "type" | "nativeType">, restricted: boolean): Measures {
   const comparable = !["json", "bytes", "unknown"].includes(column.type) && !/LOB|XML/i.test(column.nativeType);
   if (!comparable) return "counts";
   if (restricted) return "distinct";
-  return column.type === "boolean" ? "top" : "full";
+  const ranged = ["integer", "decimal", "float", "date", "timestamp"].includes(column.type) || (column.type === "text" && /CHAR|TEXT|GRAPHIC|STRING/i.test(column.nativeType));
+  return ranged ? "full" : "top";
 }
 
 /**

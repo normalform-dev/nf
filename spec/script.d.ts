@@ -135,7 +135,7 @@ interface ProfileRow {
   nullShare: number | null;
   /** The distinct non-null values. Null for a column whose values the engine cannot compare, such as json or a large object. */
   distinct: number | null;
-  /** The smallest and largest values. Null for a restricted column, a boolean and a column whose values are not compared. */
+  /** The smallest and largest values, for a column of numbers, dates, timestamps or character strings that is not restricted; otherwise null. */
   min: unknown;
   max: unknown;
   /** The five most common values, NULL included, with their counts, most common first. Empty for a restricted column and a column whose values are not compared. */

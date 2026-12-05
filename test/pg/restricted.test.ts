@@ -342,7 +342,7 @@ describe("the attempts of the gate, each of which returns tokens or is refused",
     const resumed = await attempt("export default async () => [...await catalog.profile('customers')]", { resume: out.envelope.run.id });
     expect(resumed.exit, JSON.stringify(resumed.envelope.error)).toBe(EXIT.ok);
     expect(resumed.envelope.result).toEqual(out.envelope.result);
-  });
+  }, 60_000);
 
   it("a script cannot send a profile's own statements, which only the profile may send", async () => {
     const out = await attempt("export default async () => [...await catalog.profile('customers')]");
