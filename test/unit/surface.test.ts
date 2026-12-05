@@ -149,9 +149,12 @@ function commandProblems(file: string, md: string): string[] {
         continue;
       }
       const takes = new Set(optionsOf(cmd).map((o) => o.name));
+      const shorts = new Set(optionsOf(cmd).flatMap((o) => (o.short ? [o.short] : [])));
       for (const w of words.slice(1)) {
         const flag = /^--([a-z][\w-]*)/.exec(w)?.[1];
         if (flag && !takes.has(flag)) problems.push(`${file}: nf ${cmd} takes no --${flag} (${raw})`);
+        const short = /^-([A-Za-z])(?:$|=)/.exec(w)?.[1];
+        if (short && !shorts.has(short)) problems.push(`${file}: nf ${cmd} takes no -${short} (${raw})`);
       }
     }
   }

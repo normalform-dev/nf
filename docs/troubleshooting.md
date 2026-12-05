@@ -1,0 +1,129 @@
+# Troubleshooting
+
+This page covers the problems that a person fixes. An agent that meets one of them stops and tells you what the message says, so each entry is titled with what you see: a symptom, a message, or an error code. The errors that a script fixes, such as `UNKNOWN_COLUMN`, are in [the reference](reference.md#error-codes), and `nf guide <CODE>` explains any code.
+
+## Setup and connection
+
+### An MCP client shows no NormalForm tools
+
+This happens when `nf mcp` stops at start. Run the client's command by hand:
+
+```bash
+node /path/to/nf/dist/src/cli/main.js mcp --config /path/to/nf.yaml
+```
+
+A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise, fix the error it prints. Then list under the client's `env` each variable that `nf.yaml` reads as `${NAME}` with no default, since the client passes on few of yours, and restart the client.
+
+### `no nf.yaml or nf.yml in this folder or its parents up to the repository root`
+
+`nf` looks for `nf.yaml`, then `nf.yml`, in the current folder and each parent, and stops at the repository root, the nearest folder that holds `.git`. Outside a repository, it reads only the current folder. It reads your home folder only when it starts there. Run `nf` inside the project, or name the file with `--config` or `NF_CONFIG`.
+
+### `no nf.yaml or nf.yml in this folder` from `nf mcp`
+
+`nf mcp` never searches parent folders. Without `--config` or `NF_CONFIG`, it reads only the folder that the client starts it in, which is rarely your project. Register the server with `--config` and the absolute path of `nf.yaml`, as [Use nf from an MCP client](mcp.md#add-it-to-the-client) shows.
+
+### `source shop: sign-on failed: ...`
+
+`nf` could not connect as the reader or writer. The message's end gives the cause:
+
+| Message ends with | Fix |
+|---|---|
+| `connect ECONNREFUSED 127.0.0.1:54399` | Start the database, or fix `host` and `port` |
+| `password authentication failed for user "nf_reader"` | Set the variable that `password` reads |
+| `database "nosuchdb" does not exist` | Fix `database` |
+
+With a wrong password, `nf sources --check` exits 5:
+
+```json
+      "check": {
+        "ok": false,
+        "error": {
+          "code": "SIGN_ON_FAILED",
+          "message": "source shop: sign-on failed: password authentication failed for user \"nf_reader\"",
+          ...
+```
+
+### A run seems slow
+
+`nf run` prints each call's rows and time on stderr as the call finishes:
+
+```text
+$ nf run examples/scripts/revenue.ts --config examples/nf.yaml --args '{"year":2025}' > /dev/null
+▸ Aggregate
+  q2 · shop · top 5 customers · 5 rows · 38 ms
+  q1 · shop · revenue by region and month · 60 rows · 71 ms
+```
+
+Check the slow statement's plan with `.explain()`, then filter on an indexed column or aggregate in SQL. A statement stops with `TIMEOUT` after its source's `statementTimeoutMs` in `nf.yaml` (30 seconds by default), and a run with `TIME_EXCEEDED` after its `seconds` budget (120).
+
+## Error codes that a person fixes
+
+Each entry gives what the code means and what has to change, outside the script. The source fields that some entries name, such as `allowWritableReader` and `allowSpecialAuthorities`, are described in the [nf.yaml reference](reference.md#nfyaml), and [Security](security.md) says when setting them is safe.
+
+<!-- nf:gen troubleshooting-codes -->
+<a id="denied"></a>
+
+### `DENIED` (exit 4)
+
+The identity lacks the privilege, or the workspace refused to read a file. The reading identity lacks a privilege, which only a person can grant. `nf guide DENIED` and [the reference](reference.md#denied) say more.
+
+<a id="sign_on_failed"></a>
+
+### `SIGN_ON_FAILED` (exit 5)
+
+A source or its writer could not sign on, its url cannot be parsed, or a connector's connect threw. The source's url, credentials or network need fixing in `nf.yaml` or its environment, which a script cannot do. `nf guide SIGN_ON_FAILED` and [the reference](reference.md#sign_on_failed) say more.
+
+<a id="bad_config"></a>
+
+### `BAD_CONFIG` (exit 2)
+
+`nf.yaml` or a file it names is invalid, or a variable it reads is unset or empty and has no default. `nf.yaml`, a file it names or an environment variable it reads needs fixing, which a script cannot do. `nf guide BAD_CONFIG` and [the reference](reference.md#bad_config) say more.
+
+<a id="no_config"></a>
+
+### `NO_CONFIG` (exit 2)
+
+`nf` cannot find `nf.yaml`. `nf` reads the file that `--config` or `NF_CONFIG` names, or else the nearest `nf.yaml` or `nf.yml` from the current folder up to the repository root. `nf guide NO_CONFIG` and [the reference](reference.md#no_config) say more.
+
+<a id="adapter_contract"></a>
+
+### `ADAPTER_CONTRACT` (exit 2)
+
+A source's adapter states no contract version, states one that is not MAJOR.MINOR, or implements a major version other than 1. The source's connector must implement version 1 of the adapter contract. `nf guide ADAPTER_CONTRACT` and [the reference](reference.md#adapter_contract) say more.
+
+<a id="not_seeded"></a>
+
+### `NOT_SEEDED` (exit 2)
+
+`nf adapter test` found that the source's database does not hold the seeded shop, so it sent nothing that could write. `nf adapter test` needs a database that holds the seeded shop. `nf guide NOT_SEEDED` and [the reference](reference.md#not_seeded) say more.
+
+<a id="identity_unsafe"></a>
+
+### `IDENTITY_UNSAFE` (exit 5)
+
+The reading identity can bypass read-only mode, such as a superuser, and the source does not set `allowSpecialAuthorities`. The source needs a reading identity without those authorities. `nf guide IDENTITY_UNSAFE` and [the reference](reference.md#identity_unsafe) say more.
+
+<a id="auth_required"></a>
+
+### `AUTH_REQUIRED` (exit 5)
+
+A named tool needs a verified token that the run does not have, or a token of the run's identity failed verification. The run needs a valid token for the auth service the message names, passed with `--auth` or `NF_AUTH_<SERVICE>`. `nf guide AUTH_REQUIRED` and [the reference](reference.md#auth_required) say more.
+
+<a id="identity_may_write"></a>
+
+### `IDENTITY_MAY_WRITE` (exit 5)
+
+The reading identity holds a write privilege, and the source does not set `allowWritableReader`. The source needs a reading identity that cannot write. `nf guide IDENTITY_MAY_WRITE` and [the reference](reference.md#identity_may_write) say more.
+
+<a id="approval_required"></a>
+
+### `APPROVAL_REQUIRED` (exit 7)
+
+The change was not proposed in this run, its token is not approved, an `apply()` of the token already started in this run, or the ledger shows that an earlier run applied it or may have. Only a person approves a change's token, and `nf` applies each token at most once. `nf guide APPROVAL_REQUIRED` and [the reference](reference.md#approval_required) say more.
+
+<a id="change_drifted"></a>
+
+### `CHANGE_DRIFTED` (exit 7)
+
+At apply, the change touched a different number of rows, or the rows held other values than when it was proposed, so it was rolled back. The data changed after the proposal, so the change needs a new proposal and a new approval. `nf guide CHANGE_DRIFTED` and [the reference](reference.md#change_drifted) say more.
+<!-- /nf:gen -->

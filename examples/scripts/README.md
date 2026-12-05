@@ -94,7 +94,7 @@ A person reads the change's count and sample in the envelope and approves its to
 npx nf run examples/scripts/propose-change.ts --config examples/nf.yaml --mode apply --approve <token> --args '{"customer":5}'
 ```
 
-The manifest runs both steps, and `npm run db:seed` puts the shop back as it was.
+The manifest runs both steps. `npm run db:seed` puts the shop's rows back as they were, but it keeps the ledger of applied tokens in `.nf/runs`, so a repeated apply of the same token is refused until you remove the token's lines, as [Change data](../../docs/guides/change-data.md#put-the-shop-back) explains.
 
 ## Recovery pairs
 
