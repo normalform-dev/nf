@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/normalform-dev/normalform/spec/bridge.schema.json",
   "title": "Normal Form bridge messages",
-  "description": "The messages between the script's prelude (the SDK that runs inside the sandbox before the script) and the host (the runtime's bridge). The prelude has two doors to the host, which it removes from the global object before the script runs. __host(op, json) is asynchronous: the prelude passes an operation name and a JSON text, and the host resolves the promise with a JSON text. The operations are \"call\" and \"save\". __hostSync(op, arg) is synchronous: the prelude passes an operation name and a plain string, and the host returns a JSON text or nothing. The operations are \"info\", \"budget\", \"phase\" and \"log\". This document defines each message in $defs; validate a message against the definition its operation and kind name, as each definition's description says. A failed call or save answers with errorAnswer instead of its own answer. The root schema checks nothing by itself.",
+  "description": "The messages between the script's prelude (the SDK that runs inside the sandbox before the script) and the host (the runtime's bridge). The prelude has two doors to the host, which it removes from the global object before the script runs. __host(op, json) is asynchronous: the prelude passes an operation name and a JSON text, and the host resolves the promise with a JSON text. The operations are \"call\", \"save\" and \"note\". __hostSync(op, arg) is synchronous: the prelude passes an operation name and a plain string, and the host returns a JSON text or nothing. The operations are \"info\", \"budget\", \"phase\" and \"log\". This document defines each message in $defs; validate a message against the definition its operation and kind name, as each definition's description says. A failed call, save or note answers with errorAnswer instead of its own answer. The root schema checks nothing by itself.",
   "$defs": {
     "infoRequest": {
       "const": "",
@@ -87,16 +87,16 @@
     },
     "catalogRequest": {
       "type": "object",
-      "description": "A call of kind catalog: the script awaited catalog.schemas(), catalog.tables(schema), catalog.columns(table) or catalog.keys(table). The host answers with rowsAnswer, whose rows have the shape of CatalogSchema, CatalogTable, CatalogColumn or CatalogKey in adapter.d.ts, or with errorAnswer.",
+      "description": "A call of kind catalog: the script awaited catalog.schemas(), catalog.tables(schema), catalog.columns(table), catalog.keys(table) or catalog.notes(table). The host answers with rowsAnswer, whose rows have the shape of CatalogSchema, CatalogTable, CatalogColumn or CatalogKey in adapter.d.ts, or of CatalogNote in script.d.ts, or with errorAnswer.",
       "required": ["kind", "source", "name", "params", "options"],
       "additionalProperties": false,
       "properties": {
         "kind": { "const": "catalog", "description": "The kind of call." },
         "source": { "type": "string", "description": "The source whose catalog is read." },
-        "name": { "enum": ["schemas", "tables", "columns", "keys"], "description": "The catalog call." },
+        "name": { "enum": ["schemas", "tables", "columns", "keys", "notes"], "description": "The catalog call." },
         "params": {
           "type": "array",
-          "description": "The arguments as the script passed them. The host accepts at most one, and only a string; it refuses anything else with SCRIPT_BAD_STATEMENT."
+          "description": "The arguments as the script passed them. The host accepts at most one, and only a string, and notes needs exactly one; it refuses anything else with SCRIPT_BAD_STATEMENT."
         },
         "options": { "$ref": "#/$defs/options" }
       }
@@ -163,6 +163,28 @@
       "properties": {
         "name": { "type": "string", "description": "The artifact's name, as the script gave it, converted to a string." },
         "rows": { "type": "array", "description": "The rows to save, as the script gave them." }
+      }
+    },
+    "noteRequest": {
+      "type": "object",
+      "description": "__host(\"note\", json): the script called notes.propose(note), on the global notes or on source(name).notes. The host checks the proposal, reads the subject's columns, keeps the note until the run returns, and answers with noteAnswer or errorAnswer. A proposal is not evidence, so it gets no ref. A refused proposal always stops the run.",
+      "required": ["source"],
+      "additionalProperties": false,
+      "properties": {
+        "source": { "type": "string", "description": "The source the note is about: the default source for the global notes, and the named one for source(name).notes." },
+        "table": { "description": "The table, as the script passed it. The host refuses anything but the name of a table the source's catalog knows with BAD_ARGS." },
+        "column": { "description": "The column, as the script passed it, or absent for a note about the whole table. The host refuses anything but the name of one of the table's columns with BAD_ARGS." },
+        "text": { "description": "What the note says, as the script passed it. The host refuses anything but a non-empty string with BAD_ARGS." },
+        "evidence": { "description": "The evidence refs, as the script passed them. The host refuses with BAD_ARGS anything but a non-empty list of distinct refs, each naming an evidence entry of this run on the note's source." }
+      }
+    },
+    "noteAnswer": {
+      "type": "object",
+      "description": "The answer to note: the id of the proposed note. The prelude gives this object to the script as the value of notes.propose(note).",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string", "pattern": "^note_[0-9a-f]{16}$", "description": "The note's id, which the envelope's notes list once the run returns." }
       }
     },
     "rowsAnswer": {
@@ -279,7 +301,7 @@
     },
     "errorAnswer": {
       "type": "object",
-      "description": "The answer to a call or a save that failed or was refused. The prelude throws it into the script: as a StopError when stop is true, and as a CallError otherwise.",
+      "description": "The answer to a call, a save or a note that failed or was refused. The prelude throws it into the script: as a StopError when stop is true, and as a CallError otherwise.",
       "required": ["error"],
       "additionalProperties": false,
       "properties": {
@@ -291,7 +313,7 @@
           "properties": {
             "code": { "type": "string", "description": "One of the error codes in docs/reference.md, such as UNKNOWN_COLUMN, READ_ONLY or BUDGET_EXCEEDED. INTERNAL means the host itself failed." },
             "message": { "type": "string", "description": "What went wrong, for the agent." },
-            "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "The evidence ref of the call that failed. It is absent when the host refused the call before giving it a ref: after the run was halted or the script had finished, on a save, and when the host itself failed." },
+            "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "The evidence ref of the call that failed. It is absent when the host refused the call before giving it a ref: after the run was halted or the script had finished, on a save or a note, and when the host itself failed." },
             "sqlstate": { "type": "string", "description": "The engine's SQLSTATE, when the engine reported one." },
             "position": { "type": "integer", "minimum": 1, "description": "The 1-based position of the error in the statement, counted in Unicode code points, when the engine reported one." },
             "candidates": { "type": "array", "items": { "type": "string" }, "description": "The real table or column names, for UNKNOWN_TABLE and UNKNOWN_COLUMN." },

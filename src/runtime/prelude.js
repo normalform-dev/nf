@@ -112,7 +112,18 @@
     const cat = (fn) => (...a) => query({ kind: "catalog", source: name, name: fn, params: a });
     return Object.freeze({
       name, card, sql: makeSql(name),
-      catalog: Object.freeze({ schemas: cat("schemas"), tables: cat("tables"), columns: cat("columns"), keys: cat("keys") }),
+      catalog: Object.freeze({ schemas: cat("schemas"), tables: cat("tables"), columns: cat("columns"), keys: cat("keys"), notes: cat("notes") }),
+      notes: Object.freeze({
+        /** Propose a field note about a table or column of this source. It is written as proposed when the run returns. */
+        propose: (n) => {
+          if (!n || typeof n !== "object") throw new TypeError("notes.propose: pass { table, column?, text, evidence }");
+          return host("note", stringify({ source: name, table: n.table, column: n.column, text: n.text, evidence: n.evidence })).then((json) => {
+            const r = parse(json);
+            if (r.error) throw new StopError(r.error);
+            return r;
+          });
+        },
+      }),
     });
   };
   const all = Object.freeze(info.sources.map(api));
@@ -140,6 +151,7 @@
   const globals = {
     sql: first?.sql,
     catalog: first?.catalog,
+    notes: first?.notes,
     sources: all,
     source: (name) => {
       const s = all.find((x) => x.name === name);

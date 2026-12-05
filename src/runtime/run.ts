@@ -7,6 +7,7 @@ import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, SignOnError, S
 import { guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
 import { Ledger, type LedgerLine } from "./ledger.js";
+import { buildNote, checkProposal, type Note, type NoteRequest, notesAbout, writeProposed } from "../notes/index.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
 import { render, type Rendered } from "./render.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
@@ -49,6 +50,11 @@ export interface RunOptions {
   defaultLimit?: number;
   /** Progress lines for a person watching. */
   progress?: (line: string) => void;
+  /**
+   * The project's field notes folder (notes/ beside nf.yaml). catalog.notes reads it and notes.propose writes to
+   * it. Without one, catalog.notes finds no notes and notes.propose is refused.
+   */
+  notesDir?: string | null;
 }
 
 /** The package, version and proof of level of a custom connector, which src/cli/connector.ts records on its adapter. */
@@ -117,6 +123,8 @@ export interface Envelope {
   evidence: EvidenceEntry[];
   changes: { token: string; source: string; verb: string; table: string; affected: number; applied: boolean }[];
   artifacts: { artifact: string; path: string; rows: number; columns: string[] }[];
+  /** The ids of the field notes the run proposed. Present only when the run returned and proposed at least one. */
+  notes?: string[];
   warnings: string[];
   budget: {
     statements: { total: number; spent: number };
@@ -138,7 +146,7 @@ const sha = (x: unknown) => createHash("sha256").update(typeof x === "string" ? 
 const rowsDigest = (rows: Record<string, unknown>[]) => sha(rows.map((row) => JSON.stringify(row)).sort());
 const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply"]);
 const CACHEABLE = new Set(["sql", "describe", "explain", "catalog"]);
-const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys"]);
+const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys", "notes"]);
 const SAMPLE = 3;
 /** Keys per statement when a change reads its rows by primary key: far below any engine's parameter limit. */
 const KEY_CHUNK = 1000;
@@ -316,6 +324,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const evidence: EvidenceEntry[] = [];
   const changes: Envelope["changes"] = [];
   const artifacts: Envelope["artifacts"] = [];
+  /** Notes the script proposed, by id, written when the run returns; and the ids the envelope lists. */
+  const proposedNotes = new Map<string, Note>();
+  const noteIds: string[] = [];
   const warnings: string[] = [];
   const spent = { statements: 0, rows: 0, resultBytes: 0, artifactBytes: 0 };
   /** Rows that calls in flight may still read: each holds the most its statement can return. */
@@ -369,6 +380,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       evidence,
       changes,
       artifacts,
+      ...(noteIds.length ? { notes: noteIds } : {}),
       warnings,
       budget: {
         ...meters(),
@@ -517,6 +529,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           const name = String(c.name);
           const params = Array.isArray(c.params) ? c.params : [];
           if (!CATALOG_CALLS.has(name) || params.length > 1 || params.some((p) => typeof p !== "string")) throw new UsageError(`catalog.${name}: not a catalog call`, "SCRIPT_BAD_STATEMENT");
+          if (name === "notes" && params.length !== 1) throw new UsageError("catalog.notes(table): name the table", "SCRIPT_BAD_STATEMENT");
           ev.statement = `catalog.${name}(${params.map((p) => JSON.stringify(p)).join(", ")})`;
           keyParts = [sourceName, kind, name, params];
         } else if (kind === "apply") {
@@ -582,7 +595,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // sql and catalog: these run on the source and spend the budget
         const limit = kind === "sql" ? (options.limit ?? defaultLimit) : Infinity;
         if (kind === "sql" && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
-        const hit = cache.get(key);
+        // Notes are read afresh on a resume: a note accepted earlier may since have been rejected or gone stale.
+        const hit = kind === "catalog" && c.name === "notes" ? undefined : cache.get(key);
         if (hit) {
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
           folder?.append({ ...hit, ref });
@@ -623,7 +637,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             if (kind === "sql") reservedRows += maxRows = reserved = Math.min(limit, left);
             takeStatements(1);
             if (kind === "catalog") {
-              const rows = (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
+              const rows = c.name === "notes"
+                ? await catalogNotes(adapter!, sourceName, String((c.params as unknown[])[0]))
+                : (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
               maxRows = Math.max(0, limits.rows - spent.rows - reservedRows);
               res = { rows: rows.slice(0, maxRows), columns: columnsOf(rows), truncated: rows.length > maxRows };
             } else {
@@ -907,9 +923,52 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         return { error: { ...err, stop: true } };
       }
     };
+    /** Warn once about each note file that is not a valid note. */
+    const warnInvalid = (invalid: { path: string; problem: string }[]) => {
+      for (const i of invalid) {
+        const w = `field note ${i.path} is not served: ${i.problem}`;
+        if (!warnings.includes(w)) warnings.push(w);
+      }
+    };
+    /** catalog.notes(table): the accepted, non-stale notes about a table and its columns. */
+    const catalogNotes = async (adapter: Adapter, source: string, table: string) => {
+      if (!opts.notesDir) return [];
+      const { rows, invalid } = await notesAbout(opts.notesDir, source, table, adapter.catalog);
+      warnInvalid(invalid);
+      return rows as unknown as Record<string, unknown>[];
+    };
+    /**
+     * notes.propose: check the proposal, read the subject's columns, and keep the note until the run returns. The
+     * note is not evidence and sends no statement of the script's own, so it has no ref and spends no budget. A
+     * replay sends nothing, so it takes the note's id from the journal. A refusal ends the run, like a refused save.
+     */
+    const proposeNote = async (req: NoteRequest) => {
+      try {
+        const p = checkProposal(req, evidence);
+        const key = keyOf(["note", p]);
+        if (opts.replay) {
+          const e = replayed.get(key);
+          if (!e) stop("REPLAY_MISS", `notes.propose (${p.table}) is not in the journal of ${opts.replay}: a replay sends nothing`);
+          const id = (e!.note as Note).id;
+          if (!noteIds.includes(id)) noteIds.push(id);
+          return { id };
+        }
+        if (!opts.notesDir) stop("REFUSED", "notes.propose: this run has no notes folder");
+        const note = await buildNote(p, runId, adapters.get(p.source)!.catalog);
+        proposedNotes.set(note.id, note);
+        folder?.append({ key, ref: "", kind: "note", source: note.source, note: note as unknown as Record<string, unknown> });
+        progress(`  note ${note.id} · ${note.subject.table}${note.subject.column ? `.${note.subject.column}` : ""} · proposed`);
+        return { id: note.id };
+      } catch (e) {
+        const err = { code: e instanceof StopError || e instanceof UsageError || e instanceof DbError ? e.code : "INTERNAL", message: (e as Error).message };
+        halt(err);
+        return { error: { ...err, stop: true } };
+      }
+    };
     const hostCall = async (op: string, payload: unknown): Promise<unknown> => {
       if (op === "call") return call(payload as Record<string, unknown>);
       if (op === "save") return save(payload as { name: string; rows: unknown[] });
+      if (op === "note") return proposeNote(payload as NoteRequest);
       return { error: { code: "INTERNAL", message: `unknown host call ${op}`, stop: true } };
     };
 
@@ -969,6 +1028,16 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     spent.resultBytes = Buffer.byteLength(JSON.stringify(result));
     if (spent.resultBytes > limits.resultBytes)
       return failWith("BUDGET_EXCEEDED", `the result is ${spent.resultBytes} bytes and this run allows ${limits.resultBytes}. Return totals, or save() the rows`);
+    // Field notes are written only by a run that returned, as proposed. A replay writes none: the run it replays did.
+    if (proposedNotes.size && opts.notesDir) {
+      try {
+        const { written, existing } = writeProposed(opts.notesDir, [...proposedNotes.values()]);
+        noteIds.push(...written, ...existing.map((n) => n.id));
+        for (const n of existing) warnings.push(`field note ${n.id} already exists with status ${n.status}; it was left as it is`);
+      } catch (e) {
+        warnings.push(`the proposed field notes were not written: ${(e as Error).message}`);
+      }
+    }
     return finish({ result }, EXIT.ok);
   } catch (e) {
     // Before the script starts: usage, or sign-on. A database error here can only come from signing on.

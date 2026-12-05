@@ -12,12 +12,16 @@ This page lists every command, option, setting, limit and code of `nf` 0.1.0. Fo
 | `nf catalog <table>` | Reads the columns and keys of one table. Write the table as `schema.table` to name a schema; `--schema` does not apply here | `source`, `columns`, `keys` |
 | `nf types` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder | `{"ok": true, "wrote": [<three paths>]}` |
 | `nf adapter test [source]` | Runs the [conformance suite](#the-conformance-suite) against one source, which must hold the seeded shop, and keeps its report in `.nf/conformance/<source>.json` beside `nf.yaml`. The source is the argument, or `--source`, or the first source in the file | The [report](#the-conformance-suite) |
+| `nf notes list [--status s]` | Lists the [field notes](#field-notes), after it has checked whether each one is stale. `--status` keeps only the notes with that status | `notes`, the notes as their files hold them; `invalid`, the files that are not valid notes; and `unchecked`, the sources whose notes it could not check |
+| `nf notes accept <id> --by <name>` | Accepts a note, so that later runs see it, and records who accepted it and when. It refuses a stale note | `{"ok": true, "note": {...}}` |
+| `nf notes reject <id>` | Rejects a note, so that no run sees it. It connects to nothing | `{"ok": true, "note": {...}}` |
+| `nf notes check` | Checks every note's staleness and writes the status `stale` to each note it finds stale. It exits 1 when a file in the notes folder is not a valid note | `ok`, `checked`, `stale` (the ids it marked), `invalid` and `unchecked` |
 | `nf --version`, `nf -v` | Prints the version | `{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact` |
 | `nf --help`, `nf -h`, `nf help` | Prints the usage to stderr and exits 0 | Nothing |
 
-Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the five commands.
+Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the six commands.
 
-When `check`, `catalog`, `types` or `adapter test` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
+When `check`, `catalog`, `types`, `adapter test` or `notes` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
 
 ```json
 { "ok": false, "error": { "code": "USAGE", "message": "..." } }
@@ -29,7 +33,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 
 | Option | Commands | Default | Meaning |
 |---|---|---|---|
-| `--config <file>` | `run`, `catalog`, `types`, `adapter test` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml` |
+| `--config <file>` | `run`, `catalog`, `types`, `adapter test`, `notes` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml` |
 | `--source <a,b>` | `run`, `catalog`, `types`, `adapter test` | The first source in the file | The sources the run may use. The first is the one `sql` and `catalog` use. `catalog`, `types` and `adapter test` take exactly one, and `adapter test` takes it either here or as its argument, not both |
 | `--args <json \| @file>` | `run`, `check` | `{}` | The script's arguments as JSON, or `@` and a file that holds them. They are checked against `meta.args` before anything is sent |
 | `--mode <mode>` | `run` | `observe` | `observe`, `propose` or `apply` |
@@ -44,6 +48,8 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--schema <s>` | `catalog`, `types` | The source's default schema | The schema whose tables `nf catalog` lists and `nf types` writes |
 | `--out <dir>` | `types` | `.nf/types` | Where `nf types` writes its three files |
 | `--scripts <dir>` | `types` | `scripts` | The folder of scripts that the generated `tsconfig.json` checks |
+| `--status <s>` | `notes list` | All | Lists only the notes with this status: `proposed`, `accepted`, `rejected` or `stale` |
+| `--by <name>` | `notes accept` | None, and required | The person who accepts the note, kept in its `accepted_by` |
 
 `--resume` and `--replay` cannot be used together, and neither works with `--no-journal`. `nf run` checks `--mode`, `--args` and `--budget` before it creates the runs folder, so a mistyped option leaves no folder behind.
 
@@ -66,6 +72,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `sources.<name>.<other>` | None | Yes | For `type: module`, every other field goes to the connector's `connect(options)`, together with `name`, the source name, and `configDir`, the folder that holds `nf.yaml`. The connector documents the fields it reads |
 | `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. See [security](security.md#allowwritablereader) |
 | `runsDir` | None | No | Where run folders are kept, relative to the file |
+| `notes` | `notes/` beside the file | No | The [field notes](#field-notes) folder, relative to the file |
 | `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
 
 A value under `sources.<name>` other than `type`, `allowWritableReader` and `readOnlyAccount` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string. `nf` converts `port` to a number and turns the strings `true` and `false` in `ssl` into booleans, but it converts no other field, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
@@ -173,6 +180,44 @@ Each `apply()` appends one JSON line before its transaction starts, with the tok
 
 An `applying` line with no line after it means that the run stopped between the two writes, or that the commit itself failed so that its outcome is unknown, in which case the envelope carries a warning. The change may have committed, so the token stays refused. To allow it again, check whether the change is in the database, and if it is not, delete that token's lines from `ledger.jsonl` or add a line with the state `rolled_back`. A line that is not JSON, or that has no token or state, stops every `apply()` with `APPROVAL_REQUIRED` until the file is fixed. A replay sends nothing, so it neither reads nor writes the ledger.
 
+## Field notes
+
+A field note records something a run learned about one table or column of a source, such as what a status code means, together with the evidence behind it. A script proposes notes, a person accepts or rejects them with `nf notes`, and later runs see only the accepted ones, as facts about the database.
+
+### Proposing a note
+
+A script proposes a note with `notes.propose()` for the default source, or with `source(name).notes.propose()` for another one:
+
+```ts
+const kinds = await sql`SELECT status, COUNT(*) AS n FROM orders GROUP BY status`;
+const { id } = await notes.propose({
+  table: "orders",
+  column: "status",
+  text: "returned means the customer sent the order back",
+  evidence: [kinds.ref],
+});
+```
+
+`table` names the table as `catalog.columns` takes it, `column` is present only for a note about one column, and `evidence` lists the refs of this run's evidence entries whose results support the note. Every mode allows `notes.propose`, `observe` included, because a note changes nothing until a person accepts it. The call sends no statement of the script's own, has no evidence entry and spends no budget, although `nf` reads the table's columns to learn the note's subject.
+
+`nf` ends the run with `BAD_ARGS` when an evidence ref names no entry of this run, names an entry on another source than the note's, or appears twice, when the evidence list is empty, when the table or the column is not in the source's catalog, and when the text is empty. The run ends even when the script catches the exception. A run with no notes folder, which only happens when `run()` is called as a library without one, stops `notes.propose` with `REFUSED`.
+
+`nf` writes the notes when the run returns, each with the status `proposed`, and the envelope's `notes` lists their ids. A run that fails writes no notes, so a resumed or repeated run proposes them again. A note's id is a digest of its source, subject, text and columns, so a run that proposes a note that already exists keeps the existing file, whatever its status, and the envelope carries a warning that names the note and its status. A replay writes no notes; it takes the ids from the journal of the run it replays.
+
+### Reading notes
+
+`catalog.notes(table)` returns the accepted notes about a table and its columns, the table's own notes first, as rows of `id`, `schema`, `table`, `column` (`null` for a note about the whole table), `text`, `accepted_by` and `accepted_at`. Like the other catalog calls it is an evidence entry of kind `catalog`, it counts one statement, and its rows count against the `rows` budget. A table the catalog does not know has no notes. A note that is proposed, rejected or stale is never returned. `--resume` reads notes afresh instead of answering `catalog.notes` from the journal, because a note accepted when the earlier run read it may since have been rejected or gone stale.
+
+### The files
+
+Each note is one JSON file at `notes/<source>/<id>.json` beside `nf.yaml`, valid against [spec/note.schema.json](../spec/note.schema.json), so that notes are reviewed and versioned like code. The `notes` field of `nf.yaml` moves the folder. A file that is not valid against the schema, or that does not sit at the path its own source and id give, is never served, a run that reads its source's notes carries a warning about it, and `nf notes list` and `nf notes check` list it under `invalid`.
+
+### Staleness
+
+A note keeps `columns_digest`, a digest of its subject's rows from `catalog.columns` when it was proposed: every column of the table for a table note, and only that column's row for a column note. Whenever a run or an `nf notes` command reads a note, it computes the digest of the subject's current columns, and a note whose digest differs is stale at once. The reader that finds it writes the status `stale` to the file. Adding a column to a table therefore makes the table's notes stale but leaves the notes about its other columns as they are, and changing or dropping a column makes the notes about that column stale too.
+
+Only proposed and accepted notes go stale, because a rejected note keeps the decision a person made. A stale note stays stale even if its columns change back, and `nf notes accept` refuses it, because what it says was checked against columns that no longer exist; a run must propose it again, and the new proposal gets a new id. `nf notes reject` works on a note of any status. `nf notes list` and `nf notes check` connect to every source in `nf.yaml` that has proposed or accepted notes, and list a source that `nf.yaml` does not name under `unchecked`, leaving its notes as they are. `nf notes accept` connects to the note's source, and `nf notes reject` connects to nothing.
+
 ## The guard of observe mode
 
 In `observe` mode, `nf` reads the text of each `sql` statement before it sends it, and refuses a statement that calls a routine on the source's list of routines with side effects, or that is a statement on its list of session statements. The refusal ends the run with `READ_ONLY` and exit 4, and the statement's evidence entry records the refusal with no rows, because nothing was sent. `describe()`, `explain()`, `catalog` calls and runs in `propose` or `apply` mode are not checked.
@@ -254,7 +299,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `SYNTAX`, `TYPE`, `OTHER` | 3 | A syntax error, a type error, or another database error, including a result with two columns of the same name. When the engine says where in the statement it found the error, `position` gives that place, counted from 1 in Unicode code points, so that a character outside the Basic Multilingual Plane, such as an emoji, counts as one even though JavaScript stores it as two | No |
 | `TIMEOUT` | 3 | The statement reached its own deadline and was cancelled | No |
 | `REPLAY_MISS` | 3 | A replay met a call its journal does not have | Yes |
-| `REFUSED` | 4 | The run mode does not allow the call, the source has no writer, `propose` was given a statement it does not take, `save()` was called in a run with `--no-journal`, or the script made a call after it had returned, which does not change the run's outcome | Yes |
+| `REFUSED` | 4 | The run mode does not allow the call, the source has no writer, `propose` was given a statement it does not take, `save()` was called in a run with `--no-journal`, `notes.propose` was called in a run with no notes folder, or the script made a call after it had returned, which does not change the run's outcome | Yes |
 | `READ_ONLY` | 4 | The engine refused a write on the read path, or the [guard of observe mode](#the-guard-of-observe-mode) refused a statement that calls a routine with side effects or is a session statement, before sending it | Yes |
 | `DENIED` | 4 | The identity lacks the privilege | Yes |
 | `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, its `url` cannot be parsed, or a connector's `connect` threw. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
@@ -274,7 +319,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded. A CPU limit reached while it loaded is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
 | `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
 | `BAD_META` | 2 | `meta` is missing or invalid. A CPU limit reached while `nf` reads it, in a getter or a `toJSON`, is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
-| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args`. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase | Yes |
+| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args`. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase. A `notes.propose` that the [field notes](#proposing-a-note) section describes as refused also ends the run with `BAD_ARGS` | Yes |
 | `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, and a level 1 connector whose source does not set `readOnlyAccount: true` | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
 | `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
@@ -297,6 +342,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
 | `artifacts` | Files the script saved with `save()` |
+| `notes` | The ids of the [field notes](#field-notes) the script proposed, which `nf` wrote with the status `proposed`. Present only when the run returned and proposed at least one note |
 | `warnings` | Things the caller should know, such as a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run |
 | `budget` | Each limit and how much of it the run spent, with `artifact_bytes` for `save()` and `estimated_rows` when that limit is set |
 
@@ -314,7 +360,7 @@ The contracts live in `spec/`. Two of them are TypeScript declarations: [spec/sc
 |---|---|
 | [spec/envelope.schema.json](../spec/envelope.schema.json) | The envelope that every run prints and keeps as `result.json` |
 | [spec/card.schema.json](../spec/card.schema.json) | A dialect card, which is `DialectCard` in `adapter.d.ts`: the engine's contract version, conformance level, parameter style, quoting, features, guard lists and engine-specific extensions. A script reads it as `source(name).card`, and a run folder keeps each source's card in `sources.json` |
-| [spec/bridge.schema.json](../spec/bridge.schema.json) | The messages between the script's prelude, which runs inside the sandbox, and the host: the request of each kind of call (`sql`, `catalog`, `describe`, `explain`, `propose`, `apply` and `save`) with its answer or error, and the `info`, `budget`, `phase` and `log` messages. A second language binding of the script API is written against this file |
-| [spec/note.schema.json](../spec/note.schema.json) | A field note: what a run learned about one table or column, the evidence refs behind it, its status (`proposed`, `accepted`, `rejected` or `stale`), the run that proposed it, who accepted it and when, and a digest of the subject's columns that marks the note stale when they change. No command writes notes yet |
+| [spec/bridge.schema.json](../spec/bridge.schema.json) | The messages between the script's prelude, which runs inside the sandbox, and the host: the request of each kind of call (`sql`, `catalog`, `describe`, `explain`, `propose`, `apply`, `save` and `note`) with its answer or error, and the `info`, `budget`, `phase` and `log` messages. A second language binding of the script API is written against this file |
+| [spec/note.schema.json](../spec/note.schema.json) | A field note: what a run learned about one table or column, the evidence refs behind it, its status (`proposed`, `accepted`, `rejected` or `stale`), the run that proposed it, who accepted it and when, and a digest of the subject's columns that marks the note stale when they change. [Field notes](#field-notes) describes how runs and `nf notes` use it |
 
 The tests check the fake and PostgreSQL adapters' cards against `card.schema.json`, and every message that passes between the prelude and the host, in the unit tests and the PostgreSQL tests alike, against `bridge.schema.json`.

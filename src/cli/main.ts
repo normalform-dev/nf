@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
+import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
@@ -25,6 +26,10 @@ Usage:
   nf adapter test [source]           Run the conformance suite against a source that holds the seeded
                                      shop, print its report and keep it in .nf/conformance/<source>.json
                                      beside nf.yaml
+  nf notes list [--status s]         The field notes, with their staleness checked against their sources
+  nf notes accept <id> --by <name>   Accept a note, so that later runs see it
+  nf notes reject <id>               Reject a note, so that no run sees it
+  nf notes check                     Check every note's staleness, and mark the stale ones
 
 Options of run:
   --config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)
@@ -49,7 +54,7 @@ const COMPACT = process.argv.slice(2).includes("--compact");
 const out = (doc: unknown) => process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
 const err = (line: string) => process.stderr.write(line + "\n");
 
-const COMMANDS = ["run", "check", "catalog", "types", "adapter"];
+const COMMANDS = ["run", "check", "catalog", "types", "adapter", "notes"];
 const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${COMMANDS.join(", ")}`);
 
 function readScript(file: string | undefined): { text: string; path: string } {
@@ -113,7 +118,7 @@ async function main(argv: string[]): Promise<number> {
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     err(HELP);
     // stdout carries one JSON document even here, so a caller that reads only stdout still sees why nf failed.
-    if (!cmd) throw new UsageError("give a command: run, check, catalog, types or adapter");
+    if (!cmd) throw new UsageError("give a command: run, check, catalog, types, adapter or notes");
     return EXIT.ok;
   }
   if (cmd === "--version" || cmd === "-v") {
@@ -132,7 +137,7 @@ async function main(argv: string[]): Promise<number> {
         config: { type: "string" }, source: { type: "string" }, args: { type: "string" }, mode: { type: "string" },
         approve: { type: "string" }, budget: { type: "string" }, resume: { type: "string" }, replay: { type: "string" },
         "runs-dir": { type: "string" }, "no-journal": { type: "boolean" }, quiet: { type: "boolean" }, compact: { type: "boolean" },
-        out: { type: "string" }, schema: { type: "string" }, scripts: { type: "string" },
+        out: { type: "string" }, schema: { type: "string" }, scripts: { type: "string" }, status: { type: "string" }, by: { type: "string" },
       },
     });
   } catch (e) {
@@ -181,9 +186,49 @@ async function main(argv: string[]): Promise<number> {
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
       progress: values.quiet ? () => {} : err,
+      notesDir: cfg.notesDir,
     });
     out(outcome.envelope);
     return outcome.exit;
+  }
+
+  if (cmd === "notes") {
+    const [sub, id, ...extra] = positionals;
+    const configured = Object.keys(cfg.sources);
+    const dir = cfg.notesDir ?? join(dirname(cfg.path), "notes");
+    // A notes command reads only the catalog, after the same contract check as a run.
+    const connect: NotesConnect = async (source) => {
+      const adapter = await connectSource(resolveSource(cfg, source), cfg.path);
+      try {
+        checkContract(source, adapter.card?.contract);
+      } catch (e) {
+        await adapter.close();
+        throw e;
+      }
+      return { columns: (t) => adapter.catalog.columns(t), close: () => adapter.close() };
+    };
+    if ((sub === "list" || sub === "check") && !id) {
+      const status = values.status;
+      if (status !== undefined && (sub !== "list" || !STATUSES.includes(status as NoteStatus)))
+        throw new UsageError(sub === "list" ? `--status ${status}: use ${STATUSES.join(", ")}` : "nf notes check takes no --status");
+      const r = await checkNotes(dir, configured, connect);
+      if (sub === "list") {
+        out({ notes: r.notes.filter((n) => status === undefined || n.status === status), invalid: r.invalid, unchecked: r.unchecked });
+        return EXIT.ok;
+      }
+      out({ ok: !r.invalid.length, checked: r.notes.length, stale: r.stale, invalid: r.invalid, unchecked: r.unchecked });
+      return r.invalid.length ? EXIT.script : EXIT.ok;
+    }
+    if (sub === "accept" && id && !extra.length) {
+      if (!values.by) throw new UsageError("nf notes accept <id> --by <name>: name the person who accepts the note");
+      out({ ok: true, note: await acceptNote(dir, id, values.by, configured, connect) });
+      return EXIT.ok;
+    }
+    if (sub === "reject" && id && !extra.length) {
+      out({ ok: true, note: rejectNote(dir, id) });
+      return EXIT.ok;
+    }
+    throw new UsageError("nf notes takes list [--status s], accept <id> --by <name>, reject <id> or check");
   }
 
   if (cmd === "adapter") {

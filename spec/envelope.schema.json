@@ -113,6 +113,11 @@
         }
       }
     },
+    "notes": {
+      "type": "array",
+      "description": "The ids of the field notes the run proposed with notes.propose, each written to notes/<source>/<id>.json with status proposed. Present only when the run returned and proposed at least one note; a run that fails writes no notes.",
+      "items": { "type": "string", "pattern": "^note_[0-9a-f]{16}$" }
+    },
     "warnings": { "type": "array", "items": { "type": "string" } },
     "budget": {
       "type": "object",

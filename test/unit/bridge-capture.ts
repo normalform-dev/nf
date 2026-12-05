@@ -69,9 +69,9 @@ function check(op: string, request: unknown, answer?: unknown): Exchange {
     const def = ANSWER[kind];
     if (!def) x.errors.push(`call request has unknown kind ${kind}`);
     else against(isError(answer) ? "errorAnswer" : def, answer, `${kind} answer`);
-  } else if (op === "save") {
-    against("saveRequest", request, "save request");
-    against(isError(answer) ? "errorAnswer" : "saveAnswer", answer, "save answer");
+  } else if (op === "save" || op === "note") {
+    against(`${op}Request`, request, `${op} request`);
+    against(isError(answer) ? "errorAnswer" : `${op}Answer`, answer, `${op} answer`);
   } else x.errors.push(`unknown host operation ${op}`);
   return x;
 }
