@@ -1,0 +1,79 @@
+# Use nf from an MCP client
+
+`nf mcp` serves your sources to an MCP client, such as Claude Code or Claude Desktop, so that an agent can find tables, read their row types and run scripts without a shell. At the end of this page, the client lists `nf`'s tools and an agent answers a question by writing one script and calling `run`, which returns the same evidence envelope as `nf run`.
+
+We'll do this in three steps: check that the server starts, add it to the client, and ask a question.
+
+## What you need
+
+- `nf` built as the [README](../README.md#build-nf) describes, and an `nf.yaml` that names your sources, or an MCP Toolbox `tools.yaml` as [Use an MCP Toolbox tools.yaml](toolbox.md) describes.
+- The environment variables that the file refers to as `${NAME}`, such as the reader's password. The client starts `nf` with only a few variables of its own environment, such as `PATH` and `HOME`, so you list these in the client's configuration in the second step.
+
+## Check that the server starts
+
+The server talks to the client over its standard input and output, so you do not run it yourself in normal use. To check the configuration first, start it by hand from the repository's folder:
+
+```bash
+node dist/src/cli/main.js mcp --config examples/nf.yaml
+```
+
+It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client. Press Ctrl-D to stop it. If the configuration has a problem, it prints the error on stderr instead, such as `nf mcp: NO_CONFIG: config examples/nf.yaml not found`, and exits with the exit code of that error.
+
+## Add it to the client
+
+Each client starts the server as a command with arguments. Use absolute paths, because the client does not start it in your project's folder.
+
+In Claude Code, add it with `claude mcp add`, giving each environment variable with `-e`:
+
+```bash
+claude mcp add nf -e NF_READER_PASSWORD=nf-reader-dev -- node /path/to/nf/dist/src/cli/main.js mcp --config /path/to/nf.yaml
+```
+
+In Claude Desktop, and in a project's `.mcp.json` for Claude Code, add an entry under `mcpServers` in the configuration file:
+
+```json
+{
+  "mcpServers": {
+    "nf": {
+      "command": "node",
+      "args": ["/path/to/nf/dist/src/cli/main.js", "mcp", "--config", "/path/to/nf.yaml"],
+      "env": { "NF_READER_PASSWORD": "nf-reader-dev" }
+    }
+  }
+}
+```
+
+Restart Claude Desktop after you change its configuration. Other MCP clients that can start a server on stdio take the same command, arguments and environment.
+
+For a Toolbox file without an `nf.yaml`, pass `--tools-file /path/to/tools.yaml` in place of `--config`. To offer only one of its toolsets, add `--toolset <name>`.
+
+## Ask a question
+
+Ask the agent a question about your data, such as "What was the revenue of each region in 2025?". A typical agent calls `search` with a word from the question to find the tables, `describe` to read their row types, and then `run` with a script like [examples/scripts/revenue.ts](../examples/scripts/revenue.ts). The result of `run` is the envelope, whose `result` holds the answer and whose `evidence` lists each statement the script sent.
+
+Every call is one run with its own run folder, so `nf runs` lists the calls the agent made, and `nf runs show <run id>` prints any of their envelopes. The server keeps run folders where `nf run` keeps them, in `runsDir` of `nf.yaml`, `$NF_RUNS_DIR` or `--runs-dir`, and each run has the budgets that `nf.yaml` sets.
+
+## The tools
+
+| Tool | Arguments | What it returns |
+|---|---|---|
+| `search` | `text` | The tables and columns of every source whose names hold any word of the text, and the named tools and saved scripts whose name or description holds one. Each table or column is a row `{ source, kind, schema, table, column, text }`, where `kind` is `table` or `column` |
+| `describe` | `source`, `tables` or `statement`, all optional | Without a statement, the TypeScript row type of each table of the source, or of the tables named, as `nf types` writes them to `tables.d.ts`. With a statement, the columns it would return, from the engine's own parser, without running it |
+| `run` | `script`, and optional `args`, `mode` and `source` | The envelope of the run, as `nf run` prints it. The tool result is marked as an error when the run's exit code is not 0 |
+| A named tool | Its parameters | The envelope of a run that calls the tool, whose `result` is the rows. Each named tool of the Toolbox files is a tool of its own, and `--toolset` limits which ones |
+| A saved script | Its `@param` arguments | The envelope of a run of the [saved script](reference.md#saved-scripts) in `scripts/` beside `nf.yaml`, in `observe` mode |
+
+`run` uses `observe` mode unless the call asks for `propose`, which the server allows only when you start it with `--mode propose`. A propose run rolls its change back and gives the change's token in the envelope. The server never applies a change: to apply one, a person approves the token and runs the script from the command line with `nf run --mode apply --approve <token>`. [Security](security.md#the-mcp-server) explains why.
+
+The default source of `run` and `describe` is the first source of the configuration, and `source` picks another. A script whose `meta` sets `sources: "many"` also gets every other source, through `source(name)`.
+
+The server reads the saved scripts and named tools when it starts, so restart the client's server after you save a script. A saved script or named tool named `search`, `describe` or `run`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`, because a client calls a tool by its name: rename the file, or leave the named tool out with `--toolset`.
+
+## Tools that act for a signed-in user
+
+A named tool whose parameter comes from a token claim takes the token from an environment variable, `NF_AUTH_` and the auth service's name in upper case, with each character other than a letter, digit or `_` written as `_`. For the service `shop-auth`, that is `NF_AUTH_SHOP_AUTH`, which you add to the client's `env`. The server verifies every token when it starts, and a token that fails a check stops it with `AUTH_REQUIRED` on stderr and exit code 5. The client's schema of such a tool leaves out the parameter the token fills, so the agent cannot pass it.
+
+## Troubleshooting
+
+- **The client shows no tools from `nf`.** The server stopped at start. Most clients keep the server's stderr in a log, which holds the reason, such as an environment variable the configuration needs that the client's `env` does not set.
+- **A call returns `SIGN_ON_FAILED`.** The server started, but a source refused the sign-on when the call ran. Check the host, the port and the password variables in the client's `env`.

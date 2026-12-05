@@ -152,4 +152,4 @@ A script that reads a tool outside the toolset gets an error that lists the tool
 
 - [Reference](reference.md#mcp-toolbox-files) lists what `nf` reads in a Toolbox file, what it refuses, and the options `--tools-file`, `--toolset` and `--auth`.
 - [Security](security.md#tokens-and-claims) explains how tokens and claims are kept from the script.
-- [docs/ROADMAP.md](ROADMAP.md) describes the MCP server, which lists these tools to an MCP client.
+- [Use nf from an MCP client](mcp.md) serves these tools to an MCP client with `nf mcp`, each as a tool of its own, with the token from `NF_AUTH_<SERVICE>`.

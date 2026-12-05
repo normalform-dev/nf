@@ -98,6 +98,9 @@ A script is JavaScript or TypeScript with no imports: \`export const meta = { na
 Use describe for the tables' row types and search to find tables, columns, named tools and saved scripts.
 mode is observe (the default: reads only) or propose (a change runs in a transaction that is rolled back, and the envelope gives its token). This server never applies a change: apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token.`;
 
+/** A description that ends with a full stop, so that the server's own sentence can follow it. */
+const sentence = (d: string) => (d.trim() && !/[.!?]$/.test(d.trim()) ? `${d.trim()}.` : d.trim());
+
 /** The JSON Schema of a named tool or saved script, as a zod schema the SDK checks the arguments with and lists. */
 function inputSchemaOf(schema: Record<string, unknown>, what: string, warn: (line: string) => void): z.ZodType {
   try {
@@ -244,7 +247,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     const auth = t.authRequired.length ? ` It acts for the token of ${t.authRequired.join(" or ")}, which the server was started with.` : "";
     server.registerTool(
       t.name,
-      { description: `${t.description}${auth} A named tool of source ${t.source}; returns the run's envelope, whose result is the rows.`, inputSchema: inputSchemaOf(t.parameters, `the named tool ${t.name}`, warn) },
+      { description: `${sentence(t.description)}${auth} A named tool of source ${t.source}; returns the run's envelope, whose result is the rows.`, inputSchema: inputSchemaOf(t.parameters, `the named tool ${t.name}`, warn) },
       async (values: unknown) => {
         const c = common();
         return envelopeResult(await invokeTool(o.toolbox!, t.name, values as Json, {
@@ -261,7 +264,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   for (const s of scripts) {
     server.registerTool(
       s.name,
-      { description: `${s.description} A saved script; runs in observe mode and returns the run's envelope.`, inputSchema: inputSchemaOf(s.inputSchema, `the saved script ${s.name}`, warn) },
+      { description: `${sentence(s.description)} A saved script; runs in observe mode and returns the run's envelope.`, inputSchema: inputSchemaOf(s.inputSchema, `the saved script ${s.name}`, warn) },
       async (values: unknown) => {
         const { text: body } = loadSavedScript(o.configPath, s.name);
         return envelopeResult(await runSavedScript(o.configPath, s.name, { ...common(), args: values, mode: "observe", ...(await sourcesFor(body, names[0]!)) }));
