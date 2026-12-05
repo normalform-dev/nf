@@ -4,9 +4,10 @@
 // every engine. Everything in this file is per engine. An adapter is mostly a mapping from a driver
 // that already exists: prepare and describe, a row limit, the metadata calls, SQLSTATE, cancel.
 //
-// Contract version 1.0. An adapter names the version it implements in its card's `contract`. The
+// Contract version 1.1. An adapter names the version it implements in its card's `contract`. The
 // runtime refuses an adapter whose major version it does not support, and accepts any minor version
-// of a major it supports, because a minor version only adds optional members.
+// of a major it supports, because a minor version only adds optional members. Version 1.1 added
+// Column.origin, features.columnOrigin and the card's `exposing` lists, which restricted columns need.
 //
 // Engine-specific calls live under the engine's namespace, such as "ibmi/visualExplain". An adapter
 // lists the ones it offers in `card.extensions` and implements them in `extensions`. They are always
@@ -35,11 +36,18 @@ export interface Column {
   scale?: number;
   /** True when the engine gave no type and the adapter read it off the first value. */
   inferred?: boolean;
+  /**
+   * Contract 1.1. The table column this result column is a plain reference to, as the catalog stores its
+   * names, when the engine reports one (PostgreSQL's row description does). Absent for an expression, a
+   * whole row, a column of a view and anything else that is not a stored column of a table. An adapter
+   * whose card states features.columnOrigin fills it on the columns that execute() returns.
+   */
+  origin?: { schema: string; table: string; column: string };
 }
 
 /** A dialect card: what an agent and the runtime need to know about an engine, as data. */
 export interface DialectCard {
-  /** The version of this adapter contract the adapter implements, "MAJOR.MINOR", such as "1.0". */
+  /** The version of this adapter contract the adapter implements, "MAJOR.MINOR", such as "1.1". */
   contract: string;
   engine: string;
   version: string;
@@ -70,6 +78,11 @@ export interface DialectCard {
     readOnly: "connection" | "transaction" | "identity";
     /** False: the engine runs one statement at a time per session. */
     concurrentStatements: boolean;
+    /**
+     * Contract 1.1. True: execute() fills Column.origin whenever the engine reports one. A source with
+     * restricted columns needs it, and the runtime refuses to connect such a source without it.
+     */
+    columnOrigin?: boolean;
   };
   /**
    * What the bridge refuses in `observe` mode, before a statement reaches the adapter. An engine whose
@@ -90,6 +103,16 @@ export interface DialectCard {
      * begins with one, after leading comments and white space.
      */
     sessionStatements: string[];
+  };
+  /**
+   * Contract 1.1. What else makes a statement exposed on a source with restricted columns, besides naming a
+   * table that holds one or any view. Checked in every mode, with the names matched as in guard.sideEffectRoutines.
+   */
+  exposing?: {
+    /** Routines that run SQL text, read a table named in a string, or read a whole row as one value. Lower case. */
+    routines: string[];
+    /** Relations of the engine's own catalog that show stored values, such as statistics views. Lower case. */
+    relations: string[];
   };
   /** The engine-specific calls this adapter offers, each named "<engine>/<call>". */
   extensions?: string[];

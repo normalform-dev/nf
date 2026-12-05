@@ -3,12 +3,13 @@
 // the mode of the run, the budgets, the evidence and the journal all live here, the same for every engine.
 import { createHash, randomBytes } from "node:crypto";
 import type { Adapter, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
-import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
+import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, RestrictedError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
 import { guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
 import { Ledger, type LedgerLine } from "./ledger.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
 import { render, type Rendered } from "./render.js";
+import { type Restricted, restrictResult, restrictSource } from "./restricted.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
 
 export type Mode = "observe" | "propose" | "apply";
@@ -21,6 +22,11 @@ export interface SourceSpec {
    * the only guard, and the envelope says so. Default false: such an identity is refused.
    */
   allowWritableReader?: boolean;
+  /**
+   * The source's restricted columns, as "schema.table.column". Their values reach the sandbox, the evidence,
+   * the journal and the run folder only as keyed tokens (src/runtime/restricted.ts).
+   */
+  restricted?: string[];
 }
 
 export interface RunOptions {
@@ -49,6 +55,8 @@ export interface RunOptions {
   defaultLimit?: number;
   /** Progress lines for a person watching. */
   progress?: (line: string) => void;
+  /** The project's token key, created with mode 600 the first time a source with restricted columns needs it. */
+  tokenKeyFile?: string;
 }
 
 /** The package, version and proof of level of a custom connector, which src/cli/connector.ts records on its adapter. */
@@ -312,6 +320,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   let earlier: EarlierRun | undefined;
   const adapters = new Map<string, Adapter>();
   const cards = new Map<string, DialectCard>();
+  /** The restricted columns of each source that has any. Every result of a statement on such a source passes through restrictResult. */
+  const restricted = new Map<string, Restricted>();
   const envSources: Envelope["sources"] = [];
   const evidence: EvidenceEntry[] = [];
   const changes: Envelope["changes"] = [];
@@ -431,6 +441,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (id.canWrite && !spec.allowWritableReader)
           throw new SignOnError(name, `source ${name}: the reading identity ${id.user} may write (${id.reasons.join(", ") || "it holds a write privilege"}). Sign on as a read-only role, or set allowWritableReader for this source to rely on the engine's read-only session alone`, "IDENTITY_MAY_WRITE");
         if (id.canWrite) warnings.push(`source ${name}: the reading identity ${id.user} may write; only the engine's read-only ${adapter.card.features.readOnly} guards the read path`);
+        if (spec.restricted?.length) restricted.set(name, await restrictSource(name, adapter, spec.restricted, opts.tokenKeyFile));
         envSources.push({
           name, engine: adapter.card.engine, version: adapter.card.version, level: adapter.card.level, contract: adapter.card.contract,
           identity: { user: id.user, can_write: id.canWrite },
@@ -481,8 +492,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
     };
 
+    // A column's origin stays on the host: the sandbox gets the column without it.
     const reply = (ev: EvidenceEntry, res: ExecuteResult, cached: boolean, elapsedMs: number) => ({
-      ref: ev.ref, label: ev.label, columns: res.columns, rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached,
+      ref: ev.ref, label: ev.label, columns: res.columns.map(({ origin: _, ...c }) => c), rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached,
     });
 
     const call = async (c: Record<string, unknown>): Promise<unknown> => {
@@ -582,7 +594,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // sql and catalog: these run on the source and spend the budget
         const limit = kind === "sql" ? (options.limit ?? defaultLimit) : Infinity;
         if (kind === "sql" && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
-        const hit = cache.get(key);
+        const cached = cache.get(key);
+        // A journaled result passes through the restricted columns again, in case the earlier run had none.
+        const hit = cached && kind === "sql" ? restrictResult(restricted.get(sourceName), r!.text, cached as unknown as ExecuteResult & JournalEntry) : cached;
         if (hit) {
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
           folder?.append({ ...hit, ref });
@@ -640,6 +654,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           } finally {
             sem.release();
           }
+          // The one point where a statement's rows arrive: restricted values become tokens here, and an exposed
+          // statement with a column that has no origin is refused, before the rows reach the meters, the
+          // evidence, the journal or the sandbox.
+          if (kind === "sql") res = restrictResult(restricted.get(sourceName), r!.text, res);
           spent.rows += res.rows.length;
           const ranAt = new Date().toISOString();
           const ms = Math.round(performance.now() - t);
@@ -779,8 +797,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       const pre = verb === "DELETE" || (verb === "UPDATE" && pk.length) ? rowsDigest(res.before) : null;
       const post = verb === "UPDATE" ? rowsDigest(res.after) : null;
       const token = "chg_" + sha([ev.source, r.canonical, r.params, affected, pre, post]).slice(0, 16);
-      const before = (verb === "UPDATE" && !pk.length ? [] : [...res.before].sort(order)).slice(0, SAMPLE);
-      const after = [...res.after].sort(order).slice(0, SAMPLE);
+      let before = (verb === "UPDATE" && !pk.length ? [] : [...res.before].sort(order)).slice(0, SAMPLE);
+      let after = [...res.after].sort(order).slice(0, SAMPLE);
+      const limited = restricted.get(ev.source)?.samples(r.text, tableName, before, after);
+      if (limited) {
+        ({ before, after } = limited);
+        if (limited.withheld) warnings.push(`${ev.ref}: the change's after sample is withheld, because the statement is exposed to a restricted column and may have copied a value into another column`);
+      }
       const change = { token, source: ev.source, verb, table: tableName, statement: r.text, params: r.params, affected, sample: { before, after }, approved: approve.has(token) };
       pendingChanges.set(token, { source: ev.source, text, params: r.params, verb, table, pk, affected, pre, post });
       if (!changes.some((x) => x.token === token)) changes.push({ token, source: ev.source, verb, table: tableName, affected, applied: false });
@@ -857,7 +880,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       let err: EnvelopeError;
       let isStop: boolean;
       if (e instanceof DbError) {
-        err = { code: e.code, message: e.message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...(e.position !== undefined ? { position: e.position } : {}), ...(e.candidates ? { candidates: e.candidates } : {}) };
+        // The engine's message on an exposed statement may quote a restricted value, so only its code and SQLSTATE remain.
+        const scrub = ev.statement ? restricted.get(ev.source) : undefined;
+        const message = scrub?.exposure(ev.statement!) ? scrub.withheldMessage(e.code, e.sqlstate) : e.message;
+        err = { code: e.code, message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...(e.position !== undefined ? { position: e.position } : {}), ...(e.candidates ? { candidates: e.candidates } : {}) };
         if ((e.code === "UNKNOWN_COLUMN" || e.code === "UNKNOWN_TABLE") && adapter && r) {
           const more = await candidatesFor(adapter, e.code, r.text);
           if (more?.length) err.candidates = [...new Set([...(err.candidates ?? []), ...more])];
@@ -866,8 +892,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       } else if (e instanceof StopError) {
         err = { code: e.code, message: e.message };
         isStop = true;
-        // The guard refused the statement and sent nothing. The refusal is journaled so that a replay ends with it too.
-        if (e instanceof GuardError && key && !opts.replay)
+        // The guard refused the statement and sent nothing, or its result was refused for a restricted column.
+        // The refusal is journaled so that a replay ends with it too.
+        if ((e instanceof GuardError || e instanceof RestrictedError) && key && !opts.replay)
           folder?.append({ key, ref: ev.ref, kind: ev.kind, source: ev.source, statement: ev.statement, params: ev.params, error: err as unknown as Record<string, unknown> });
       } else if (e instanceof UsageError || e instanceof SignOnError) {
         err = { code: e.code, message: e.message };

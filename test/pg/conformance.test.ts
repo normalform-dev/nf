@@ -18,7 +18,7 @@ describe("the conformance suite on PostgreSQL", () => {
   it("passes at level 3, the level the card states", async () => {
     const report = await runConformance({ connect: () => connectPostgres(shop), seed: () => seed(adminUrl) });
     expect(report.cases.filter((c) => c.status === "fail")).toEqual([]);
-    expect(report).toMatchObject({ engine: "postgresql", contract: "1.0", declared: 3, tested: 3, reached: 3, ok: true });
+    expect(report).toMatchObject({ engine: "postgresql", contract: "1.1", declared: 3, tested: 3, reached: 3, ok: true });
     // Every case applies to PostgreSQL: its card lists routines and session statements for the guard.
     expect(report.counts).toEqual({ pass: report.cases.length, fail: 0, skipped: 0 });
     // PostgreSQL reports where a syntax error is, so the position case checks it rather than passing for want of one.

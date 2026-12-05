@@ -24,6 +24,21 @@ This page explains what keeps a Normal Form run from changing a database, what i
 - **Data that persuades a model.** Text in a row can contain instructions. Normal Form limits what a persuaded model can do, not what it believes.
 - **The run folders.** The journal holds the rows each statement returned. Keep the runs directory private, and use `--no-journal` where rows must not be stored.
 
+## Restricted columns
+
+A source can list columns in `restricted:` in `nf.yaml`, and the [reference](reference.md#restricted-columns) explains how `nf` turns their values into keyed tokens. This is what that guarantees, and what it does not.
+
+**What is guaranteed.** No raw value of a restricted column appears in a row that the script receives, in an evidence entry, in a journal line, in the envelope or in any file of the run folder. `nf` replaces each value with its token on the host, at the one point where a statement's rows arrive, before anything else sees them. A statement that names a table holding a restricted column, any view of the source or a statistics view such as `pg_stats`, or that calls a routine able to read a table named in a string, such as `query_to_xml`, may return only plain references to table columns, so an expression, a cast, a count or a whole row of such a table is refused with `RESTRICTED`. An engine's error message on such a statement is replaced by its code and SQLSTATE, and a proposed change's after sample is withheld when its statement is exposed in the same way. The rule works the same way in every run mode, and the tests of phase 3 search the envelope, the journal and the whole run folder for every raw value after each attempt on the design's list.
+
+**What is not guaranteed.** A script can still learn about the values through what it is allowed to do with them:
+
+- **Inference through filters and orders.** A script can count the rows `WHERE email LIKE 'a%'`, compare the column with a value of its own, or order by it, and so learn about the values one question at a time. `nf` does not prevent this.
+- **Tokens are linkable.** Equal values get equal tokens on every source and in every run that uses the same key, which is what lets a script join on them. Anyone who holds the key file `.nf/token.key` and a candidate value can compute its token, so keep the key as private as the database's password, and delete it to give every value a new token.
+- **Names that `nf` cannot see.** The rule reads only the text of the statement. A function of your own, a trigger, or an extension's function other than those the card lists that reads a restricted table does not name the table in the statement, so its result is not checked. A copy of the column in another table, an inherited table or a partition is protected only when that table's column is listed too, so list the column on every table that holds it.
+- **Values already on disk.** A run folder written before the column was restricted keeps the raw values it journaled, and a replay of that run answers from that journal. A resumed run does tokenize the rows it reuses.
+
+**The hard boundary is the database's own column privileges.** When an agent must not learn anything about a column, revoke the reading identity's `SELECT` on that column, or give it a view without the column. Restricted columns keep raw values out of the model's context and out of the run folders, which suits columns that an agent may join or group on but should not read.
+
 ## Set up the identities
 
 Use two roles: one that can only read, and one for changes. Never use the role that owns the tables or an administrator.

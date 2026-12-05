@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/normalform-dev/normalform/spec/card.schema.json",
   "title": "Normal Form dialect card",
-  "description": "What an agent and the runtime need to know about an engine, as data. This is DialectCard in adapter.d.ts, contract 1.0. Every adapter supplies one, the script reads it as source(name).card, and the runtime reads its contract, level, parameter style, quoting, features and guard.",
+  "description": "What an agent and the runtime need to know about an engine, as data. This is DialectCard in adapter.d.ts, contract 1.1. Every adapter supplies one, the script reads it as source(name).card, and the runtime reads its contract, level, parameter style, quoting, features and guard.",
   "type": "object",
   "required": ["contract", "engine", "version", "level", "parameters", "identifiers", "limit", "catalog", "features", "guard", "notes"],
   "additionalProperties": false,
@@ -10,7 +10,7 @@
     "contract": {
       "type": "string",
       "pattern": "^[0-9]+\\.[0-9]+$",
-      "description": "The version of the adapter contract the adapter implements, as MAJOR.MINOR, such as \"1.0\". The runtime refuses an adapter whose major version it does not support."
+      "description": "The version of the adapter contract the adapter implements, as MAJOR.MINOR, such as \"1.1\". The runtime refuses an adapter whose major version it does not support."
     },
     "engine": { "type": "string", "minLength": 1, "description": "The engine's name, such as \"postgresql\"." },
     "version": { "type": "string", "description": "The engine's own version, as the server reports it." },
@@ -51,7 +51,8 @@
         "rowEstimate": { "type": "boolean", "description": "explain returns the optimizer's estimate of the rows." },
         "returning": { "type": "boolean", "description": "The engine supports INSERT, UPDATE and DELETE ... RETURNING, which propose needs." },
         "readOnly": { "enum": ["connection", "transaction", "identity"], "description": "What refuses a write on the read path, besides the identity." },
-        "concurrentStatements": { "type": "boolean", "description": "False when the engine runs one statement at a time per session." }
+        "concurrentStatements": { "type": "boolean", "description": "False when the engine runs one statement at a time per session." },
+        "columnOrigin": { "type": "boolean", "description": "Contract 1.1, optional. True when execute fills each result column's origin, the table column it is a plain reference to, whenever the engine reports one. A source with restricted columns needs it." }
       }
     },
     "guard": {
@@ -68,6 +69,24 @@
         "sessionStatements": {
           "type": "array",
           "description": "Statements that change a session setting that outlives the statement, given as their leading keywords in upper case, such as \"SET\" or \"SET SESSION AUTHORIZATION\".",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "exposing": {
+      "type": "object",
+      "description": "Contract 1.1, optional. What else makes a statement exposed on a source with restricted columns, besides naming a table that holds one or any view. The runtime checks it in every mode, and matches names as it matches guard.sideEffectRoutines.",
+      "required": ["routines", "relations"],
+      "additionalProperties": false,
+      "properties": {
+        "routines": {
+          "type": "array",
+          "description": "Routines that run SQL text, read a table named in a string, or read a whole row as one value, in lower case.",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "relations": {
+          "type": "array",
+          "description": "Relations of the engine's own catalog that show stored values, such as statistics views, in lower case.",
           "items": { "type": "string", "minLength": 1 }
         }
       }

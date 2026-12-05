@@ -103,7 +103,7 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
   const specs: Record<string, SourceSpec> = {};
   for (const name of names) {
     const s = resolveSource(cfg, name);
-    specs[name] = { connect: () => connectSource(s, cfg.path), allowWritableReader: s.allowWritableReader === true };
+    specs[name] = { connect: () => connectSource(s, cfg.path), allowWritableReader: s.allowWritableReader === true, ...(s.restricted ? { restricted: s.restricted } : {}) };
   }
   return specs;
 }
@@ -181,6 +181,7 @@ async function main(argv: string[]): Promise<number> {
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
       progress: values.quiet ? () => {} : err,
+      tokenKeyFile: join(dirname(cfg.path), ".nf", "token.key"),
     });
     out(outcome.envelope);
     return outcome.exit;

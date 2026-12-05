@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
 import { budgetProblem } from "../runtime/meta.js";
+import { parseRestricted } from "../runtime/restricted.js";
 
 /**
  * One source. A postgres source uses the PostgreSQL adapter. A module source loads a custom connector, and
@@ -18,6 +19,8 @@ export interface SourceConfig extends PostgresConfig {
   module?: string;
   /** For type: module, a statement that the source's account may only read. A level 1 connector is refused without it. */
   readOnlyAccount?: boolean;
+  /** Columns whose values leave the host only as keyed tokens, each "schema.table.column" as the catalog stores the names. */
+  restricted?: string[];
 }
 
 export interface Config {
@@ -73,6 +76,11 @@ export function loadConfig(explicit?: string): Config {
     if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
     // Only the fields this source uses are interpolated, so an unrelated source's variables need not be set.
     const v = s as Record<string, unknown>;
+    if (v.restricted !== undefined) {
+      if (!Array.isArray(v.restricted)) throw new UsageError(`${path}: sources.${name}.restricted must be a list of schema.table.column`, "BAD_CONFIG");
+      for (const e of v.restricted)
+        if (!parseRestricted(e)) throw new UsageError(`${path}: sources.${name}.restricted: ${JSON.stringify(e)} is not schema.table.column`, "BAD_CONFIG");
+    }
     if (v.type === "module") {
       if (typeof v.module !== "string" || !v.module.trim())
         throw new UsageError(`${path}: sources.${name}.module: name the connector, as a path relative to this file or as a package name`, "BAD_CONFIG");
@@ -102,7 +110,10 @@ export function loadConfig(explicit?: string): Config {
 export function resolveSource(cfg: Config, name: string): SourceConfig {
   const s = cfg.sources[name];
   if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
-  const out = interpolate(s, `sources.${name}`) as SourceConfig;
+  // The restricted columns are used exactly as written, so that a variable cannot change which columns are protected.
+  const { restricted, ...fields } = s;
+  const out = interpolate(fields, `sources.${name}`) as SourceConfig;
+  if (restricted !== undefined) out.restricted = restricted;
   // A connector checks its own fields. Only readOnlyAccount belongs to the runtime, and it must be a real
   // boolean, so that a value from a variable cannot change the check by accident.
   if (out.type === "module") {

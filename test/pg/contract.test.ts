@@ -46,11 +46,11 @@ afterAll(async () => {
 });
 
 describe("the PostgreSQL card", () => {
-  it("states contract 1.0, which the envelope records", async () => {
-    expect(a.card.contract).toBe("1.0");
+  it("states contract 1.1, which the envelope records", async () => {
+    expect(a.card.contract).toBe("1.1");
     const { exit, envelope } = await go("export default async () => sql`SELECT 1 AS one`");
     expect(exit).toBe(EXIT.ok);
-    expect(envelope.sources[0]!.contract).toBe("1.0");
+    expect(envelope.sources[0]!.contract).toBe("1.1");
   });
 
   it("serves parallel reads from a pool of sessions, one statement per session", () => {
