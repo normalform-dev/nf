@@ -11,6 +11,7 @@ import { createLockedInstance, DUCKDB_SETTINGS, openDuckdb } from "../../src/ada
 import { runConformance } from "../../src/conformance/index.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
+import type { Column } from "../../spec/adapter.js";
 import { fakeAdapter, opts, type Rule } from "./fake.js";
 // @ts-expect-error: a plain JavaScript module without types
 import { DDL, generate } from "../../examples/seed.mjs";
@@ -179,6 +180,13 @@ describe("the DuckDB adapter", () => {
     expect([cut.rows.length, cut.truncated]).toEqual([3000, true]);
     await adapter.close();
   });
+
+  it("gives DuckDB's own text for infinite dates, not the calendar dates of their day numbers", async () => {
+    const { adapter } = await openDuckdb("local", instance);
+    const r = await adapter.execute("SELECT 'infinity'::DATE AS a, '-infinity'::DATE AS b, CAST('infinity'::DATE AS VARCHAR) AS at, CAST('-infinity'::DATE AS VARCHAR) AS bt", [], { maxRows: 10, timeoutMs: 5000 });
+    expect(r.rows).toEqual([{ a: "infinity", b: "-infinity", at: "infinity", bt: "-infinity" }]);
+    await adapter.close();
+  });
 });
 
 describe("the conformance kit on a seeded DuckDB", () => {
@@ -257,6 +265,19 @@ describe("local through run()", () => {
     const loads = envelope.evidence.filter((e) => e.kind === "load");
     // Rows the script held name the call that returned them; rows it built name nothing.
     expect(loads.map((e) => e.from)).toEqual([envelope.evidence.find((e) => e.source === "shop")!.ref, envelope.evidence.find((e) => e.source === "crm")!.ref, undefined]);
+  });
+
+  it("loads a timestamp before year 1, as PostgreSQL writes it, as the same instant BC", async () => {
+    const ts: Column = { name: "ts", type: "timestamp", nativeType: "timestamp" };
+    const shop = fakeAdapter("shop", [{ match: /FROM bc/, columns: [ts], rows: [{ ts: "0044-03-15 12:00:00 BC" }, { ts: "0001-01-01 00:00:00.25 BC" }, { ts: "2025-01-01 00:00:00" }] }]);
+    const { exit, envelope } = await go(opts(`export default async () => {
+      await local.table("t", sql\`SELECT ts FROM bc\`);
+      return await local.sql\`SELECT CAST(ts AS VARCHAR) AS ts, ts < TIMESTAMP '0001-01-01' AS before_ad FROM t\`;
+    }`, shop));
+    expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+    expect(envelope.result).toEqual([
+      { ts: "0044-03-15 (BC) 12:00:00", before_ad: true }, { ts: "0001-01-01 (BC) 00:00:00.25", before_ad: true }, { ts: "2025-01-01 00:00:00", before_ad: false },
+    ]);
   });
 
   it("makes a derived table from local.sql", async () => {

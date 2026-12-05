@@ -404,7 +404,8 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       let got: { rows: unknown[][]; fields: Field[] };
       try {
         got = await new Promise<{ rows: unknown[][]; fields: Field[] }>((ok, no) =>
-          cursor.read(Number.isFinite(maxRows) ? maxRows + 1 : 1_000_000_000, (err, rows, result) => (err ? no(err) : ok({ rows: rows as unknown as unknown[][], fields: (result as unknown as { fields: Field[] })?.fields ?? [] }))),
+          // pg-cursor takes a count that fits in 32 bits, so a larger limit, or none, reads at most a billion rows.
+          cursor.read(Number.isFinite(maxRows) ? Math.min(maxRows + 1, 1_000_000_000) : 1_000_000_000, (err, rows, result) => (err ? no(err) : ok({ rows: rows as unknown as unknown[][], fields: (result as unknown as { fields: Field[] })?.fields ?? [] }))),
         );
       } finally {
         await cursor.close().catch(() => {});
@@ -581,7 +582,10 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
               const tx: Transaction = {
                 async execute(text, params) {
                   const r = await client.query({ text, values: params, types: TYPES, rowMode: "array", queryMode: "extended" } as pg.QueryArrayConfig).catch(rethrow);
-                  return { ...shape(r.fields as Field[], r.rows), truncated: false, affectedRows: r.rowCount ?? undefined };
+                  const shaped = shape(r.fields as Field[], r.rows);
+                  // The runtime tokenizes a proposed change's samples by these origins, as it does a read's result.
+                  await addOrigins(client, r.fields as Field[], shaped.columns).catch(rethrow);
+                  return { ...shaped, truncated: false, affectedRows: r.rowCount ?? undefined };
                 },
               };
               const out = await fn(tx);

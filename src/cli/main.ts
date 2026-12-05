@@ -287,7 +287,8 @@ async function main(argv: string[]): Promise<number> {
       scriptPath: script.path,
       args,
       sources: values.replay ? Object.fromEntries(names.map((n) => [n, { connect: () => Promise.reject(new Error("a replay connects to nothing")) }])) : sourceSpecs(cfg, names),
-      defaultSource: names[0],
+      // A replay without --source keeps the default source of the run it replays.
+      ...(values.replay && !values.source ? {} : { defaultSource: names[0] }),
       mode,
       approve: values.approve?.split(",").map((s) => s.trim()).filter(Boolean),
       budget,

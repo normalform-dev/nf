@@ -168,18 +168,23 @@ export class Restricted {
   }
 
   /**
-   * The before and after samples of a proposed change on `table`, as the runtime names it. A sample holds
-   * whole rows of the target table, so its restricted columns are tokenized by name. The after sample of an
-   * exposed statement is withheld, because the write may have copied a restricted value into another column,
-   * where no origin marks it.
+   * The before and after samples of a proposed change, each with the columns the engine returned them with. A
+   * column whose origin is restricted is tokenized, as in a read's result, whatever name the statement gave the
+   * table it wrote. A sample with a column that has no origin, such as a column of a view the change wrote
+   * through, is withheld, because that column may show a restricted value under another name. The after sample of
+   * an exposed statement is withheld too, because the write may have copied a restricted value into another
+   * column, where no origin marks it.
    */
-  samples(text: string, table: string, before: Record<string, unknown>[], after: Record<string, unknown>[]) {
-    const parts = table.split(".");
-    const name = parts[parts.length - 1]!;
-    const schema = parts.length > 1 ? parts[parts.length - 2] : undefined;
-    const names = this.columns.filter((c) => c.table === name && (schema === undefined || c.schema === schema)).map((c) => c.column);
-    const withheld = !!(this.exposure(text) && after.length);
-    return { before: before.map((r) => this.tokenizeRow(r, names)), after: withheld ? [] : after.map((r) => this.tokenizeRow(r, names)), withheld };
+  samples(text: string, before: Pick<ExecuteResult, "rows" | "columns">, after: Pick<ExecuteResult, "rows" | "columns">) {
+    const one = (s: Pick<ExecuteResult, "rows" | "columns">, exposed: boolean) => {
+      if (!s.rows.length) return { rows: s.rows, withheld: false };
+      if (exposed || s.columns.some((c) => !c.origin)) return { rows: [], withheld: true };
+      const hidden = s.columns.filter((c) => this.isRestricted(c.origin)).map((c) => c.name);
+      return { rows: s.rows.map((r) => this.tokenizeRow(r, hidden)), withheld: false };
+    };
+    const b = one(before, false);
+    const a = one(after, !!this.exposure(text));
+    return { before: b.rows, after: a.rows, withheldBefore: b.withheld, withheldAfter: a.withheld };
   }
 
   /**

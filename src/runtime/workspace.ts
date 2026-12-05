@@ -36,6 +36,11 @@ function inferred(rows: Record<string, unknown>[], name: string): Column {
 
 /** A timestamp's text as DuckDB's TIMESTAMP takes it: in UTC, with no zone. DuckDB's cast drops an offset rather than applying it. */
 function utc(text: string): string {
+  // A year before 1 as PostgreSQL writes it, with BC after the time. DuckDB's cast would read BC as a zone and drop
+  // it, which gives the same date AD, so it is written as DuckDB writes such a value: (BC) after the date. With a
+  // zone other than UTC the text stays as it is, and the cast refuses it.
+  const bc = /^(\d{4,}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(?:Z|[+-]00(?::?00)?)? BC$/.exec(text);
+  if (bc) return `${bc[1]} (BC) ${bc[2]}`;
   const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}(?::?\d{2})?)$/.exec(text);
   if (!m) return text;
   const [, date, hh, mm, ss, frac = "", zone] = m;

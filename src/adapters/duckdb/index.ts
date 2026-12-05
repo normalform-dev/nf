@@ -10,6 +10,7 @@
 // no statement can read anything outside the workspace or turn those settings back on.
 import {
   type DuckDBConnection,
+  DuckDBDateValue,
   type DuckDBDecimalType,
   DuckDBInstance,
   type DuckDBPreparedStatement,
@@ -165,8 +166,15 @@ function wire(v: unknown, col: Column, id: DuckDBTypeId, json: () => unknown): u
     }
     case "float":
       return typeof v === "number" && !Number.isFinite(v) ? String(v) : v;
+    case "date": {
+      // The node-api writes DuckDB's infinite dates as the calendar dates of their day numbers, not as DuckDB's
+      // own text, which CAST(d AS VARCHAR) gives.
+      const days = (v as { days?: number }).days;
+      if (days === DuckDBDateValue.PosInf.days) return "infinity";
+      if (days === DuckDBDateValue.NegInf.days) return "-infinity";
+      return String(v);
+    }
     case "decimal":
-    case "date":
     case "text":
       return String(v);
     case "timestamp": {

@@ -394,7 +394,8 @@ export function postgresConfig(s: ToolboxSource): PostgresConfig {
 
 /** Read one or more tools.yaml files into one Toolbox. Names are unique per kind across all the files, as in Toolbox. */
 export function loadToolbox(paths: string[], env: NodeJS.ProcessEnv = process.env): Toolbox {
-  const tb: Toolbox = { files: [], sources: {}, tools: {}, toolsets: {}, authServices: {}, warnings: [] };
+  // The maps have no prototype, so that a name such as constructor or __proto__ is a name like any other.
+  const tb: Toolbox = { files: [], sources: Object.create(null), tools: Object.create(null), toolsets: Object.create(null), authServices: Object.create(null), warnings: [] };
   for (const p of paths) {
     const file = resolve(p);
     tb.files.push(file);
@@ -430,7 +431,7 @@ export function loadToolbox(paths: string[], env: NodeJS.ProcessEnv = process.en
       if (!NAME.test(name)) bad(file, `${kind} ${JSON.stringify(name)}: a name holds 1 to 128 letters, digits, _, - and dots`);
       const e = expandEnv(d, file, env) as Record<string, unknown>;
       const once = (map: Record<string, unknown>, what: string) => {
-        if (name in map) bad(file, `${what} ${name} is defined twice`);
+        if (Object.hasOwn(map, name)) bad(file, `${what} ${name} is defined twice`);
       };
       if (kind === "source") {
         once(tb.sources, "source");
@@ -455,10 +456,10 @@ export function loadToolbox(paths: string[], env: NodeJS.ProcessEnv = process.en
   }
   // References between documents, once every file is read.
   for (const t of Object.values(tb.tools)) {
-    if (!tb.sources[t.source]) bad(t.file, `tool ${t.name}: its source ${t.source} is not defined`);
-    for (const s of t.authRequired) if (!tb.authServices[s]) bad(t.file, `tool ${t.name}: authRequired names ${s}, which is not an authService`);
-    for (const p of t.parameters) for (const c of p.claims ?? []) if (!tb.authServices[c.service]) bad(t.file, `tool ${t.name}: parameter ${p.name} is filled from ${c.service}, which is not an authService`);
+    if (!Object.hasOwn(tb.sources, t.source)) bad(t.file, `tool ${t.name}: its source ${t.source} is not defined`);
+    for (const s of t.authRequired) if (!Object.hasOwn(tb.authServices, s)) bad(t.file, `tool ${t.name}: authRequired names ${s}, which is not an authService`);
+    for (const p of t.parameters) for (const c of p.claims ?? []) if (!Object.hasOwn(tb.authServices, c.service)) bad(t.file, `tool ${t.name}: parameter ${p.name} is filled from ${c.service}, which is not an authService`);
   }
-  for (const [name, tools] of Object.entries(tb.toolsets)) for (const t of tools) if (!tb.tools[t]) bad(tb.files.join(", "), `toolset ${name} names the tool ${t}, which is not defined`);
+  for (const [name, tools] of Object.entries(tb.toolsets)) for (const t of tools) if (!Object.hasOwn(tb.tools, t)) bad(tb.files.join(", "), `toolset ${name} names the tool ${t}, which is not defined`);
   return tb;
 }
