@@ -168,7 +168,7 @@ async function ask(name, qs, { maxSpend }) {
   if (head && !opt.resume) throw new Error(`${runFile(name)} exists: pass --resume to carry it on`);
   if (head && (head.guide_sha256 !== guideSha || head.notes.sha256 !== notes.sha256)) throw new Error(`${runFile(name)} was asked with another guide or other notes`);
   if (!head) {
-    head = { name, settings: SETTINGS, harness, port: PORT, guide_sha256: guideSha, notes, questions: qs.map((q) => q.id), started: new Date().toISOString() };
+    head = { name, settings: SETTINGS, harness, node: process.version, port: PORT, guide_sha256: guideSha, notes, questions: qs.map((q) => q.id), started: new Date().toISOString() };
     writeFileSync(runFile(name), JSON.stringify(head) + "\n");
   }
   const done = new Set(records.filter((r) => !RETRY_STOPS.has(r.stop)).map((r) => `${r.id}|${r.arm}`));
@@ -277,7 +277,7 @@ function report() {
     const cut = 1 - s.G.input_tokens / s.C.input_tokens;
     const cMoreAccurate = s.C.correct > s.G.correct && m.p_x_better <= ALPHA;
     return {
-      run: i + 1, started: head.started, harness: head.harness, guide_sha256: head.guide_sha256, notes: head.notes,
+      run: i + 1, started: head.started, harness: head.harness, node: head.node, guide_sha256: head.guide_sha256, notes: head.notes,
       asked: head.questions.length, paired: ids.size, arms: s, input_cut: cut,
       mcnemar: { c_only: m.x_only, g_only: m.y_only, p_c_more_accurate: m.p_x_better, c_more_accurate: cMoreAccurate },
     };
