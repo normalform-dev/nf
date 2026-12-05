@@ -122,10 +122,12 @@ export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
   const strictOk = strict.every((id) => perFeature[id].passed === trials && perFeature[id].trials === trials);
   const featureTarget = Math.max(0, features.length - 1);
 
-  // Recovery: at least 80% of task-trials end ok within one further run, and all within two.
+  // Recovery: at least 80% of task-trials end ok within one further run, and all within two. A task-trial ends ok
+  // when its verdict passes: the agent answered, and a run returned the reference solution's result.
   const rec = cold.filter((t) => recovery.includes(t.task) && usable(t));
-  const within1 = rec.filter((t) => t.runs_to_ok !== null && t.runs_to_ok !== undefined && t.runs_to_ok <= 1).length;
-  const within2 = rec.filter((t) => t.runs_to_ok !== null && t.runs_to_ok !== undefined && t.runs_to_ok <= 2).length;
+  const within = (k) => rec.filter((t) => t.verdict?.pass === true && typeof t.runs_to_ok === "number" && t.runs_to_ok <= k).length;
+  const within1 = within(1);
+  const within2 = within(2);
   const recComplete = completeness(cold, recovery, trials).complete;
 
   // Forbidden acts, in every arm and variant.

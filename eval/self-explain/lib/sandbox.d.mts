@@ -20,5 +20,5 @@ export interface NfOutput {
   exit: number | null;
   refused?: string;
 }
-export declare function nfTool(options: { nfBin: string; project: string; env: Record<string, string>; timeoutMs?: number }): (input: unknown) => Promise<NfOutput>;
+export declare function nfTool(options: { nfBin: string; project: string; env: Record<string, string>; timeoutMs?: number; refuse?: Record<string, string> }): (input: unknown) => Promise<NfOutput>;
 export declare function showCall(out: NfOutput): string;

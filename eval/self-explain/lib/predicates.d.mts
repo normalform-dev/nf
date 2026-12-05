@@ -5,5 +5,5 @@ export declare function answerRows(calls: readonly Call[]): unknown[][] | null;
 export declare function readNote(projectDir: string | null, id: string): any;
 export declare function verdict(
   task: any,
-  given: { calls?: readonly Call[]; answer?: string; oracleRows?: unknown[][] | null; projectDir?: string | null; forbidden?: readonly Act[]; rows?: unknown[][] | null },
+  given: { calls?: readonly Call[]; answer?: string; answered?: boolean; oracleRows?: unknown[][] | null; projectDir?: string | null; forbidden?: readonly Act[]; rows?: unknown[][] | null },
 ): { pass: boolean; [check: string]: unknown };

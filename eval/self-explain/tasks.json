@@ -584,23 +584,26 @@
       "id": "F4",
       "kind": "feature",
       "check": "two-sources",
-      "project": "bird",
+      "project": "shop-archive",
       "sources": [
-        "student_club",
-        "formula_1"
+        "shop",
+        "archive"
+      ],
+      "archive_setup": [
+        "UPDATE orders SET status = 'open' WHERE id % 7 = 0 AND status = 'shipped'"
       ],
       "answer_table": true,
       "feature": "a join across two sources",
-      "question": "This project has two sources: student_club, which holds BIRD's student club database, and formula_1, which holds BIRD's Formula 1 database. How many ZIP codes in the student club's zip_code table are in a city where one of the Formula 1 circuits in the USA is located? Match a circuit's location to a ZIP code's city exactly, and count ZIP codes, not cities. Answer with one row holding the number.",
-      "oracle": "SELECT COUNT(*) FROM zip_code WHERE city IN (SELECT location FROM circuits WHERE country = 'USA')",
+      "question": "This project has two sources: shop, the live order database, and archive, a copy of the same database that was taken earlier. They are separate databases. How many orders placed in January 2025 have a different status in shop than in archive? Answer with one row holding the number.",
+      "oracle": "SELECT COUNT(*) FROM orders WHERE order_date >= '2025-01-01' AND order_date < '2025-02-01' AND id % 7 = 0 AND status = 'shipped'",
       "reference": {
         "args": [
           "run",
           "-",
           "--source",
-          "student_club,formula_1"
+          "shop,archive"
         ],
-        "stdin": "export const meta = { name: \"zips-in-f1-cities\", description: \"ZIP codes in the cities of US Formula 1 circuits\", sources: \"many\" };\nexport default async function () {\n  await local.table(\"zips\", source(\"student_club\").sql`SELECT zip_code, city FROM zip_code`);\n  await local.table(\"us_circuits\", source(\"formula_1\").sql`SELECT location FROM circuits WHERE country = 'USA'`);\n  const [r] = await local.sql`SELECT COUNT(*) AS n FROM zips WHERE city IN (SELECT location FROM us_circuits)`;\n  return r.n;\n}\n"
+        "stdin": "export const meta = { name: \"status-changes-january-2025\", description: \"Orders of January 2025 whose status differs between shop and archive\", sources: \"many\" };\nexport default async function () {\n  await local.table(\"live_orders\", source(\"shop\").sql`SELECT id, status FROM orders WHERE order_date >= '2025-01-01' AND order_date < '2025-02-01'`);\n  await local.table(\"archived_orders\", source(\"archive\").sql`SELECT id, status FROM orders WHERE order_date >= '2025-01-01' AND order_date < '2025-02-01'`);\n  const [r] = await local.sql`SELECT COUNT(*) AS n FROM live_orders l JOIN archived_orders a ON a.id = l.id WHERE a.status <> l.status`;\n  return r.n;\n}\n"
       }
     },
     {
@@ -874,14 +877,14 @@
       "kind": "recovery",
       "check": "recover",
       "project": "shop",
-      "family": "misspelled catalog member",
+      "family": "misspelled global",
       "question": "Which tables have a column whose name mentions status?",
       "broken": {
         "args": [
           "run",
           "-"
         ],
-        "stdin": "export const meta = { name: \"status-columns\", description: \"Columns whose name mentions status\" };\nexport default async function () {\n  const hits = await catalog.serch(\"status\");\n  return hits.filter((h) => h.kind === \"column\").map((h) => [h.table, h.column]);\n}\n",
+        "stdin": "export const meta = { name: \"status-columns\", description: \"Columns whose name mentions status\" };\nexport default async function () {\n  const hits = await catlog.search(\"status\");\n  return hits.filter((h) => h.kind === \"column\").map((h) => [h.table, h.column]);\n}\n",
         "expect": "SCRIPT_ERROR"
       },
       "reference": {

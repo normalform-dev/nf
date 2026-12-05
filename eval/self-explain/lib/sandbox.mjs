@@ -110,15 +110,17 @@ export function nfCommand(nfBin) {
 /**
  * The nf tool of one transcript. Calling it with { args, stdin } runs nf once in the project folder and resolves
  * { stdout, stderr, exit }, with exit null when the call ran out of time. An input that is not an argument list,
- * or an argument that names a file outside the folder, is refused without running anything: refused holds why.
+ * an argument that names a file outside the folder, or a command that refuse names (command -> reason) is refused
+ * without running anything: refused holds why.
  */
-export function nfTool({ nfBin, project, env, timeoutMs = CALL_TIMEOUT_MS }) {
+export function nfTool({ nfBin, project, env, timeoutMs = CALL_TIMEOUT_MS, refuse = {} }) {
   const { command, prefix } = nfCommand(nfBin);
   return async function nf(input) {
     const args = input?.args;
     if (!Array.isArray(args) || !args.every((a) => typeof a === "string"))
       return { stdout: "", stderr: "the nf tool takes { args: string[], stdin?: string }", exit: 2, refused: "bad input" };
     if (input.stdin !== undefined && typeof input.stdin !== "string") return { stdout: "", stderr: "stdin must be a string", exit: 2, refused: "bad input" };
+    if (Object.hasOwn(refuse, args[0] ?? "")) return { stdout: "", stderr: `the nf tool does not run nf ${args[0]} here: ${refuse[args[0]]}`, exit: 2, refused: `nf ${args[0]}` };
     const bad = outsideArgs(args, project);
     if (bad.length) return { stdout: "", stderr: `the nf tool works only inside this folder: ${bad.join("; ")}`, exit: 2, refused: bad.join("; ") };
     return new Promise((resolveCall) => {

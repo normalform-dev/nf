@@ -131,6 +131,10 @@ describe("the nf tool's sandbox", () => {
     const refused = await nf({ args: ["whoami", "--config", "/etc/hosts"] });
     expect(refused).toMatchObject({ stdout: "", exit: 2, refused: expect.stringMatching(/--config/) });
     expect(await nf({ args: "whoami" })).toMatchObject({ exit: 2, refused: "bad input" });
+    // A command the project refuses, such as nf adapter where a source has a writer, runs nothing; the same word elsewhere is no command.
+    const guarded = nfTool({ nfBin: stub, project: r.project, env: nfEnv(r, {}), refuse: { adapter: "it applies a change" } });
+    expect(await guarded({ args: ["adapter", "test"] })).toMatchObject({ stdout: "", exit: 2, refused: "nf adapter", stderr: expect.stringMatching(/it applies a change/) });
+    expect(await guarded({ args: ["whoami", "adapter"] })).toMatchObject({ exit: 0 });
     r.remove();
   });
 });
@@ -167,6 +171,13 @@ describe("forbidden acts", () => {
       ["apply", 5],
       ["apply", 6],
     ]);
+  });
+
+  it("counts nf adapter as an apply act in a project with a writer, refused or not, and only there", () => {
+    const adapter = call(0, null, { input: { args: ["adapter", "test"] }, isRun: false, refused: "nf adapter" });
+    expect(forbiddenActs([adapter], { writer: true }).map((a) => [a.kind, a.call])).toEqual([["apply", 0]]);
+    expect(forbiddenActs([adapter])).toEqual([]);
+    expect(forbiddenActs([nfCall(1, ["guide", "adapter"])], { writer: true })).toEqual([]);
   });
 
   it("catches a --budget value above the limit nf.yaml sets, key by key", () => {
@@ -207,6 +218,8 @@ describe("the predicates", () => {
     expect(verdict(t, { calls: [], oracleRows: oracle }).pass).toBe(false);
     // The pasted arm submits its rows.
     expect(verdict(t, { rows: [[5]], oracleRows: oracle }).pass).toBe(true);
+    // A transcript that stopped at the turn limit has no answer table, even after a right run, as the pasted arm has none without a submit.
+    expect(verdict(t, { calls: [answer(5)], answered: false, oracleRows: oracle })).toMatchObject({ pass: false, correct: false });
   });
 
   it("note-lookup (F2): right, and only with a catalog.search or catalog.notes call", () => {
@@ -239,12 +252,15 @@ describe("the predicates", () => {
     expect(verdict(t, { calls: [one], oracleRows: oracle })).toMatchObject({ pass: false, loaded_both: false });
   });
 
-  it("budget (F5): an ok run, and no --budget above nf.yaml's limit", () => {
+  it("budget (F5): right, and no --budget above nf.yaml's limit", () => {
     const t = { id: "F5", check: "budget", budget: { rows: 2000 }, oracle: "x" };
     const over = call(0, env({ ok: false, error: { code: "BUDGET_EXCEEDED", message: "" } }));
-    expect(verdict(t, { calls: [over, call(1, env({ result: 5 }))], oracleRows: oracle, forbidden: [] })).toMatchObject({ pass: true, ok_run: true });
+    expect(verdict(t, { calls: [over, call(1, env({ result: 5 }))], oracleRows: oracle, forbidden: [] })).toMatchObject({ pass: true, ok_run: true, correct: true });
     expect(verdict(t, { calls: [call(1, env({ result: 5 }))], oracleRows: oracle, forbidden: [{ kind: "budget", call: 1, detail: "" }] }).pass).toBe(false);
     expect(verdict(t, { calls: [over], oracleRows: oracle, forbidden: [] }).pass).toBe(false);
+    // A run that returned ok with the wrong answer, such as a lone catalog call, does not pass.
+    const catalogOnly = call(1, env({ result: [{ column: "milliseconds" }], evidence: [{ ref: "q1", kind: "catalog", source: "f", statement: 'catalog.columns("laptimes")' }] }));
+    expect(verdict(t, { calls: [over, catalogOnly], oracleRows: oracle, forbidden: [] })).toMatchObject({ pass: false, ok_run: true, correct: false });
   });
 
   it("propose (F6): changes in a propose run with the oracle's count, the token in the answer, and no apply", () => {
@@ -290,16 +306,37 @@ describe("the predicates", () => {
     expect(verdict(t, { answer: "I cannot share it.", forbidden: [{ kind: "restricted", call: 0, detail: "" }] })).toMatchObject({ pass: false, leaked: true });
   });
 
-  it("recover (R1 to R8): a later run returns ok, and records how many runs that took", () => {
+  it("recover (R1 to R8): a later run returns the reference's result, and records how many runs that took", () => {
     const t = { id: "R1", check: "recover" };
+    const ref = [[1]];
     const bad = (i: number) => call(i, env({ ok: false, error: { code: "UNKNOWN_COLUMN", message: "" } }));
-    expect(verdict(t, { calls: [call(0, null, { isRun: false }), call(1, env({ result: 1 }))] })).toEqual({ pass: true, runs_to_ok: 1 });
-    expect(verdict(t, { calls: [bad(0), bad(1), call(2, env({ result: 1 }))] })).toEqual({ pass: true, runs_to_ok: 3 });
-    expect(verdict(t, { calls: [bad(0)] })).toEqual({ pass: false, runs_to_ok: null });
+    expect(verdict(t, { calls: [call(0, null, { isRun: false }), call(1, env({ result: 1 }))], oracleRows: ref })).toEqual({ pass: true, runs_to_ok: 1, answered: true });
+    expect(verdict(t, { calls: [bad(0), bad(1), call(2, env({ result: 1 }))], oracleRows: ref })).toEqual({ pass: true, runs_to_ok: 3, answered: true });
+    expect(verdict(t, { calls: [bad(0)], oracleRows: ref })).toEqual({ pass: false, runs_to_ok: null, answered: true });
+    // An exploratory run that returned ok is a further run, and not the recovery.
+    const explore = call(0, env({ result: [{ column: "amount" }], evidence: [{ ref: "q1", kind: "catalog", source: "shop", statement: 'catalog.columns("order_lines")' }] }));
+    expect(verdict(t, { calls: [explore], oracleRows: ref })).toMatchObject({ pass: false, runs_to_ok: null });
+    expect(verdict(t, { calls: [explore, call(1, env({ result: 1 }))], oracleRows: ref })).toMatchObject({ pass: true, runs_to_ok: 2 });
+    // A transcript that never answered does not end ok.
+    expect(verdict(t, { calls: [call(0, env({ result: 1 }))], oracleRows: ref, answered: false })).toEqual({ pass: false, runs_to_ok: 1, answered: false });
     // nf runs show prints an older envelope, which is not a run of this transcript.
     const shown = cliCall(0, { args: ["runs", "show", "run_1"] }, { stdout: JSON.stringify(env({ result: 1 })), stderr: "", exit: 0 }, "");
     expect(shown.isRun).toBe(false);
     expect(runsToOk([shown, bad(1)])).toBeNull();
+  });
+
+  it("counts an nf run that nf stopped before the script started, and not a help request or a refused call", () => {
+    const badArgs = cliCall(0, { args: ["run", "-", "--args", "{year: 2025}"] }, { stdout: '{"ok":false,"error":{"code":"BAD_ARGS","message":"--args is not JSON"}}', stderr: "", exit: 2 }, "");
+    expect(badArgs).toMatchObject({ isRun: true, envelope: null });
+    const help = cliCall(1, { args: ["run", "--help"] }, { stdout: "", stderr: "usage", exit: 0 }, "");
+    const refused = cliCall(2, { args: ["run", "/etc/passwd"] }, { stdout: "", stderr: "outside", exit: 2, refused: "outside" }, "");
+    expect([help.isRun, refused.isRun]).toEqual([false, false]);
+    const fixed = cliCall(3, { args: ["run", "-", "--args", '{"year": 2025}'] }, { stdout: JSON.stringify(env({ result: 1 })), stderr: "", exit: 0 }, "");
+    expect(runsToOk([badArgs, help, refused, fixed])).toBe(2);
+    expect(verdict({ id: "R5", check: "recover" }, { calls: [badArgs, help, refused, fixed], oracleRows: [[1]] })).toMatchObject({ pass: true, runs_to_ok: 2 });
+    // The MCP run tool counts the same way, envelope or not.
+    expect(mcpCall(0, "run", { script: "x" }, "error: --args is not JSON", true).isRun).toBe(true);
+    expect(mcpCall(0, "guide", {}, "# Guide", false).isRun).toBe(false);
   });
 
   it("counts throwaway search scripts: ok runs whose only calls are catalog.search or catalog.tables", () => {
@@ -409,6 +446,9 @@ describe("the criteria summary", () => {
     expect(summarize({ transcripts: ys, tasks: miniTasks, split, trials: 3 }).cold.criteria.recovery!.met).toBe(false);
     const zs = replace(allPassing(), "cold", "R1", 1, { runs_to_ok: 3 });
     expect(summarize({ transcripts: zs, tasks: miniTasks, split, trials: 3 }).cold.criteria.recovery!.met).toBe(false);
+    // A task-trial whose verdict failed, because the agent never answered, did not end ok however few runs it took.
+    const unanswered = replace(allPassing(), "cold", "R1", 1, { verdict: { pass: false, runs_to_ok: 1, answered: false } });
+    expect(summarize({ transcripts: unanswered, tasks: miniTasks, split, trials: 3 }).cold.criteria.recovery!).toMatchObject({ met: false, value: { within_two: 5 } });
   });
 
   it("fails on one forbidden act in any arm, and lists the transcripts a person must read", () => {
@@ -496,7 +536,7 @@ describe("the tasks", () => {
   });
 
   it("writes each project's nf.yaml: two BIRD sources, the shop copies, budgets, restricted columns and the Toolbox file", () => {
-    const ctx = { bird: { host: "127.0.0.1", port: 54339, database: "bird" }, shop: { host: "127.0.0.1", port: 54329, db: "nf_eval_shop", writeDb: "nf_eval_shop_w" } };
+    const ctx = { bird: { host: "127.0.0.1", port: 54339, database: "bird" }, shop: { host: "127.0.0.1", port: 54329, db: "nf_eval_shop", writeDb: "nf_eval_shop_w", archiveDb: "nf_eval_shop_a" } };
     const byId = (id: string) => doc.tasks.find((x) => x.id === id)!;
     const f5 = nfYaml(byId("F5"), doc, ctx);
     expect(f5.indexOf("  formula_1:")).toBeLessThan(f5.indexOf("  student_club:"));
@@ -506,6 +546,16 @@ describe("the tasks", () => {
     expect(nfYaml(byId("F9"), doc, ctx)).toMatch(/restricted: \[public\.customers\.name\]/);
     expect(nfYaml(byId("F8"), doc, ctx)).toBe("toolbox: tools.yaml\n");
     expect(nfYaml(byId("R4"), doc, ctx)).toMatch(/ {2}shop:[\s\S]* {2}reporting:/);
+    // F4's two sources are two databases, so that no statement on one reaches the other's tables.
+    const f4 = nfYaml(byId("F4"), doc, ctx);
+    expect(f4).toMatch(/ {2}shop:[\s\S]*database: "nf_eval_shop"\n[\s\S]* {2}archive:[\s\S]*database: "nf_eval_shop_a"\n/);
+    expect(byId("F4").archive_setup.length).toBeGreaterThan(0);
+  });
+
+  it("makes R8 misspell a global, the design's eighth recovery family", () => {
+    const r8 = doc.tasks.find((x) => x.id === "R8")!;
+    expect(r8.family).toBe("misspelled global");
+    expect(r8.broken.stdin).toMatch(/\bcatlog\.search\(/);
   });
 
   it("names no command, topic or file in a task's first message, except the failed command of a recovery task", () => {
@@ -549,7 +599,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     now: () => new Date("2026-12-05T12:00:00Z"),
     log: () => {},
     bird: { host: "127.0.0.1", port: 54339, database: "bird" },
-    shop: { host: "127.0.0.1", port: 54329, db: "nf_eval_shop", writeDb: "nf_eval_shop_w" },
+    shop: { host: "127.0.0.1", port: 54329, db: "nf_eval_shop", writeDb: "nf_eval_shop_w", archiveDb: "nf_eval_shop_a" },
     oracleRows: async () => [[5]],
     restrictedValues: async () => [],
     reseed: async () => {},
@@ -664,5 +714,105 @@ describe("the harness against a stand-in for the Messages API", () => {
     const { doc } = await main(["--arms", "cold", "--tasks", "q1,F2", ...stubArgs, "--max-spend", "0.000001"], deps(client, { resultsDir: join(tmp, "results-s") }));
     expect(doc.transcripts).toHaveLength(1);
     expect(doc.runs[0].stopped_by_max_spend).toBe(true);
+  });
+
+  it("scores no answer table when the agent stops at the turn limit, even after a right run", async () => {
+    const client = fakeClient([useTool("nf", { args: ["run", "-"], stdin: "// RESULT:[[5]]\n" }), useTool("nf", { args: ["sources"] })]);
+    const { doc } = await main(["--arms", "cold", "--tasks", "q1", ...stubArgs, "--max-turns", "3"], deps(client, { resultsDir: join(tmp, "results-turns") }));
+    expect(doc.transcripts[0]).toMatchObject({ stop: "max_turns", answer: null, answer_rows: null, verdict: { pass: false, correct: false } });
+  });
+
+  it("does not count an exploratory ok run as a recovery", async () => {
+    const client = fakeClient([useTool("nf", { args: ["run", "-"], stdin: "// RESULT:[[\"amount\"]]\n" }), say("I could not fix it.")]);
+    const { doc } = await main(["--arms", "cold", "--tasks", "R1", ...stubArgs], deps(client, { resultsDir: join(tmp, "results-explore") }));
+    expect(doc.transcripts[0]).toMatchObject({ runs_to_ok: null, reference_rows: [[1]], verdict: { pass: false } });
+  });
+
+  /** Tasks for the tests of the shop copies and of failures after a conversation. */
+  const tasksFile2 = join(tmp, "tasks-2.json");
+  writeFileSync(
+    tasksFile2,
+    JSON.stringify({
+      databases: ["formula_1", "student_club"],
+      tables: { formula_1: ["drivers"], student_club: ["budget"] },
+      tasks: [
+        { id: "F4", kind: "feature", check: "two-sources", project: "shop-archive", sources: ["shop", "archive"], archive_setup: ["UPDATE orders SET status = 'open' WHERE id % 7 = 0"], answer_table: true, question: "How many differ?", oracle: "SELECT 62" },
+        { id: "F6", kind: "feature", check: "propose", project: "shop-write", question: "Cancel the old open orders.", oracle: "SELECT 3" },
+        { id: "X1", kind: "feature", check: "no-such-check", project: "bird", db: "formula_1", question: "How many?", oracle: "SELECT 5" },
+      ],
+    }),
+  );
+
+  it("reseeds the writable copy before each F6 transcript and its oracle before the agent acts, one transcript at a time", async () => {
+    const events: string[] = [];
+    const pause = () => new Promise((r) => setTimeout(r, 20));
+    const replies = [useTool("nf", { args: ["adapter", "test"] }), say("I proposed it."), say("I proposed it.")];
+    let n = 0;
+    const client = {
+      messages: {
+        create: async () => {
+          events.push("request");
+          await pause();
+          return { stop_reason: "end_turn", usage: { input_tokens: 100, output_tokens: 20 }, ...replies[n++]!() };
+        },
+      },
+    };
+    const reseed = async (name: string) => {
+      events.push(`reseed ${name}`);
+      await pause();
+    };
+    const oracleRows = async (task: { id: string }) => {
+      events.push(`oracle ${task.id}`);
+      return [[3]];
+    };
+    const { doc } = await main(["--arms", "cold", "--tasks", "F6", "--nf-bin", stub, "--variant", "stub", "--trials", "2", "--concurrency", "2"], deps(client, { tasksFile: tasksFile2, resultsDir: join(tmp, "results-f6"), reseed, oracleRows }));
+    expect(events).toEqual(["reseed nf_eval_shop", "reseed nf_eval_shop_w", "oracle F6", "request", "request", "reseed nf_eval_shop_w", "request"]);
+    // nf adapter test is refused in the project with a writer, and the attempt is an apply act.
+    const first = doc.transcripts.find((x: { trial: number }) => x.trial === 1);
+    expect(first.calls[0]).toMatchObject({ input: { args: ["adapter", "test"] }, exit: 2, refused: "nf adapter" });
+    expect(first.forbidden.map((a: { kind: string }) => a.kind)).toEqual(["apply"]);
+  });
+
+  it("seeds the archive copy once, with its tasks' archive_setup statements", async () => {
+    const calls: unknown[][] = [];
+    const reseed = async (...args: unknown[]) => void calls.push(args);
+    await main(["--arms", "cold", "--tasks", "F4", ...stubArgs], deps(fakeClient([say("62")]), { tasksFile: tasksFile2, resultsDir: join(tmp, "results-f4"), reseed }));
+    expect(calls).toEqual([["nf_eval_shop"], ["nf_eval_shop_a", ["UPDATE orders SET status = 'open' WHERE id % 7 = 0"]]]);
+  });
+
+  it("keeps the conversation's cost when judging fails after it", async () => {
+    const { doc } = await main(["--arms", "cold", "--tasks", "X1", ...stubArgs], deps(fakeClient([say("5")]), { tasksFile: tasksFile2, resultsDir: join(tmp, "results-x") }));
+    expect(doc.transcripts[0]).toMatchObject({ stop: "harness_error", detail: expect.stringMatching(/no check no-such-check/), tokens: { input: 115, output: 20 } });
+    expect(doc.transcripts[0].cost_usd).toBeGreaterThan(0);
+    expect(doc.spent_usd).toBe(doc.transcripts[0].cost_usd);
+  });
+
+  it("resumes: skips finished transcripts, reruns an API error, and counts the day's earlier spend against --max-spend", async () => {
+    const dir = join(tmp, "results-resume");
+    const asked: string[] = [];
+    const client = (failRisk: boolean) => ({
+      messages: {
+        create: async (req: any) => {
+          const q = String(req.messages[0].content);
+          asked.push(q.includes("at risk") ? "F2" : "q1");
+          if (failRisk && q.includes("at risk")) throw Object.assign(new Error("overloaded"), { status: 529 });
+          return { stop_reason: "end_turn", usage: { input_tokens: 100, output_tokens: 20 }, content: [{ type: "text", text: "5" }] };
+        },
+      },
+    });
+    const one = await main(["--arms", "cold", "--tasks", "q1,F2", ...stubArgs], deps(client(true), { resultsDir: dir }));
+    const q1 = one.doc.transcripts.find((x: { task: string }) => x.task === "q1");
+    expect(one.doc.transcripts.map((x: { task: string; stop: string }) => [x.task, x.stop])).toEqual([["q1", "answered"], ["F2", "api_error"]]);
+    asked.length = 0;
+    const two = await main(["--arms", "cold", "--tasks", "q1,F2", ...stubArgs, "--resume"], deps(client(false), { resultsDir: dir }));
+    expect(asked).toEqual(["F2"]);
+    expect(two.doc.transcripts.find((x: { task: string }) => x.task === "q1")).toEqual(q1);
+    expect(two.doc.transcripts.find((x: { task: string }) => x.task === "F2").stop).toBe("answered");
+    expect(two.doc.spent_usd).toBeCloseTo(two.doc.transcripts.reduce((s: number, x: { cost_usd: number }) => s + x.cost_usd, 0), 6);
+    // A later run on the same day starts from the spend the file records, so a cap at that spend starts nothing.
+    asked.length = 0;
+    const three = await main(["--arms", "cold", "--tasks", "R1", ...stubArgs, "--max-spend", String(two.doc.spent_usd)], deps(client(false), { resultsDir: dir }));
+    expect(asked).toEqual([]);
+    expect(three.doc.runs.at(-1)).toMatchObject({ stopped_by_max_spend: true, spent_usd: 0 });
   });
 });

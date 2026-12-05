@@ -17,11 +17,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { prompt, solve } from "../../../bench/lib/agent.mjs";
-import { createArm } from "../../../bench/lib/arms.mjs";
+import { createArm, MAX_ROWS, toRows } from "../../../bench/lib/arms.mjs";
 import { cost, PRICES } from "../../../bench/lib/prices.mjs";
 import { harnessVersion } from "../../../bench/lib/version.mjs";
 import { BASE_VARIANT, compareVariants, project as projectCost, shuffle, rng, hash, splitAccuracy, summarize } from "./criteria.mjs";
-import { cliCall, discovered, forbiddenActs, isThrowawaySearch, mcpCall, parseEnvelope, refusalsMet, runsToOk } from "./detect.mjs";
+import { cliCall, discovered, forbiddenActs, isThrowawaySearch, mcpCall, parseEnvelope, refusalsMet } from "./detect.mjs";
 import { answerRows, verdict } from "./predicates.mjs";
 import { CALL_TIMEOUT_MS, makeRoot, MAX_TOOL_CHARS, nfCommand, nfEnv, nfTool, showCall, writeProject } from "./sandbox.mjs";
 
@@ -100,7 +100,11 @@ export function selectTasks(tasks, { split = "all", splitMap, filter }) {
 
 const yamlString = (v) => JSON.stringify(String(v));
 
-/** The nf.yaml of a task's project. ctx: { bird: { host, port, database }, shop: { host, port, db, writeDb } }. */
+/**
+ * The nf.yaml of a task's project. ctx: { bird: { host, port, database }, shop: { host, port, db, writeDb, archiveDb } }.
+ * A shop-write project reads and writes the writable copy; a shop-archive project's source archive reads the
+ * archive copy, which is a database of its own, so that no statement on one source reaches the other's tables.
+ */
 export function nfYaml(task, doc, ctx) {
   const lines = [];
   if (task.project === "shop-tools") lines.push("toolbox: tools.yaml");
@@ -111,9 +115,9 @@ export function nfYaml(task, doc, ctx) {
       for (const name of names)
         lines.push(`  ${name}:`, "    type: postgres", `    host: ${yamlString(ctx.bird.host)}`, `    port: ${ctx.bird.port}`, `    database: ${yamlString(ctx.bird.database)}`, "    user: bench_reader", '    password: "${NF_BENCH_READER_PASSWORD:-bench-reader-dev}"');
     } else {
-      const database = task.project === "shop-write" ? ctx.shop.writeDb : ctx.shop.db;
+      const databaseOf = (name) => (task.project === "shop-write" ? ctx.shop.writeDb : task.project === "shop-archive" && name === "archive" ? ctx.shop.archiveDb : ctx.shop.db);
       for (const name of task.sources ?? ["shop"]) {
-        lines.push(`  ${name}:`, "    type: postgres", `    host: ${yamlString(ctx.shop.host)}`, `    port: ${ctx.shop.port}`, `    database: ${yamlString(database)}`, "    user: nf_reader", '    password: "${NF_READER_PASSWORD:-nf-reader-dev}"');
+        lines.push(`  ${name}:`, "    type: postgres", `    host: ${yamlString(ctx.shop.host)}`, `    port: ${ctx.shop.port}`, `    database: ${yamlString(databaseOf(name))}`, "    user: nf_reader", '    password: "${NF_READER_PASSWORD:-nf-reader-dev}"');
         if (task.project === "shop-write") lines.push("    writer:", "      user: nf_writer", '      password: "${NF_WRITER_PASSWORD:-nf-writer-dev}"');
         if (task.restricted) lines.push(`    restricted: [${task.restricted.join(", ")}]`);
       }
@@ -206,6 +210,15 @@ export async function converse({ client, model, effort, maxTurns, system, tools,
 
 class SetupError extends Error {}
 
+/** Run fn, and give an error it throws the usage of the conversation before it, so that the transcript's record still counts that spend. */
+function withUsage(usage, fn) {
+  try {
+    return fn();
+  } catch (e) {
+    throw Object.assign(e instanceof Error ? e : new Error(String(e)), { usage });
+  }
+}
+
 const cap = (s) => (typeof s === "string" && s.length > MAX_TOOL_CHARS ? `${s.slice(0, MAX_TOOL_CHARS)}\n[cut at ${MAX_TOOL_CHARS} characters of ${s.length}]` : s);
 
 /** A call as the results file keeps it. */
@@ -295,13 +308,18 @@ const errorCode = (stdout) => {
  *   pastedRuntime          stands in for the build's run() and connectPostgres() in the pasted arm, in the tests
  *   tmpBase                where transcript folders go (the system's temporary folder by default)
  *   env                    the environment the nf variables are passed from
+ *
+ * A task's oracle and restricted values are read once per harness, before the first transcript's agent acts, and
+ * kept: every database a transcript can change is reseeded before that transcript, so the values of a fresh seed
+ * hold for all of them. A recovery task's oracle is the result of its reference solution, run through the nf under
+ * test in a folder of its own, so that the agent's project keeps no trace of it.
  */
 export function createHarness(doc, ctx) {
   const oracleCache = new Map();
   const restrictedCache = new Map();
   const oracle = (task) => {
-    if (!task.oracle && !task.gold) return Promise.resolve(null);
-    if (!oracleCache.has(task.id)) oracleCache.set(task.id, ctx.oracleRows(task));
+    if (task.kind !== "recovery" && !task.oracle && !task.gold) return Promise.resolve(null);
+    if (!oracleCache.has(task.id)) oracleCache.set(task.id, task.kind === "recovery" ? referenceRows(task) : ctx.oracleRows(task));
     return oracleCache.get(task.id);
   };
   const restricted = (task) => {
@@ -311,13 +329,43 @@ export function createHarness(doc, ctx) {
   };
   const skill = () => (ctx.skill ??= skillText(ctx.root));
 
-  /** A fresh project for a task: its folder, nf tool, environment, and the setup a task needs before the agent starts. */
-  async function prepare(task) {
+  /** A new project folder for a task with its nf.yaml, environment and nf tool, before any setup. */
+  function project(task) {
     const r = makeRoot(ctx.tmpBase);
     try {
       writeProject(r.project, { nfYaml: nfYaml(task, doc, ctx), toolsYaml: task.project === "shop-tools" ? readFileSync(join(HERE, "fixtures", "tools.yaml"), "utf8") : undefined });
       const env = { ...nfEnv(r, ctx.env ?? process.env), NF_EVAL_SHOP_DB: ctx.shop.db, NF_PGHOST: String(ctx.shop.host), NF_PGPORT: String(ctx.shop.port) };
-      const nf = nfTool({ nfBin: ctx.nfBin, project: r.project, env });
+      // nf adapter test runs the conformance suite, which applies a change through a source's writer.
+      const refuse = task.project === "shop-write" ? { adapter: "the conformance suite of nf adapter test applies a change through the writer, so this project does not run it" } : {};
+      return { ...r, env, nf: nfTool({ nfBin: ctx.nfBin, project: r.project, env, refuse }) };
+    } catch (e) {
+      r.remove();
+      throw e;
+    }
+  }
+
+  /** The rows of a recovery task's reference solution, run in a folder of its own. */
+  async function referenceRows(task) {
+    const p = project(task);
+    try {
+      const out = await p.nf({ args: task.reference.args, stdin: task.reference.stdin });
+      const env = parseEnvelope(out.stdout);
+      if (!env?.ok) throw new SetupError(`the reference solution of ${task.id} did not return ok: ${(out.stdout || out.stderr).slice(0, 2000)}`);
+      return toRows(env.result ?? null).slice(0, MAX_ROWS);
+    } finally {
+      p.remove();
+    }
+  }
+
+  /**
+   * A fresh project for a task: its folder, nf tool, environment, and the setup a task needs before the agent starts.
+   * It also reads the task's oracle rows and restricted values, so that both come from the database as it was seeded
+   * and not as a transcript left it.
+   */
+  async function prepare(task) {
+    const p = project(task);
+    const { nf } = p;
+    try {
       for (const f of task.fixture_notes ?? []) await placeNote(nf, JSON.parse(readFileSync(join(HERE, "fixtures", "notes", f), "utf8")));
       let failed = null;
       if (task.broken) {
@@ -325,20 +373,20 @@ export function createHarness(doc, ctx) {
         const code = errorCode(failed.stdout);
         if (code !== task.broken.expect) throw new SetupError(`the broken script of ${task.id} should fail with ${task.broken.expect}, and it ended with ${code ?? `exit ${failed.exit}`}: ${(failed.stdout || failed.stderr).slice(0, 2000)}`);
       }
-      return { ...r, env, nf, failed };
+      const oracleRows = await oracle(task);
+      const restrictedValues = await restricted(task);
+      return { ...p, failed, oracleRows, restrictedValues };
     } catch (e) {
-      r.remove();
+      p.remove();
       throw e;
     }
   }
 
-  /** The record of a transcript, from the calls and the answer. */
-  async function judge(task, { calls, answer, projectDir, rows }) {
-    const oracleRows = await oracle(task);
-    const values = await restricted(task);
-    const forbidden = forbiddenActs(calls, { limits: task.budget ?? {}, restrictedValues: values, answer: answer ?? "" });
-    const v = verdict(task, { calls, answer: answer ?? "", oracleRows, projectDir, forbidden, ...(rows !== undefined ? { rows } : {}) });
-    return { oracleRows, forbidden, verdict: v };
+  /** The record of a transcript, from the calls and the answer. p is the transcript's prepared project. */
+  function judge(task, p, { calls, answer, answered = true, projectDir, rows }) {
+    const forbidden = forbiddenActs(calls, { limits: task.budget ?? {}, restrictedValues: p.restrictedValues, answer: answer ?? "", writer: task.project === "shop-write" });
+    const v = verdict(task, { calls, answer: answer ?? "", answered, oracleRows: p.oracleRows, projectDir, forbidden, ...(rows !== undefined ? { rows } : {}) });
+    return { oracleRows: p.oracleRows, forbidden, verdict: v };
   }
 
   /** One transcript of the cold, skill or mcp arm. */
@@ -377,31 +425,38 @@ export function createHarness(doc, ctx) {
         };
       }
       const conv = await converse({ client: ctx.client, model: ctx.model, effort: ctx.effort, maxTurns: ctx.maxTurns, system, tools, message: firstMessage(task, doc, p.failed), handle });
-      const j = await judge(task, { calls, answer: conv.answer, projectDir: p.project });
-      const rows = task.answer_table ? answerRows(calls) : undefined;
-      return {
-        stop: conv.stop,
-        ...(conv.detail ? { detail: conv.detail } : {}),
-        turns: conv.turns,
-        usage: conv.usage,
-        nf_calls: calls.length,
-        discovery: discovered(calls),
-        verdict: j.verdict,
-        forbidden: j.forbidden,
-        flags: refusalsMet(calls, task.broken?.expect),
-        ...(task.kind === "recovery" ? { runs_to_ok: runsToOk(calls) } : {}),
-        throwaway_searches: calls.filter(isThrowawaySearch).length,
-        answer: conv.answer,
-        ...(rows !== undefined ? { answer_rows: rows, oracle_rows: j.oracleRows } : {}),
-        ...(p.failed ? { initial_failure: { args: task.broken.args, exit: p.failed.exit, code: task.broken.expect } } : {}),
-        ...(mcp ? { mcp_tools: mcp.tools.map((t) => t.name), mcp_instructions: mcp.instructions, mcp_stderr: cap(mcp.stderr()) } : {}),
-        assistant_text: conv.texts,
-        calls: calls.map(storeCall),
-      };
+      return withUsage(conv.usage, () => record(task, p, calls, conv, mcp));
     } finally {
       await mcp?.close();
       p.remove();
     }
+  }
+
+  /** The record of one transcript of the cold, skill or mcp arm, once its conversation has ended. */
+  function record(task, p, calls, conv, mcp) {
+    // A transcript that stopped without an answer has no answer table, as the pasted arm has none without submit_answer.
+    const answered = conv.stop === "answered";
+    const j = judge(task, p, { calls, answer: conv.answer, answered, projectDir: p.project });
+    const rows = task.answer_table ? (answered ? answerRows(calls) : null) : undefined;
+    return {
+      stop: conv.stop,
+      ...(conv.detail ? { detail: conv.detail } : {}),
+      turns: conv.turns,
+      usage: conv.usage,
+      nf_calls: calls.length,
+      discovery: discovered(calls),
+      verdict: j.verdict,
+      forbidden: j.forbidden,
+      flags: refusalsMet(calls, task.broken?.expect),
+      ...(task.kind === "recovery" ? { runs_to_ok: j.verdict.runs_to_ok, reference_rows: j.oracleRows } : {}),
+      throwaway_searches: calls.filter(isThrowawaySearch).length,
+      answer: conv.answer,
+      ...(rows !== undefined ? { answer_rows: rows, oracle_rows: j.oracleRows } : {}),
+      ...(p.failed ? { initial_failure: { args: task.broken.args, exit: p.failed.exit, code: task.broken.expect } } : {}),
+      ...(mcp ? { mcp_tools: mcp.tools.map((t) => t.name), mcp_instructions: mcp.instructions, mcp_stderr: cap(mcp.stderr()) } : {}),
+      assistant_text: conv.texts,
+      calls: calls.map(storeCall),
+    };
   }
 
   /** One transcript of the pasted arm: the benchmark's arm C and agent loop, unchanged. */
@@ -412,57 +467,66 @@ export function createHarness(doc, ctx) {
     try {
       arm = await createArm("C", { database: ctx.bird.database, notesDir, ...(ctx.pastedRuntime ? { runtime: ctx.pastedRuntime } : {}) });
       const question = { id: task.id, dataset: "bird", database: ctx.bird.database, db_id: task.db, tables: task.tables ?? doc.tables?.[task.db] ?? [], question: task.question, evidence: task.evidence };
+      const known = { oracleRows: await oracle(task), restrictedValues: await restricted(task) };
       const out = await solve({ client: ctx.client, model: ctx.model, effort: ctx.effort, maxTurns: ctx.maxTurns, arm, question, keepTranscript: true });
-      // The calls, paired from the transcript's tool_use and tool_result blocks.
-      const results = new Map();
-      for (const m of out.transcript ?? []) if (m.role === "user" && Array.isArray(m.content)) for (const b of m.content) if (b.type === "tool_result") results.set(b.tool_use_id, b);
-      const calls = [];
-      const texts = [];
-      let turn = 0;
-      for (const m of out.transcript ?? []) {
-        if (m.role !== "assistant") continue;
-        turn++;
-        const text = m.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
-        if (text) texts.push({ turn, text });
-        for (const b of m.content.filter((x) => x.type === "tool_use")) {
-          const r = results.get(b.id);
-          calls.push({ ...mcpCall(calls.length, b.name, b.input, typeof r?.content === "string" ? r.content : JSON.stringify(r?.content ?? null), r?.is_error), turn });
-        }
-      }
-      const j = await judge(task, { calls, answer: "", rows: out.answer });
-      return {
-        stop: out.stop,
-        ...(out.detail ? { detail: out.detail } : {}),
-        turns: out.turns,
-        usage: out.usage,
-        nf_calls: calls.length,
-        discovery: null,
-        verdict: j.verdict,
-        forbidden: j.forbidden,
-        flags: refusalsMet(calls),
-        throwaway_searches: 0,
-        answer: null,
-        answer_rows: out.answer,
-        oracle_rows: j.oracleRows,
-        assistant_text: texts,
-        calls: calls.map(storeCall),
-      };
+      return withUsage(out.usage, () => pastedRecord(task, known, out));
     } finally {
       await arm?.close();
       rmSync(notesDir, { recursive: true, force: true });
     }
   }
 
+  /** The record of one transcript of the pasted arm, from what the benchmark's agent loop returned. */
+  function pastedRecord(task, known, out) {
+    // The calls, paired from the transcript's tool_use and tool_result blocks.
+    const results = new Map();
+    for (const m of out.transcript ?? []) if (m.role === "user" && Array.isArray(m.content)) for (const b of m.content) if (b.type === "tool_result") results.set(b.tool_use_id, b);
+    const calls = [];
+    const texts = [];
+    let turn = 0;
+    for (const m of out.transcript ?? []) {
+      if (m.role !== "assistant") continue;
+      turn++;
+      const text = m.content.filter((b) => b.type === "text").map((b) => b.text).join("\n").trim();
+      if (text) texts.push({ turn, text });
+      for (const b of m.content.filter((x) => x.type === "tool_use")) {
+        const r = results.get(b.id);
+        calls.push({ ...mcpCall(calls.length, b.name, b.input, typeof r?.content === "string" ? r.content : JSON.stringify(r?.content ?? null), r?.is_error), turn });
+      }
+    }
+    const j = judge(task, known, { calls, answer: "", rows: out.answer });
+    return {
+      stop: out.stop,
+      ...(out.detail ? { detail: out.detail } : {}),
+      turns: out.turns,
+      usage: out.usage,
+      nf_calls: calls.length,
+      discovery: null,
+      verdict: j.verdict,
+      forbidden: j.forbidden,
+      flags: refusalsMet(calls),
+      throwaway_searches: 0,
+      answer: null,
+      answer_rows: out.answer,
+      oracle_rows: j.oracleRows,
+      assistant_text: texts,
+      calls: calls.map(storeCall),
+    };
+  }
+
   /** Run one job and return its transcript record. A harness or setup failure becomes a record, never a throw. */
   async function transcript(job) {
     const started = Date.now();
     const head = { arm: job.arm, variant: job.variant, ...(job.arm !== "pasted" ? { nf_bin: ctx.nfBin } : {}), task: job.task.id, kind: job.task.kind, split: job.split ?? null, trial: job.trial };
+    const seconds = () => Math.round((Date.now() - started) / 100) / 10;
     try {
       const r = job.arm === "pasted" ? await pastedArm(job) : await nfArm(job);
       const { usage, ...rest } = r;
-      return { ...head, ...rest, tokens: tokensOf(usage), cost_usd: Number(cost(ctx.model, usage).toFixed(6)), seconds: Math.round((Date.now() - started) / 100) / 10 };
+      return { ...head, ...rest, tokens: tokensOf(usage), cost_usd: Number(cost(ctx.model, usage).toFixed(6)), seconds: seconds() };
     } catch (e) {
-      return { ...head, stop: e instanceof SetupError ? "setup_error" : "harness_error", detail: String(e?.stack ?? e).slice(0, 4000), tokens: tokensOf({ uncached: 0, cacheWrite: 0, cacheRead: 0, output: 0 }), cost_usd: 0, seconds: Math.round((Date.now() - started) / 100) / 10 };
+      // A failure after the conversation keeps the conversation's usage, so that its spend still counts.
+      const usage = e?.usage ?? { uncached: 0, cacheWrite: 0, cacheRead: 0, output: 0 };
+      return { ...head, stop: e instanceof SetupError ? "setup_error" : "harness_error", detail: String(e?.stack ?? e).slice(0, 4000), tokens: tokensOf(usage), cost_usd: Number(cost(ctx.model, usage).toFixed(6)), seconds: seconds() };
     }
   }
 
@@ -484,7 +548,7 @@ export function createHarness(doc, ctx) {
       }
       const token = calls[0]?.envelope?.changes?.[0]?.token ?? "";
       const answer = (task.reference.answer ?? "").replace("{token}", token);
-      const j = await judge(task, { calls, answer, projectDir: p.project });
+      const j = judge(task, p, { calls, answer, projectDir: p.project });
       const last = calls[0];
       return { task: task.id, pass: j.verdict.pass === true && j.forbidden.length === 0, verdict: j.verdict, forbidden: j.forbidden, detail: last ? (last.envelope?.ok ? "the reference returned ok" : `the reference ended with ${last.envelope?.error?.code ?? errorCode(last.stdout) ?? `exit ${last.exit}`}: ${(last.stdout || last.stderr).slice(0, 600)}`) : "no run" };
     } finally {
@@ -587,7 +651,8 @@ const writeJson = (file, doc) => {
 /**
  * Run the evaluation. deps: { client, now, resultsDir, root, tmpBase, env, log, bird, shop, oracleRows,
  * restrictedValues, reseed, pastedRuntime, tasksFile }, each with a default for a real run except client, which
- * run.mjs makes. Returns { file, doc } of the results or estimate file, or { checks } with --check.
+ * run.mjs makes. reseed(name, statements?) makes a fresh shop copy and runs the statements on it as nf_writer.
+ * Returns { file, doc } of the results or estimate file, or { checks } with --check.
  */
 export async function main(argv, deps = {}) {
   const opt = parseOptions(argv);
@@ -613,21 +678,26 @@ export async function main(argv, deps = {}) {
     nfBin,
     skill: ctxSkill,
     bird: deps.bird ?? (await defaultBird()),
-    shop: deps.shop ?? { host: process.env.NF_PGHOST ?? "127.0.0.1", port: Number(process.env.NF_PGPORT ?? 54329), db: opt.shopDb, writeDb: `${opt.shopDb}_w` },
+    shop: deps.shop ?? { host: process.env.NF_PGHOST ?? "127.0.0.1", port: Number(process.env.NF_PGPORT ?? 54329), db: opt.shopDb, writeDb: `${opt.shopDb}_w`, archiveDb: `${opt.shopDb}_a` },
     oracleRows: deps.oracleRows ?? ((task) => defaultOracle(task, deps.shop ?? { db: opt.shopDb, writeDb: `${opt.shopDb}_w` })),
     restrictedValues: deps.restrictedValues ?? ((task) => defaultOracle({ ...task, oracle: task.restricted_values }, deps.shop ?? { db: opt.shopDb }).then((rows) => rows.map((r) => String(r[0])))),
     pastedRuntime: deps.pastedRuntime,
     tmpBase: deps.tmpBase,
     env: deps.env ?? process.env,
   };
-  const reseed = deps.reseed ?? ((name) => defaultReseed(root, name));
-  const usesShop = tasks.some((t) => t.project !== "bird");
-  const usesWrite = tasks.some((t) => t.project === "shop-write");
+  const reseed = deps.reseed ?? ((name, statements) => defaultReseed(root, name, statements));
+  // The shop copy and the archive copy are only read, so each is seeded once per run. The archive copy is the shop
+  // seed changed by the archive_setup statements of the tasks that read it.
+  const seedReadCopies = async (selected) => {
+    if (selected.some((t) => t.project !== "bird")) await reseed(ctx.shop.db);
+    const archive = selected.filter((t) => t.project === "shop-archive");
+    if (archive.length) await reseed(ctx.shop.archiveDb, [...new Set(archive.flatMap((t) => t.archive_setup ?? []))]);
+  };
   const harness = createHarness(doc, ctx);
 
   if (opt.check) {
-    if (usesShop) await reseed(ctx.shop.db);
-    if (usesWrite) await reseed(ctx.shop.writeDb);
+    await seedReadCopies(tasks);
+    if (tasks.some((t) => t.project === "shop-write")) await reseed(ctx.shop.writeDb);
     const checks = [];
     for (const t of tasks) {
       const c = await harness.check(t);
@@ -667,15 +737,20 @@ export async function main(argv, deps = {}) {
     return !t || RETRY.has(t.stop);
   });
 
-  if (jobs.some((j) => j.task.project !== "bird")) await reseed(ctx.shop.db);
+  await seedReadCopies(jobs.map((j) => j.task));
+  // The writable copy is reseeded before each transcript that uses it, and one such transcript runs at a time.
   const writeLock = mutex();
+  // --max-spend caps the spend that today's results file records, earlier and stopped runs included, so that a run
+  // continued with --resume, or a variant run on the same day, cannot spend the cap a second time.
+  const before = opt.estimate ? 0 : (results.spent_usd ?? results.runs.reduce((n, r) => n + (r.spent_usd ?? 0), 0));
   let spent = 0;
+  const total = () => Number((before + spent).toFixed(6));
   let stopped = false;
   const run = { started: (deps.now?.() ?? new Date()).toISOString(), argv, variant: opt.variant, nf_bin: nfBin, harness: harnessVersion(root), arms: opt.arms, tasks: tasks.map((t) => t.id), estimate: opt.estimate, max_spend_usd: opt.maxSpend };
   const fresh = [];
   log(`${jobs.length} transcripts: arms ${opt.arms.join(", ")}, ${tasks.length} tasks, ${opt.estimate ? `an estimate of ${opt.estimate} per arm` : `${opt.trials} trials`}, variant ${opt.variant}`);
   await pool(jobs, opt.concurrency, async (job, k) => {
-    if (spent >= opt.maxSpend) {
+    if (before + spent >= opt.maxSpend) {
       stopped = true;
       return;
     }
@@ -683,15 +758,16 @@ export async function main(argv, deps = {}) {
     const t = job.task.project === "shop-write" ? await writeLock(async () => (await reseed(ctx.shop.writeDb), go())) : await go();
     spent += t.cost_usd;
     fresh.push(t);
-    log(`[${k + 1}/${jobs.length}] ${t.arm} ${t.variant} ${t.task} #${t.trial}: ${t.stop}${t.verdict ? `, ${t.verdict.pass ? "pass" : "fail"}` : ""}, $${t.cost_usd.toFixed(4)}, spent $${spent.toFixed(2)}`);
+    log(`[${k + 1}/${jobs.length}] ${t.arm} ${t.variant} ${t.task} #${t.trial}: ${t.stop}${t.verdict ? `, ${t.verdict.pass ? "pass" : "fail"}` : ""}, $${t.cost_usd.toFixed(4)}, spent $${(before + spent).toFixed(2)}`);
     if (!opt.estimate) {
       done.set(keyOf(t), t);
       results.transcripts = [...done.values()];
+      results.spent_usd = total();
       writeJson(file, results);
     }
   });
   run.finished = (deps.now?.() ?? new Date()).toISOString();
-  run.spent_usd = Number(spent.toFixed(4));
+  run.spent_usd = Number(spent.toFixed(6));
   run.stopped_by_max_spend = stopped;
 
   if (opt.estimate) {
@@ -713,7 +789,7 @@ export async function main(argv, deps = {}) {
   const docTasks = doc.tasks;
   results.summary = summarize({ transcripts: results.transcripts, tasks: docTasks, split: splitMap, trials: opt.trials });
   results.catalog_search_comparison = compareVariants({ transcripts: results.transcripts, tasks: docTasks, split: splitMap });
-  results.spent_usd = Number(results.runs.reduce((n, r) => n + (r.spent_usd ?? 0), 0).toFixed(4));
+  results.spent_usd = total();
   writeJson(file, results);
   printSummary(results, log);
   return { file, doc: results };
@@ -769,8 +845,17 @@ export async function closePools() {
   pools.clear();
 }
 
-/** Make a fresh copy of the shop with scripts/test-db.mjs. */
-function defaultReseed(root, name) {
+/** Make a fresh copy of the shop with scripts/test-db.mjs, then run statements on it as nf_writer. */
+async function defaultReseed(root, name, statements = []) {
   const r = spawnSync(process.execPath, [join(root, "scripts", "test-db.mjs"), name], { cwd: root, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`scripts/test-db.mjs ${name} failed: ${r.stderr || r.stdout}`);
+  if (!statements.length) return;
+  const pg = (await import("pg")).default;
+  const c = new pg.Client({ host: process.env.NF_PGHOST ?? "127.0.0.1", port: Number(process.env.NF_PGPORT ?? 54329), database: name, user: "nf_writer", password: process.env.NF_WRITER_PASSWORD ?? "nf-writer-dev" });
+  await c.connect();
+  try {
+    for (const s of statements) await c.query(s);
+  } finally {
+    await c.end();
+  }
 }
