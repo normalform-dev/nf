@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { readScriptApi } from "../../scripts/gen-surface.js";
+import { GUIDE_BYTES } from "../../src/cli/guide.js";
 import { listRuns } from "../../src/cli/runs.js";
 import { createMcpServer, identityAtStart, type McpOptions, SEARCH_LIMIT } from "../../src/mcp/index.js";
 import { acceptNote } from "../../src/notes/index.js";
@@ -69,10 +71,10 @@ export default async function () {
 `;
 
 describe("the tools of nf mcp", () => {
-  it("lists exactly search, describe and run without named tools or saved scripts", async () => {
+  it("lists exactly search, describe, run and guide without named tools or saved scripts", async () => {
     const c = await connect(base());
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run"]);
+    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide"]);
     const run = tools.find((t) => t.name === "run")!;
     expect(run.inputSchema.required).toEqual(["script"]);
     expect(Object.keys(run.inputSchema.properties!)).toEqual(["script", "args", "mode", "source"]);
@@ -92,16 +94,20 @@ describe("the tools of nf mcp", () => {
     const tb = loadToolbox([fixture], { NF_PGHOST: "127.0.0.1" });
     const c = await connect(base({ toolbox: tb }));
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "revenue-by-region", "my_orders"]);
+    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide", "revenue-by-region", "my_orders"]);
     expect(tools.find((t) => t.name === "revenue-by-region")!.inputSchema).toMatchObject({
       properties: { region: { type: "string" }, year: { type: "integer", minimum: 2000, maximum: 2100 } }, required: ["region", "year"], additionalProperties: false,
     });
+    // A mistyped argument is refused by nf before any run, as JSON with next and see.
+    const bad = await call(c, "revenue-by-region", { region: "Central", year: "2025" });
+    expect(bad.isError).toBe(true);
+    expect(json(bad).error).toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(/^revenue-by-region: year: /), see: "nf guide BAD_ARGS" });
     const orders = tools.find((t) => t.name === "my_orders")!;
     expect(Object.keys(orders.inputSchema.properties!)).toEqual(["status"]);
     expect(orders.description).toMatch(/token of shop-auth/);
     // --toolset limits the named tools.
     const limited = await connect(base({ toolbox: tb, toolset: "customer" }));
-    expect((await limited.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run", "my_orders"]);
+    expect((await limited.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide", "my_orders"]);
   });
 
   it("refuses at start a named tool or saved script whose name is taken, naming both", async () => {
@@ -113,7 +119,7 @@ describe("the tools of nf mcp", () => {
   it("leaves out a saved script that cannot be read, with a warning", async () => {
     const lines: string[] = [];
     const c = await connect(base({ configPath: project({ broken: "/**\n * Broken\n * @param x nosuchtype\n */\nexport default 1;\n" }), progress: (l) => lines.push(l) }));
-    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run"]);
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide"]);
     expect(lines.join("\n")).toMatch(/the saved script broken is left out/);
   });
 });
@@ -138,11 +144,11 @@ export default async function (args) { return { n: (await sql\`SELECT id FROM re
     expect(json(r)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/boom/) } });
   });
 
-  it("refuses apply and tells the caller to apply from the CLI, before any run", async () => {
+  it("refuses apply and says that a person applies the change from the CLI, before any run", async () => {
     const c = await connect(base({ maxMode: "propose" }));
     const r = await call(c, "run", { script: SCRIPT, mode: "apply" });
     expect(r).toMatchObject({ isError: true });
-    expect(r.content[0]!.text).toMatch(/never applies a change\. Apply it from the CLI with nf run --mode apply --approve <token>/);
+    expect(r.content[0]!.text).toMatch(/never applies a change; a person applies it from the CLI with nf run --mode apply --approve <token>/);
     // The refusal is JSON with the code, the next step and the guide topic, as an envelope's error is.
     expect(json(r)).toEqual({ error: { code: "REFUSED", message: expect.stringMatching(/never applies a change/), next: expect.stringMatching(/^Stop and give the person/), see: "nf guide REFUSED" } });
     expect(listRuns(runsDir)).toEqual([]);
@@ -163,13 +169,22 @@ export default async function (args) { return { n: (await sql\`SELECT id FROM re
       [{ script: SCRIPT, mode: "replay" }, /mode replay: use observe or propose/],
       [{ script: "  " }, /the script is empty/],
       [{ script: SCRIPT, source: "nope" }, /there is no source nope. Sources: shop/],
-      [{}, /Input validation error[\s\S]*script/],
-      [{ script: 42 }, /Input validation error/],
+      [{}, /run: script: .*expected string, received undefined/],
+      [{ script: 42 }, /run: script: .*expected string, received number/],
     ] as const) {
       const r = await call(c, "run", args);
       expect(r.isError, JSON.stringify(args)).toBe(true);
       expect(r.content[0]!.text).toMatch(pattern);
     }
+    // Arguments that fail a tool's input schema are refused by nf, not as the SDK's plain text, with next and see.
+    for (const [name, args, path] of [["run", {}, "script"], ["run", { script: 42 }, "script"], ["search", {}, "text"], ["describe", { tables: "orders" }, "tables"]] as const) {
+      const error = json(await call(c, name, args)).error;
+      expect(error, `${name} ${JSON.stringify(args)}`).toMatchObject({ code: "BAD_ARGS", next: expect.stringContaining(name), see: "nf guide BAD_ARGS" });
+      expect(error.message).toMatch(new RegExp(`^${name}: ${path}: `));
+    }
+    const unknown = await call(c, "nosuchtool", {});
+    expect(unknown.isError).toBe(true);
+    expect(json(unknown).error).toMatchObject({ code: "USAGE", message: "there is no tool nosuchtool. Tools: search, describe, run, guide", next: expect.stringContaining("search, describe, run, guide"), see: "nf guide USAGE" });
     expect(json(await call(c, "run", { script: "  " })).error).toMatchObject({ code: "BAD_ARGS", next: expect.any(String), see: "nf guide BAD_ARGS" });
     expect(json(await call(c, "run", { script: SCRIPT, source: "nope" })).error).toMatchObject({ code: "NO_SOURCE", next: "Pick one of these sources: shop.", see: "nf guide NO_SOURCE" });
     expect(listRuns(runsDir)).toEqual([]);
@@ -368,8 +383,31 @@ describe("saved scripts as tools", () => {
     expect(typeof json(r).result).toBe("number");
     const bad = await call(c, "region-customers", { region: 1 });
     expect(bad.isError).toBe(true);
-    expect(bad.content[0]!.text).toMatch(/Input validation error/);
+    expect(json(bad).error).toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(/^region-customers: region: .*expected string/), next: expect.any(String), see: "nf guide BAD_ARGS" });
     expect(listRuns(runsDir)).toHaveLength(1);
+  });
+
+  it("refuses a saved script deleted since the server started as JSON with next and see", async () => {
+    const configPath = project({ "region-customers": SAVED });
+    const c = await connect(base({ configPath }));
+    rmSync(join(configPath, "..", "scripts", "region-customers.ts"));
+    const r = await call(c, "region-customers", { region: "Central" });
+    expect(r.isError).toBe(true);
+    expect(json(r)).toEqual({ error: { code: "USAGE", message: expect.stringMatching(/^no saved script region-customers/), next: expect.any(String), see: "nf guide USAGE" } });
+  });
+
+  it("refuses a call whose handler fails with an error that is not nf's own as INTERNAL, with advice that asks for no run id", async () => {
+    const configPath = project({ "region-customers": SAVED });
+    const c = await connect(base({ configPath }));
+    // The file becomes a folder, so reading it fails with Node's EISDIR before any run starts.
+    const file = join(configPath, "..", "scripts", "region-customers.ts");
+    rmSync(file);
+    mkdirSync(file);
+    const r = await call(c, "region-customers", { region: "Central" });
+    expect(r.isError).toBe(true);
+    expect(json(r)).toEqual({ error: { code: "INTERNAL", message: expect.stringMatching(/EISDIR/), next: expect.stringMatching(/the tool region-customers and the message/), see: "nf guide INTERNAL" } });
+    expect(json(r).error.next).not.toMatch(/run id/);
+    expect(listRuns(runsDir)).toEqual([]);
   });
 });
 
@@ -383,5 +421,61 @@ describe("the identity at start", () => {
     const e = await identityAtStart({ toolbox: tb }, { NF_AUTH_SHOP_AUTH: "not-a-token" }).catch((x) => x);
     expect(e).toMatchObject({ code: "AUTH_REQUIRED", message: expect.stringMatching(/the token for shop-auth was refused/) });
     expect(e.message).not.toContain("not-a-token");
+  });
+});
+
+describe("guide, the instructions and refusals", () => {
+  it("returns the guide for this server's sources, saying it never applies a change", async () => {
+    const c = await connect(base({ configPath: project({ "region-customers": SAVED }) }));
+    const r = await call(c, "guide", {});
+    expect(r.isError).toBeUndefined();
+    const md = r.content[0]!.text;
+    expect(md).toMatch(/^# NormalForm guide/);
+    expect(md).toContain("### shop (the default source)");
+    expect(md).toContain("## Script globals");
+    expect(md).toContain("This server never applies a change");
+    expect(md).toContain("`region-customers`(region: string)");
+    expect(md).toContain('guide with topic "catalog.profile"');
+    expect(Buffer.byteLength(md)).toBeLessThanOrEqual(GUIDE_BYTES);
+    expect(listRuns(runsDir)).toEqual([]);
+  });
+
+  it("returns one topic in full, and refuses an unknown topic as USAGE JSON", async () => {
+    const c = await connect(base());
+    expect((await call(c, "guide", { topic: "catalog.profile" })).content[0]!.text).toMatch(/^## catalog\.profile\n/);
+    expect((await call(c, "guide", { topic: "example revenue" })).content[0]!.text).toMatch(/^## Example revenue/);
+    const r = await call(c, "guide", { topic: "nosuch" });
+    expect(r.isError).toBe(true);
+    expect(json(r)).toEqual({ error: { code: "USAGE", message: expect.stringMatching(/^there is no topic nosuch\. Topics: /), next: expect.any(String), see: "nf guide USAGE" } });
+  });
+
+  it("sends instructions of at most 2,000 characters that say to call guide first", async () => {
+    const c = await connect(base());
+    const instructions = c.getInstructions() ?? "";
+    expect(instructions.length).toBeGreaterThan(0);
+    expect(instructions.length).toBeLessThanOrEqual(2000);
+    expect(instructions).toMatch(/Call guide first/);
+    expect(instructions).toMatch(/Never apply a change/);
+  });
+
+  it("describes run with the skeleton of a script, every global and the guide", async () => {
+    const c = await connect(base());
+    const run = (await c.listTools()).tools.find((t) => t.name === "run")!;
+    for (const g of readScriptApi(readFileSync(join(root, "spec", "script.d.ts"), "utf8")).globals) expect(run.description, g.name).toMatch(new RegExp(`^- ${g.name}\\b`, "m"));
+    expect(run.description).toContain("export default async function (args)");
+    expect(run.description).toContain("Call guide first");
+  });
+
+  it("refuses at start a saved script named guide", async () => {
+    await expect(createMcpServer(base({ configPath: project({ guide: SAVED }) }))).rejects.toMatchObject({ code: "BAD_CONFIG", message: expect.stringMatching(/the saved script guide has the MCP tool name of a fixed tool/) });
+  });
+
+  it("refuses a call before any run as JSON with the code, message, next step and guide topic", async () => {
+    const c = await connect(base());
+    const r = await call(c, "run", { script: "export default async () => 1", mode: "apply" });
+    expect(r.isError).toBe(true);
+    expect(json(r)).toEqual({ error: { code: "REFUSED", message: expect.stringMatching(/never applies a change/), next: expect.any(String), see: "nf guide REFUSED" } });
+    const unknown = json(await call(c, "run", { script: "export default async () => 1", source: "nope" }));
+    expect(unknown.error).toMatchObject({ code: "NO_SOURCE", see: "nf guide NO_SOURCE" });
   });
 });

@@ -42,20 +42,24 @@ describe("nf command line", () => {
     writeFileSync(script, 'export const meta = { name: "s", description: "s" };\nexport default async function () { return 1; }\n');
   }, 120_000);
 
-  /** Run nf in a folder with NF_CONFIG and NF_RUNS_DIR removed from the environment, unless env sets them. Help prints nothing on stdout. */
+  /** Run nf in a folder with NF_CONFIG and NF_RUNS_DIR removed from the environment, unless env sets them. */
   function nf(cwd: string, args: string[], env: Record<string, string> = {}) {
     const base = { ...process.env };
     delete base.NF_CONFIG;
     delete base.NF_RUNS_DIR;
     const r = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", env: { ...base, ...env } });
-    return { exit: r.status, stdout: r.stdout, stderr: r.stderr, doc: r.stdout ? JSON.parse(r.stdout) : undefined };
+    // Help prints text on stdout, which is no JSON document.
+    const doc = r.stdout.trimStart().startsWith("{") ? JSON.parse(r.stdout) : undefined;
+    return { exit: r.status, stdout: r.stdout, stderr: r.stderr, doc };
   }
 
   describe("help", () => {
-    it("lists the --config and --runs-dir defaults in the order the code applies them", () => {
-      const { stderr } = nf(empty, ["help"]);
-      expect(stderr).toContain("--config <file>        nf.yaml (default: $NF_CONFIG; without it the nearest nf.yaml or nf.yml from here up to the\n                         repository root)");
-      expect(stderr).toContain("(default: $NF_RUNS_DIR, then runsDir in the config, then ~/.nf/runs)");
+    it("lists the --config and --runs-dir defaults in the order the code applies them, on stdout", () => {
+      const { stdout, exit } = nf(empty, ["help", "run"]);
+      expect(exit).toBe(0);
+      const text = stdout.replace(/\s+/g, " ");
+      expect(text).toContain("--config <file> The configuration file. (default: $NF_CONFIG, then the nearest nf.yaml or nf.yml from the current folder up to the repository root; env NF_CONFIG)");
+      expect(text).toContain("(default: $NF_RUNS_DIR, then runsDir in nf.yaml, then ~/.nf/runs; env NF_RUNS_DIR)");
     });
 
     it("puts runs under $NF_RUNS_DIR ahead of runsDir in the config", () => {
@@ -75,9 +79,21 @@ describe("nf command line", () => {
         // In a folder with no nf.yaml and no NF_CONFIG, loading a config first would report NO_CONFIG instead.
         const { exit, doc } = nf(empty, args);
         expect(exit).toBe(2);
-        expect(doc).toEqual({ ok: false, error: { code: "USAGE", message: expect.stringContaining("Commands: run, check, catalog, types"), next: expect.any(String), see: "nf guide USAGE" } });
+        expect(doc).toEqual({
+          ok: false,
+          error: { code: "USAGE", message: expect.stringMatching(/Commands: run, check, catalog, types.*Run nf --help\.$/), next: expect.any(String), see: "nf guide USAGE" },
+        });
       });
     }
+
+    it("passes the raise site's own next into the failure document: bare nf points to nf guide, NO_CONFIG gives a minimal nf.yaml", () => {
+      const bare = nf(empty, []);
+      expect(bare.exit).toBe(2);
+      expect(bare.doc.error).toMatchObject({ code: "USAGE", next: expect.stringMatching(/^Run nf guide /), see: "nf guide USAGE" });
+      const none = nf(empty, ["sources"]);
+      expect(none.exit).toBe(2);
+      expect(none.doc.error).toMatchObject({ code: "NO_CONFIG", next: expect.stringContaining("password: ${NF_READER_PASSWORD}"), see: "nf guide NO_CONFIG" });
+    });
   });
 
   describe("NF_CONFIG", () => {

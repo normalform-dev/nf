@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// nf: the Normal Form command line. stdout carries one JSON document and nothing else; progress goes to stderr.
+// nf: the NormalForm command line. stdout carries one JSON document and nothing else; progress goes to stderr. The
+// exceptions are help and nf guide, which print text for agents and people, and nf mcp, which speaks the protocol.
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -19,72 +20,15 @@ import { listRuns, runsDirOf, showRun } from "./runs.js";
 import { listSources } from "./sources.js";
 import { serveStdio } from "../mcp/index.js";
 import { hintOf } from "../runtime/hints.js";
-
-const VERSION = "0.1.0";
-const HELP = `nf ${VERSION}: one script per question, one evidence envelope per run.
-
-Usage:
-  nf run <script.ts | -> [options]   Run a script and print its envelope
-  nf check <script.ts | -> [--args]  Read and check meta and args. Sends nothing
-  nf catalog [table] [--source s]    The catalog of a source, as JSON
-  nf types [--source s] [--out dir] [--scripts dir]
-                                     Write script.d.ts, tables.d.ts and a tsconfig.json into --out (default
-                                     .nf/types beside nf.yaml) that checks the scripts in --scripts (default
-                                     scripts/ beside nf.yaml)
-  nf adapter test [source]           Run the conformance suite against a source that holds the seeded
-                                     shop, print its report and keep it in .nf/conformance/<source>.json
-                                     beside nf.yaml
-  nf sources [--check]               The sources, with type, engine and conformance level; --check signs on to
-                                     each and makes a run's identity check
-  nf runs                            The runs in the runs folder, newest first
-  nf runs show <run id>              The envelope of one run
-  nf scripts                         The saved scripts in scripts/ beside nf.yaml, with their parameters
-  nf scripts save <name> --from-run <run id>
-                                     Save a run's script as scripts/<name>.ts
-  nf run --script <name> [options]   Run a saved script
-  nf notes list [--status s]         The field notes, with their staleness checked against their sources
-  nf notes accept <id> --by <name>   Accept a note, so that later runs see it
-  nf notes reject <id>               Reject a note, so that no run sees it
-  nf notes check                     Check every note's staleness, and mark the stale ones
-  nf mcp [--mode observe|propose]    Serve the sources to an MCP client on stdio, with the tools search, describe
-                                     and run, and one tool per named tool and saved script. Takes --config,
-                                     --tools-file, --toolset, --budget, --runs-dir, --no-journal, --sql-commenter and
-                                     --quiet; tokens come from NF_AUTH_<SERVICE>, not --auth. --mode is the highest mode
-                                     the run tool allows (default observe); apply stays on the CLI. Without --config
-                                     or NF_CONFIG it reads nf.yaml only in the folder it starts in, not its parents
-
-Options of run:
-  --config <file>        nf.yaml (default: $NF_CONFIG; without it the nearest nf.yaml or nf.yml from here up to the
-                         repository root)
-  --source <a,b>         Sources to configure; the first is the default (default: the first in the config)
-  --args <json|@file>    Arguments, checked against meta.args
-  --mode <mode>          observe (default), propose or apply
-  --approve <t1,t2>      Approved change tokens (apply mode)
-  --budget <k=v,...>     Set limits (only lower than nf.yaml sets): statements, rows, seconds, estimatedRows, resultBytes,
-                         artifactBytes. Seconds may be fractional; the others are whole numbers
-  --resume <run id>      Answer unchanged calls from an earlier run's journal
-  --replay <run id>      Send nothing: answer every call from an earlier run's journal
-  --runs-dir <dir>       Where run folders are kept (default: $NF_RUNS_DIR, then runsDir in the config, then ~/.nf/runs)
-  --no-journal           Keep no run folder
-  --script <name>        Run the saved script scripts/<name>.ts beside nf.yaml, in place of a script file
-  --sql-commenter        Add /*nf_run='<id>',nf_ref='<ref>'*/ to each statement sent (also traceTags: true in nf.yaml)
-  --quiet                No progress on stderr
-  --compact              Print the JSON document on one line, whatever the command and even on failure
-  --tools-file <file>    An MCP Toolbox tools.yaml whose sources and tools the run may use (repeatable).
-                         When no nf.yaml or nf.yml is found, the files are the whole configuration
-  --toolset <name>       Offer the script only the named tools of this Toolbox toolset
-  --auth <service>=<file> A token for a Toolbox authService, read from the file (repeatable)
-
-Exit codes: 0 returned, 1 script failed, 2 usage, 3 query failed, 4 refused, 5 sign-on, 6 budget spent, 7 approval.
-nf adapter test exits 0 when the source reaches the level its card states, and 1 when it reaches a lower one.`;
+import { guideCommand } from "./guide.js";
+import { BUDGET_KEYS, commandHelp, formOf, formOptions, type OptionValues, optionsOf, parseOptionsOf, TOP_COMMANDS, topHelp, VERSION } from "./options.js";
 
 // --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
 const COMPACT = process.argv.slice(2).includes("--compact");
 const out = (doc: unknown) => process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
 const err = (line: string) => process.stderr.write(line + "\n");
 
-const COMMANDS = ["run", "check", "catalog", "types", "adapter", "sources", "runs", "scripts", "notes", "mcp"];
-const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${COMMANDS.join(", ")}`);
+const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${TOP_COMMANDS.join(", ")}`);
 
 function readScript(file: string | undefined): { text: string; path: string } {
   if (!file) throw new UsageError("give a script file, or - for stdin");
@@ -113,11 +57,6 @@ function parseJsonArg(v: string | undefined): unknown {
   }
 }
 
-/** The options nf mcp takes. It refuses the others, such as --source and --auth, rather than ignore them. */
-const MCP_OPTIONS = new Set(["config", "mode", "budget", "runs-dir", "no-journal", "quiet", "compact", "sql-commenter", "tools-file", "toolset"]);
-
-const BUDGET_KEYS = ["statements", "rows", "seconds", "estimatedRows", "resultBytes", "artifactBytes"];
-
 function parseBudget(v: string | undefined, base?: Record<string, number>): Partial<Limits> {
   const b: Record<string, number> = { ...(base ?? {}) };
   if (v === undefined) return b;
@@ -129,7 +68,7 @@ function parseBudget(v: string | undefined, base?: Record<string, number>): Part
     // reports their limits as integers. A plain decimal pattern also refuses an empty value, which Number() reads as 0.
     const pattern = k === "seconds" ? /^\d+(\.\d+)?$/ : /^\d+$/;
     const num = Number(n);
-    if (eq < 0 || !BUDGET_KEYS.includes(k) || !pattern.test(n) || !Number.isFinite(num))
+    if (eq < 0 || !(BUDGET_KEYS as readonly string[]).includes(k) || !pattern.test(n) || !Number.isFinite(num))
       throw new UsageError(`--budget ${kv}: use key=value with a key of ${BUDGET_KEYS.join(", ")}, and a whole number of 0 or more (seconds may be fractional)`);
     b[k] = base?.[k] !== undefined ? Math.min(base[k]!, num) : num;
   }
@@ -170,42 +109,67 @@ function parseAuth(items: string[]): Record<string, string> {
   return identity;
 }
 
+/** The text of a refused option, with the options the command takes. */
+function unknownOption(cmd: string, e: Error & { code?: string }): UsageError {
+  const flag = /'(-[^' ]*)/.exec(e.message)?.[1];
+  if (e.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION" || !flag) return new UsageError(e.message);
+  if (cmd === "mcp" && flag === "--auth") return new UsageError("nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>");
+  if (cmd === "mcp" && flag === "--source") return new UsageError("nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument");
+  return new UsageError(`nf ${cmd} takes no ${flag}. It takes --${optionsOf(cmd).map((o) => o.name).join(", --")}`);
+}
+
+/** Help prints text on stdout and exits 0, so that an agent whose shell tool keeps only stdout reads it. */
+function help(text: string): number {
+  process.stdout.write(text + "\n");
+  return EXIT.ok;
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
-  if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
-    err(HELP);
+  if (!cmd) {
+    err(topHelp());
     // stdout carries one JSON document even here, so a caller that reads only stdout still sees why nf failed.
-    if (!cmd) throw new UsageError(`give a command: ${COMMANDS.join(", ")}`);
-    return EXIT.ok;
+    throw new UsageError(
+      `give a command: ${TOP_COMMANDS.join(", ")}`,
+      "USAGE",
+      "Run nf guide to see your sources and everything a script can use, or nf --help for the commands.",
+    );
+  }
+  if (cmd === "--help" || cmd === "-h") return help(topHelp());
+  if (cmd === "help") {
+    // nf help --help and nf help -h ask for the help of help itself.
+    const topic = rest.map((a) => (a === "--help" || a === "-h" ? "help" : a)).join(" ");
+    if (!topic) return help(topHelp());
+    if (TOP_COMMANDS.includes(topic) || topic === "help") return help(commandHelp(topic));
+    throw unknownCommand(topic);
   }
   if (cmd === "--version" || cmd === "-v") {
     out({ version: VERSION });
     return EXIT.ok;
   }
   // The command comes first. Anything else, an option included, is refused here, before a config is looked for.
-  if (!COMMANDS.includes(cmd)) throw unknownCommand(cmd);
+  if (!TOP_COMMANDS.includes(cmd)) throw unknownCommand(cmd);
+  // --help anywhere after the command prints its help, even when the rest of the line would not parse.
+  const wantsHelp = rest.some((a) => a === "--help" || a === "-h");
   // parseArgs throws a plain error for an unknown option or a missing value; that is a usage error, not a script failure.
   let parsed;
   try {
-    parsed = parseArgs({
-      args: rest,
-      allowPositionals: true,
-      options: {
-        config: { type: "string" }, source: { type: "string" }, args: { type: "string" }, mode: { type: "string" },
-        approve: { type: "string" }, budget: { type: "string" }, resume: { type: "string" }, replay: { type: "string" },
-        "runs-dir": { type: "string" }, "no-journal": { type: "boolean" }, quiet: { type: "boolean" }, compact: { type: "boolean" },
-        out: { type: "string" }, schema: { type: "string" }, scripts: { type: "string" }, status: { type: "string" }, by: { type: "string" },
-        check: { type: "boolean" },
-        script: { type: "string" },
-        "sql-commenter": { type: "boolean" },
-        "from-run": { type: "string" },
-        "tools-file": { type: "string", multiple: true }, toolset: { type: "string" }, auth: { type: "string", multiple: true },
-      },
-    });
+    parsed = parseArgs({ args: rest, allowPositionals: true, options: parseOptionsOf(cmd) });
   } catch (e) {
-    throw new UsageError((e as Error).message);
+    if (wantsHelp) return help(commandHelp(cmd));
+    throw unknownOption(cmd, e as Error);
   }
-  const { values, positionals } = parsed;
+  if (parsed.values.help) return help(commandHelp(cmd));
+  const { positionals } = parsed;
+  const values = parsed.values as OptionValues;
+  // The parse takes the options of every form of the command, so an option of a sibling form, such as --by on
+  // notes reject, is refused here, before a config is looked for.
+  const form = formOf(cmd, positionals);
+  if (form) {
+    const takes = formOptions(form).map((o) => o.name);
+    const extra = Object.keys(values).find((k) => !takes.includes(k));
+    if (extra) throw new UsageError(`nf ${form} takes no --${extra}. It takes --${takes.join(", --")}`);
+  }
 
   if (cmd === "check") {
     const script = readScript(positionals[0]);
@@ -238,12 +202,18 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
 
-  // nf mcp refuses an option it does not use before a config is looked for, as an unknown option is refused.
-  if (cmd === "mcp") {
-    const unused = Object.keys(values).filter((k) => !MCP_OPTIONS.has(k));
-    if (unused.includes("auth")) throw new UsageError("nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>");
-    if (unused.includes("source")) throw new UsageError("nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument");
-    if (unused.length) throw new UsageError(`nf mcp takes no --${unused[0]}. It takes --${[...MCP_OPTIONS].join(", --")}`);
+  if (cmd === "guide") {
+    process.stdout.write(
+      await guideCommand({
+        topic: positionals,
+        all: values.all === true,
+        offline: values.offline === true,
+        ...(values.source !== undefined ? { source: values.source } : {}),
+        ...(values.config !== undefined ? { config: values.config } : {}),
+        toolsFiles: values["tools-file"] ?? [],
+      }),
+    );
+    return EXIT.ok;
   }
 
   // nf mcp reads nf.yaml from the folder it starts in and no further, because the MCP client chooses that folder.
@@ -368,8 +338,8 @@ async function main(argv: string[]): Promise<number> {
     };
     if ((sub === "list" || sub === "check") && !id) {
       const status = values.status;
-      if (status !== undefined && (sub !== "list" || !STATUSES.includes(status as NoteStatus)))
-        throw new UsageError(sub === "list" ? `--status ${status}: use ${STATUSES.join(", ")}` : "nf notes check takes no --status");
+      // nf notes check takes no --status: the check of each form's options refused it already.
+      if (status !== undefined && !STATUSES.includes(status as NoteStatus)) throw new UsageError(`--status ${status}: use ${STATUSES.join(", ")}`);
       const r = await checkNotes(dir, configured, connect);
       if (sub === "list") {
         out({ notes: r.notes.filter((n) => status === undefined || n.status === status), invalid: r.invalid, unchecked: r.unchecked });
@@ -458,6 +428,9 @@ async function main(argv: string[]): Promise<number> {
   throw unknownCommand(cmd);
 }
 
+/** The command whose help a USAGE failure points to: the command nf was given, when it is one. */
+const helpFor = (argv: string[]) => (argv[0] && TOP_COMMANDS.includes(argv[0]) ? `nf ${argv[0]} --help` : "nf --help");
+
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (e) => {
@@ -465,13 +438,16 @@ main(process.argv.slice(2)).then(
     // ENOENT, is a fault in nf and is reported as INTERNAL, so that every code a caller sees is in the reference.
     let code = "INTERNAL";
     let exit: number = EXIT.script;
-    if (e instanceof UsageError) [code, exit] = [e.code, exitOf(e.code)];
-    else if (e instanceof SignOnError) [code, exit] = [e.code, EXIT.signOn];
+    // The raise site's own next, which only nf's own errors carry; the code's entry in hints.ts is the default.
+    let own: string | undefined;
+    if (e instanceof UsageError) [code, exit, own] = [e.code, exitOf(e.code), e.next];
+    else if (e instanceof SignOnError) [code, exit, own] = [e.code, EXIT.signOn, e.next];
     else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
-    else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.script];
-    const message = (e as Error).message;
-    // A raise site may carry its own advice in next; otherwise the code's entry gives it.
-    const { next, see } = hintOf(code, (e as { next?: unknown }).next as string | undefined);
+    else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit, own] = [e.code, STOP_EXIT[e.code] ?? EXIT.script, e.next];
+    let message = (e as Error).message;
+    // Every USAGE message ends by naming the help that lists what the command takes.
+    if (code === "USAGE") message = `${message.replace(/[.\s]+$/, "")}. Run ${helpFor(process.argv.slice(2))}.`;
+    const { next, see } = hintOf(code, own);
     // stdout of nf mcp carries only the protocol, so its failures go to stderr.
     if (process.argv[2] === "mcp") {
       err(`nf mcp: ${code}: ${message}`);

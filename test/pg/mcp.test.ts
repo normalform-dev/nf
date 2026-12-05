@@ -79,7 +79,7 @@ describe("nf mcp with its three tools", () => {
 
   it("runs the revenue question through search, describe and run, and gets the oracle's figures", async () => {
     const { client, stderr } = await start(["--config", join(dir, "nf.yaml")], { NF_RUNS_DIR: runsDir }, dir);
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run"]);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide"]);
 
     const found = await call(client, "search", { text: "region" });
     expect(found.isError, found.content[0]!.text).toBeUndefined();
@@ -151,7 +151,7 @@ describe("nf mcp with the fixture tools.yaml", () => {
   it("offers each named tool as an MCP tool, and fills the claim parameter from NF_AUTH_SHOP_AUTH", async () => {
     const { client, stderr } = await start(["--tools-file", fixture], { NF_TEST_AUTH_SERVER: base, NF_AUTH_SHOP_AUTH: token, NF_RUNS_DIR: runsDir }, cwd);
     const { tools } = await client.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "revenue-by-region", "my_orders"]);
+    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide", "revenue-by-region", "my_orders"]);
     expect(Object.keys(tools.find((t) => t.name === "my_orders")!.inputSchema.properties!)).toEqual(["status"]);
     expect(stderr()).toMatch(/verified the tokens of shop-auth/);
 

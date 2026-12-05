@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Adapter } from "../../spec/adapter.js";
 import { DbError, SignOnError, UsageError } from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
 import { checkContract } from "../runtime/run.js";
 import { type Config, resolveSource } from "./config.js";
 import { type ConnectorAdapter, conformancePath, connectSource, levelOf, locate } from "./connector.js";
@@ -30,8 +31,8 @@ export interface SourceCheck {
   identity?: { user: string; safe: boolean; can_write: boolean; reasons: string[] };
   /** What a run on this source would warn about, such as a reading identity that may write and is accepted. */
   warnings?: string[];
-  /** Present when the sign-on or the identity check failed. */
-  error?: { code: string; message: string };
+  /** Present when the sign-on or the identity check failed, with what to do next and the guide topic, as every error nf reports carries. */
+  error?: { code: string; message: string; next: string; see: string };
 }
 
 export interface ListedSource {
@@ -106,7 +107,7 @@ function provenWithoutConnecting(entry: SourceEntry, dir: string, report: Report
  * Sign on to a source and make the identity check of run.ts (before its script starts): the contract version, an
  * identity that can bypass read-only mode, and a reading identity that may write. The adapter is always closed.
  */
-async function check(entry: SourceEntry): Promise<{ check: SourceCheck; adapter?: Adapter }> {
+async function check(entry: SourceEntry, inspect?: (adapter: Adapter) => void): Promise<{ check: SourceCheck; adapter?: Adapter }> {
   let adapter: Adapter | undefined;
   try {
     adapter = await entry.connect();
@@ -120,20 +121,26 @@ async function check(entry: SourceEntry): Promise<{ check: SourceCheck; adapter?
     if (id.canWrite && !entry.allowWritableReader)
       throw new SignOnError(entry.name, `source ${entry.name}: the reading identity ${id.user} may write (${id.reasons.join(", ") || "it holds a write privilege"}). Sign on as a read-only role, or set allowWritableReader for this source to rely on the engine's read-only session alone`, "IDENTITY_MAY_WRITE");
     if (id.canWrite) warnings.push(`source ${entry.name}: the reading identity ${id.user} may write; only the engine's read-only ${adapter.card.features.readOnly} guards the read path`);
+    inspect?.(adapter);
     return { check: { ok: true, identity, warnings }, adapter };
   } catch (e) {
     const code = e instanceof UsageError || e instanceof SignOnError ? e.code : e instanceof DbError ? "SIGN_ON_FAILED" : "INTERNAL";
     const identity = adapter ? { identity: { user: adapter.identity.user, safe: adapter.identity.safe, can_write: adapter.identity.canWrite, reasons: adapter.identity.reasons } } : {};
-    return { check: { ok: false, ...identity, error: { code, message: (e as Error).message } }, ...(adapter ? { adapter } : {}) };
+    // The raise site's own next wins over the code's entry in hints.ts, as in the CLI's failure document.
+    const own = e instanceof UsageError || e instanceof SignOnError ? e.next : undefined;
+    return { check: { ok: false, ...identity, error: { code, message: (e as Error).message, ...hintOf(code, own) } }, ...(adapter ? { adapter } : {}) };
   } finally {
     await adapter?.close().catch(() => {});
   }
 }
 
-/** List the sources, and with check, sign on to each in turn. One source that fails does not hide the others. */
-export async function listSources(cfg: Config, opts: { check?: boolean; entries?: SourceEntry[] } = {}): Promise<ListedSource[]> {
+/**
+ * List the sources, and with check, sign on to each in turn. One source that fails does not hide the others.
+ * inspect sees each adapter that passed the check, before it is closed; nf guide renders the fragments with it.
+ */
+export async function listSources(cfg: Pick<Config, "path">, opts: { check?: boolean; entries?: SourceEntry[]; inspect?: (name: string, adapter: Adapter) => void } = {}): Promise<ListedSource[]> {
   const dir = dirname(cfg.path);
-  const entries = opts.entries ?? [...configSources(cfg), ...toolboxSources(cfg)];
+  const entries = opts.entries ?? [...configSources(cfg as Config), ...toolboxSources(cfg as Config)];
   const out: ListedSource[] = [];
   for (const entry of entries) {
     const report = readReport(dir, entry.name);
@@ -146,7 +153,7 @@ export async function listSources(cfg: Config, opts: { check?: boolean; entries?
       conformance: provenWithoutConnecting(entry, dir, report),
     };
     if (opts.check) {
-      const { check: result, adapter } = await check(entry);
+      const { check: result, adapter } = await check(entry, opts.inspect && ((a) => opts.inspect!(entry.name, a)));
       if (adapter?.card) {
         row.engine = adapter.card.engine;
         row.level = adapter.card.level;

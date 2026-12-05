@@ -86,7 +86,7 @@ describe("--auth with a service named like a member of Object.prototype", () => 
   for (const name of PROTO)
     it(`takes ${name} as a service given once`, () => expect(nf(`${name}=token.txt`).message).toMatch(/need an MCP Toolbox file/));
   it("still refuses a service given twice", () => {
-    expect(nf("toString=token.txt", "toString=token.txt").message).toBe("--auth: toString is given twice");
-    expect(nf("google=token.txt", "google=token.txt").message).toBe("--auth: google is given twice");
+    expect(nf("toString=token.txt", "toString=token.txt").message).toBe("--auth: toString is given twice. Run nf run --help.");
+    expect(nf("google=token.txt", "google=token.txt").message).toBe("--auth: google is given twice. Run nf run --help.");
   });
 });

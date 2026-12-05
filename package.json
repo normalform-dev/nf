@@ -22,7 +22,8 @@
     "dist",
     "spec",
     "examples/scripts",
-    "examples/recover"
+    "examples/recover",
+    "skills"
   ],
   "engines": {
     "node": ">=22.18"
@@ -30,6 +31,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
+    "gen": "node scripts/gen-surface.ts",
     "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts",
     "test:mapepire": "vitest run test/mapepire --no-file-parallelism",
     "test:pg": "vitest run test/pg --no-file-parallelism",
