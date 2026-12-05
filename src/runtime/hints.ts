@@ -200,14 +200,14 @@ export const CODE_DOCS = {
     next: "Pass arguments that match meta.args, or fix the call's options or parameters as the message says.",
   },
   BAD_CONFIG: {
-    meaning: "nf.yaml or a file it names is invalid.",
+    meaning: "nf.yaml or a file it names is invalid, or a variable it reads is unset or empty and has no default.",
     owner: "operator",
-    next: `${STOP} nf.yaml needs fixing, which a script cannot do.`,
+    next: `${STOP} nf.yaml, a file it names or an environment variable it reads needs fixing, which a script cannot do.`,
   },
   NO_CONFIG: {
     meaning: "nf cannot find nf.yaml.",
     owner: "operator",
-    next: `${STOP} nf needs an nf.yaml in the current folder or a folder above it, up to the repository root, or one named with --config.`,
+    next: `${STOP} nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root. The search for the root stops below the home folder, so outside a repository, and under the home folder outside a repository of its own, nf reads only the current folder, and it reads the home folder only when it starts there. nf mcp reads nf.yaml or nf.yml only in the folder it starts in.`,
   },
   NO_SOURCE: {
     meaning: "nf.yaml does not have the source asked for.",

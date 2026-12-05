@@ -71,7 +71,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "types",
     usage: "nf types [--source s] [--schema s] [--out dir] [--scripts dir]",
     summary:
-      "Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder. Each field of a table's interface is named as the key the column has in a row, which on Db2 for i is `order_date` for the column `ORDER_DATE`",
+      "Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder. Each field of a table's interface is named as the key the column has in a row, which on Db2 for i is `order_date` for the column `ORDER_DATE`. The comments give each table's kind, row estimate, keys and accepted field notes, and each column's native type, how its value arrives, whether it may be null and its accepted notes, or `restricted: arrives as a keyed token` for a column the source lists under `restricted`",
     prints: '`{"ok": true, "wrote": [<three paths>]}`',
     example: "nf types --out .nf/types",
   },

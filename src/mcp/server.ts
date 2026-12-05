@@ -5,7 +5,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod";
-import type { Adapter, CatalogColumn, CatalogTable } from "../../spec/adapter.js";
+import type { Adapter, CatalogColumn, CatalogKey, CatalogTable } from "../../spec/adapter.js";
 import { guideText, type GuideInput, SKELETON } from "../cli/guide.js";
 import { surface } from "../cli/surface.js";
 import { tablesDts } from "../cli/typesgen.js";
@@ -84,7 +84,7 @@ export default async function (args) {
 }
 `;
 
-// The script describe runs for row types: the catalog of the tables asked for, or of every table.
+// The script describe runs for row types: the catalog of the tables asked for, or of every table, with their keys.
 const DESCRIBE_TABLES_SCRIPT = `export const meta = { name: "mcp-types", description: "Reads the catalog of tables for their row types" };
 export default async function (args) {
   const all = await catalog.tables();
@@ -93,8 +93,13 @@ export default async function (args) {
   const missing = (args.tables || []).filter((w) => !all.some((t) => same(w, t)));
   if (missing.length) throw new Error("no table " + missing.join(", ") + " in this source. catalog.tables lists " + all.length + " tables");
   const columns = {};
-  for (const t of tables) columns[t.schema + "." + t.name] = await catalog.columns(t.schema + "." + t.name);
-  return { tables, columns };
+  const keys = {};
+  for (const t of tables) {
+    const q = t.schema + "." + t.name;
+    columns[q] = await catalog.columns(q);
+    keys[q] = await catalog.keys(q);
+  }
+  return { tables, columns, keys };
 }
 `;
 
@@ -224,7 +229,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   server.registerTool(
     "describe",
     {
-      description: "Without a statement: the TypeScript row type of each table in a source's default schema (or of the tables named), as nf types writes it, with each column's native type and whether it may be null. With a statement: the columns it would return, from the engine's own parser, without running it.",
+      description: "Without a statement: the TypeScript row type of each table in a source's default schema (or of the tables named), as nf types writes it, with each table's keys and accepted field notes, and each column's native type, whether it may be null and whether it is restricted. With a statement: the columns it would return, from the engine's own parser, without running it.",
       inputSchema: {
         source: z.string().optional().describe(`The source. Default: ${names[0]}. Sources: ${names.join(", ")}`),
         tables: z.array(z.string()).optional().describe("Only these tables, by name or as schema.name"),
@@ -251,11 +256,12 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
         sources: { [name]: { ...spec, connect: async () => (adapter = await spec.connect()) } },
       });
       if (out.exit !== EXIT.ok || !adapter) return envelopeResult(out);
-      const r = out.envelope.result as { tables: CatalogTable[]; columns: Record<string, CatalogColumn[]> };
+      const r = out.envelope.result as { tables: CatalogTable[]; columns: Record<string, CatalogColumn[]>; keys: Record<string, CatalogKey[]> };
       const fromRun = Object.assign(Object.create(adapter) as Adapter, {
-        catalog: { tables: async () => r.tables, columns: async (q: string) => r.columns[q] ?? [] },
+        catalog: { tables: async () => r.tables, columns: async (q: string) => r.columns[q] ?? [], keys: async (q: string) => r.keys[q] ?? [] },
       });
-      return text(await tablesDts(fromRun));
+      // The same notes and restricted columns that nf types reads from nf.yaml.
+      return text(await tablesDts(fromRun, undefined, { notesDir: o.notesDir ?? null, ...(spec.restricted ? { restricted: spec.restricted } : {}) }));
     },
   );
 

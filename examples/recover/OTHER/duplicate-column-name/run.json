@@ -1,0 +1,3 @@
+{
+  "cause": "The statement returns two columns named order_date, and a row cannot hold two values under one name."
+}

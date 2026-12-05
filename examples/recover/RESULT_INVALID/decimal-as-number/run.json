@@ -1,0 +1,3 @@
+{
+  "cause": "meta.returns declares the revenue a number, and an exact decimal arrives as a string."
+}

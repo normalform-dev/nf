@@ -10,7 +10,7 @@ This page lists every command, option, setting, limit and code of `nf` 0.1.0. Fo
 | `nf run <script.ts \| -> [options]`, `nf run --script <name> [options]` | Runs a script and prints its envelope. Use `-` to read the script from stdin. With `--script <name>` it runs the [saved script](#saved-scripts) `scripts/<name>.ts` beside `nf.yaml` instead, with its arguments checked against its `@param` lines as well as `meta.args` | The [envelope](#the-envelope) |
 | `nf check <script.ts \| -> [--args <json \| @file>]` | Reads the script's `meta`, and checks `--args` against `meta.args`. It connects to nothing. It reads no `nf.yaml`, so a script that reads a named tool at module scope needs that tool's file passed with `--tools-file` | `{"ok": true, "script": <path>, "meta": {...}}` |
 | `nf catalog [table] [--source s] [--schema s]` | Signs on to one source and reads its catalog. With a table, it reads the columns and keys of that table instead. Write the table as `schema.table` to name a schema; `--schema` does not apply then | `source`, `card`, `identity`, `schemas`, and the `tables` of one schema; with a table, `source`, `columns` and `keys` |
-| `nf types [--source s] [--schema s] [--out dir] [--scripts dir]` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder. Each field of a table's interface is named as the key the column has in a row, which on Db2 for i is `order_date` for the column `ORDER_DATE` | `{"ok": true, "wrote": [<three paths>]}` |
+| `nf types [--source s] [--schema s] [--out dir] [--scripts dir]` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder. Each field of a table's interface is named as the key the column has in a row, which on Db2 for i is `order_date` for the column `ORDER_DATE`. The comments give each table's kind, row estimate, keys and accepted field notes, and each column's native type, how its value arrives, whether it may be null and its accepted notes, or `restricted: arrives as a keyed token` for a column the source lists under `restricted` | `{"ok": true, "wrote": [<three paths>]}` |
 | `nf adapter test [source]` | Runs the [conformance suite](#the-conformance-suite) against one source, which must hold the seeded shop, and keeps its report in `.nf/conformance/<source>.json` beside `nf.yaml`. The source is the argument, or `--source`, or the first source in the file | The [report](#the-conformance-suite) |
 | `nf sources [--check]` | Lists the sources of `nf.yaml` and of its [MCP Toolbox files](#mcp-toolbox-files) with their type, engine and conformance level, read from the [conformance report](#the-conformance-suite) beside `nf.yaml`. It connects to nothing and fills in no environment variable, so it prints no connection field and needs no password set. With `--check` it also signs on to each source in turn and makes the identity check that a run makes before its script starts; one source that fails does not stop the others, and it exits 0 when every source passes and otherwise with the exit code of the first failure's error code, such as 5 for `SIGN_ON_FAILED`. See [Listing sources](#listing-sources) | `{"sources": [{name, from, type, engine, level, conformance}, ...]}`, with a `check` on each source under `--check` |
 | `nf runs` | Lists the runs in the runs folder, newest first. It needs no `nf.yaml` when `--runs-dir` or `NF_RUNS_DIR` names the folder, or when there is no `nf.yaml` to read. See [Listing runs](#listing-runs) | `{"runsDir": <path>, "runs": [{id, time, mode, exit, firstLine}, ...]}` |
@@ -126,14 +126,14 @@ A value under `sources.<name>` other than `type`, `engine`, `allowWritableReader
 <!-- nf:gen script-meta -->
 | Field | Required | Type | Meaning |
 |---|---|---|---|
-| `name` | Yes | `string` | kebab-case |
-| `description` | Yes | `string` |  |
-| `whenToUse` | No | `string` |  |
-| `phases` | No | `readonly { title: string; detail?: string }[]` |  |
-| `args` | No | `JsonSchema` | A JSON Schema the run's args are checked against before the script starts. |
-| `returns` | No | `JsonSchema` | A JSON Schema the return value is checked against. |
-| `sources` | No | `"one" \| "many"` | "many" lets the run configure several sources. Default "one". |
-| `budget` | No | `{ statements?: number; rows?: number; seconds?: number; estimatedRows?: number; resultBytes?: number; artifactBytes?: number }` | Lowers the run's limits. It can never raise them. |
+| `name` | Yes | `string` | The script's name, in kebab-case: lower-case words joined by hyphens, such as revenue-by-region. |
+| `description` | Yes | `string` | One sentence saying what the script answers. nf scripts and the MCP tool of a saved script show it. |
+| `whenToUse` | No | `string` | When to pick this script over another, for a saved script that an agent chooses from a list. |
+| `phases` | No | `readonly { title: string; detail?: string }[]` | The steps of the script, in order. phase(title) marks where each starts, and the evidence records it per call. |
+| `args` | No | `JsonSchema` | A JSON Schema the run's args are checked against before the script starts. A mismatch is BAD_ARGS. |
+| `returns` | No | `JsonSchema` | A JSON Schema the return value is checked against. A mismatch is RESULT_INVALID. |
+| `sources` | No | `"one" \| "many"` | "many" lets the run configure several sources. Default "one", and a run of several sources is then TOO_MANY_SOURCES. |
+| `budget` | No | `{ statements?: number; rows?: number; seconds?: number; estimatedRows?: number; resultBytes?: number; artifactBytes?: number }` | Lowers the run's limits. It can never raise them. A spent limit ends the run with BUDGET_EXCEEDED. |
 <!-- /nf:gen -->
 
 `nf` reads `meta` as JSON. A `meta` that has no JSON form, such as a function, counts as missing.
@@ -149,37 +149,37 @@ Every global a script sees, and each member of its type, as [spec/script.d.ts](.
 <!-- nf:gen script-globals -->
 | Global | Signature | What it does |
 |---|---|---|
-| `sql` | `sql: SqlTag` |  |
+| `sql` | `sql: SqlTag` | The sql tag of the run's default source: write a statement as sql`SELECT ...`, and await it to run it. |
 | `sql.id` | `sql.id(...names: string[]): Fragment` | A name, always quoted, so that a keyword such as user or order stays a name. |
-| `sql.limit` | `sql.limit(n: number): Fragment` | The engine's row-limit clause. |
+| `sql.limit` | `sql.limit(n: number): Fragment` | The engine's row-limit clause, such as LIMIT 5 or FETCH FIRST 5 ROWS ONLY, at the end of a statement. |
 | `sql.bucket` | `sql.bucket(unit: "year" \| "month" \| "day", expr: Fragment \| Query<any>): Fragment` | A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'. |
 | `sql.decimal` | `sql.decimal(expr: Fragment \| Query<any>, scale: number): Fragment` | An exact decimal that arrives as a fixed-scale string on every engine. |
-| `catalog` | `catalog: Catalog` |  |
-| `catalog.schemas` | `catalog.schemas(): Query<CatalogSchema>` |  |
-| `catalog.tables` | `catalog.tables(schema?: string): Query<CatalogTable>` |  |
-| `catalog.columns` | `catalog.columns(table: string): Query<CatalogColumn>` |  |
-| `catalog.keys` | `catalog.keys(table: string): Query<CatalogKey>` |  |
+| `catalog` | `catalog: Catalog` | The catalog of the run's default source: its schemas, tables, columns, keys and accepted field notes, and search, sample and profile to find and look at tables. |
+| `catalog.schemas` | `catalog.schemas(): Query<CatalogSchema>` | The schemas the reading identity can see; `default` marks the one an unqualified name resolves in. |
+| `catalog.tables` | `catalog.tables(schema?: string): Query<CatalogTable>` | The tables and views of a schema (the default schema when left out), with the optimizer's row estimate. |
+| `catalog.columns` | `catalog.columns(table: string): Query<CatalogColumn>` | The columns of a table, named "table" or "schema.table", with their types, nullability and primary key. |
+| `catalog.keys` | `catalog.keys(table: string): Query<CatalogKey>` | The primary, foreign and unique keys of a table; a foreign key names the columns it references. |
 | `catalog.notes` | `catalog.notes(table: string): Query<CatalogNote>` | The accepted field notes about a table and its columns, the table's own first. |
 | `catalog.search` | `catalog.search(text: string): Query<CatalogSearchRow>` | Table names, column names and accepted field notes that contain `text`, compared without regard to case, on every source of the run, whichever source's catalog is asked. |
 | `catalog.sample` | `catalog.sample<R = Row>(table: string, n?: number): Query<R>` | `SELECT *` from the table, n rows (10 when n is left out, at most 100), sent as a sql call with its own evidence entry, so the guard, the budgets and restricted columns apply to it. |
 | `catalog.profile` | `catalog.profile(table: string): Query<ProfileRow>` | One row per column of the table, each measured by one statement that the runtime builds: its rows, its share of nulls, its distinct values, its smallest and largest values and its five most common values. |
-| `notes` | `notes: Notes` |  |
+| `notes` | `notes: Notes` | The field notes of the run's default source. |
 | `notes.propose` | `notes.propose(note: NoteProposal): Promise<{ id: string }>` | Propose a note. |
-| `source` | `source(name: string): Source` |  |
-| `sources` | `sources: readonly Source[]` |  |
-| `local` | `local: Workspace` |  |
+| `source` | `source(name: string): Source` | A configured source by its name in nf.yaml, with its own sql tag, catalog and notes. |
+| `sources` | `sources: readonly Source[]` | Every source of the run, the default first. |
+| `local` | `local: Workspace` | The run's workspace, an in-memory SQL engine. |
 | `local.sql` | `local.sql: SqlTag` | The same tag, fragments, budgets and evidence as any source's. |
 | `local.table` | `local.table(name: string, from: Query<any> \| readonly object[]): Promise<LoadedTable>` | Fill a new table. |
 | `propose` | `propose(statement: Query<any>): Promise<Change>` | One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds RETURNING <table>.* itself, naming the table by its alias when the statement gives it one, so that the change reports only the target table's rows, even for an UPDATE ... |
 | `apply` | `apply(change: Change): Promise<Applied>` | Commit a proposed change in a run that holds its approved token. |
-| `parallel` | `parallel<T extends readonly (() => unknown)[] \| []>(thunks: T): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> \| null : never }>` |  |
-| `pipeline` | `pipeline<I, A>(items: readonly I[], s1: Stage<I, I, A>): Promise<(A \| null)[]>`<br>`pipeline<I, A, B>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>): Promise<(B \| null)[]>`<br>`pipeline<I, A, B, C>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>, s3: Stage<B, I, C>): Promise<(C \| null)[]>` |  |
-| `phase` | `phase(title: string): void` |  |
-| `log` | `log(message: string): void` |  |
-| `budget` | `budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter }` |  |
-| `budget.statements` | `budget.statements: Meter` |  |
-| `budget.rows` | `budget.rows: Meter` |  |
-| `budget.seconds` | `budget.seconds: SecondsMeter` |  |
+| `parallel` | `parallel<T extends readonly (() => unknown)[] \| []>(thunks: T): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> \| null : never }>` | Run independent calls at once and wait for all of them. |
+| `pipeline` | `pipeline<I, A>(items: readonly I[], s1: Stage<I, I, A>): Promise<(A \| null)[]>`<br>`pipeline<I, A, B>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>): Promise<(B \| null)[]>`<br>`pipeline<I, A, B, C>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>, s3: Stage<B, I, C>): Promise<(C \| null)[]>` | Send each item through up to three stages, each stage getting the previous stage's result and the item. |
+| `phase` | `phase(title: string): void` | Start a phase: the calls that follow carry its title in the evidence and in progress, until the next phase. |
+| `log` | `log(message: string): void` | Write a line to the progress a person sees on stderr. |
+| `budget` | `budget: { /** Statements sent to sources and the workspace. */ readonly statements: Meter; /** Rows read by calls and loaded into the workspace. */ readonly rows: Meter; /** The seconds the run may take; only the total can be read. */ readonly seconds: SecondsMeter; }` | The run's limits and what is left of them: statements sent, rows read, and the seconds the run may take. |
+| `budget.statements` | `budget.statements: Meter` | Statements sent to sources and the workspace. |
+| `budget.rows` | `budget.rows: Meter` | Rows read by calls and loaded into the workspace. |
+| `budget.seconds` | `budget.seconds: SecondsMeter` | The seconds the run may take; only the total can be read. |
 | `tools` | `tools: { readonly [name: string]: (args?: Record<string, Bindable \| readonly boolean[]>) => ToolCall }` | The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ... |
 | `save` | `save(name: string, rows: readonly object[]): Promise<Artifact>` | Write rows to a file in the run folder in place of returning them. |
 | `args` | `args: { readonly [name: string]: any }` | The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines. |
@@ -238,7 +238,9 @@ The limits come from three places. `budget` in `nf.yaml` replaces the defaults. 
 
 A script reads three of the meters through the global `budget`. For `budget.statements` and `budget.rows`, the property `total` gives the limit, and the functions `spent()` and `remaining()` give what the run has spent so far and what is left. A call that the journal answers on `--resume` or `--replay` costs nothing, but these two functions count it at what it cost the run that journaled it, so that a script that reads its budget where no other call is in flight, such as after an awaited call or an awaited `parallel([...])`, sees what the original run saw and makes the same calls. A reading taken inside a `pipeline` stage or a function passed to `parallel` while other calls are still pending can differ, because the journal answers all of those calls at once, while in the original run each call counted only when its rows arrived. The envelope's `budget` and the checks against each limit count only what the run itself spent. `budget.seconds` gives only its `total`, because the time spent would be a clock: `budget.seconds.spent()` and `budget.seconds.remaining()` throw an error, as `Date.now()` does. A script cannot read the `estimatedRows`, `resultBytes` and `artifactBytes` limits. The envelope's `budget` reports every limit, the seconds spent included.
 
-Each `sql` call returns at most 1000 rows unless it sets `.opts({ limit })`. A result cut by that limit has `truncated` set to `true`. A result cut by the `rows` budget ends the run instead.
+Each `sql` call returns at most 1000 rows unless it sets `.opts({ limit })`. A result cut by that limit has `truncated` set to `true`, and when the call or named tool call set no limit of its own, the envelope's `warnings` names it, says that a result built from it may be incomplete, and suggests aggregating in SQL, setting `.opts({ limit })` or loading the query with `local.table`, which is not cut. A result cut by the `rows` budget ends the run instead.
+
+When a budget is spent, the error's `next` tells the agent to spend less, for example by aggregating in SQL or merging statements. It never tells the agent to raise a limit with `--budget`. If the question still needs more, it says to raise `meta.budget` when the script's own `meta.budget` set the limit, and otherwise to stop and tell the person which limit is too small and how much the question needs.
 
 ## The sandbox
 
@@ -612,8 +614,8 @@ Every code, with its exit code, who fixes it, whether it ends the run when it co
 | <a id="script_syntax"></a>`SCRIPT_SYNTAX` | 2 | script | No | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased. | Fix the syntax at the place the message gives, and use only TypeScript that can be erased, such as type annotations, not enums or namespaces. |
 | <a id="bad_meta"></a>`BAD_META` | 2 | script | No | The script's meta is missing or invalid. | Export a meta object with plain values, shaped as the message says. |
 | <a id="bad_args"></a>`BAD_ARGS` | 2 | script | No | The arguments do not match meta.args or a saved script's @param lines, or a call's options or parameters are not ones it takes. | Pass arguments that match meta.args, or fix the call's options or parameters as the message says. |
-| <a id="bad_config"></a>`BAD_CONFIG` | 2 | operator | No | nf.yaml or a file it names is invalid. | Stop and tell the person what the message says: nf.yaml needs fixing, which a script cannot do. |
-| <a id="no_config"></a>`NO_CONFIG` | 2 | operator | No | nf cannot find nf.yaml. | Stop and tell the person what the message says: nf needs an nf.yaml in the current folder or a folder above it, up to the repository root, or one named with --config. |
+| <a id="bad_config"></a>`BAD_CONFIG` | 2 | operator | No | nf.yaml or a file it names is invalid, or a variable it reads is unset or empty and has no default. | Stop and tell the person what the message says: nf.yaml, a file it names or an environment variable it reads needs fixing, which a script cannot do. |
+| <a id="no_config"></a>`NO_CONFIG` | 2 | operator | No | nf cannot find nf.yaml. | Stop and tell the person what the message says: nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root. The search for the root stops below the home folder, so outside a repository, and under the home folder outside a repository of its own, nf reads only the current folder, and it reads the home folder only when it starts there. nf mcp reads nf.yaml or nf.yml only in the folder it starts in. |
 | <a id="no_source"></a>`NO_SOURCE` | 2 | script | No | nf.yaml does not have the source asked for. | Name a source that nf.yaml configures; nf sources lists them. |
 | <a id="too_many_sources"></a>`TOO_MANY_SOURCES` | 2 | script | No | The script reads one source, and the run configures several. | Pick one source with --source, or set meta.sources to "many" if the script reads several. |
 | <a id="bad_run_id"></a>`BAD_RUN_ID` | 2 | script | No | The run id given to --resume, --replay, nf runs show or nf scripts save --from-run is malformed. | Give a run id as nf runs lists it, such as run_3f2a9c1b04d7. |
@@ -650,7 +652,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `CHANGE_DRIFTED` | 7 | At apply, the change touched a different number of rows, or the rows held other values before or after it than when it was proposed, so it was rolled back | Yes |
 | `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })`, `sql.id()` with no name, or a named tool on a source other than its own | Yes |
 | `BAD_ARTIFACT_NAME` | 1 | `save()` was given a name that is not a plain file name of letters, digits, `_` and `-` | Yes |
-| `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, and the message reads `<name>: <message>`. An error the script makes itself counts here even when it is named `StopError` or `CallError`, so a script cannot choose the run's error code: `nf` reports a call's own code only for a failure that the evidence records for that call | Yes |
+| `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, and the message reads `<name>: <message>`. Reading a member that `sql`, `catalog`, `notes`, `local` or `budget` does not have, such as a misspelled `catalog.searh`, throws a `RangeError` whose message lists the members that exist, as reading a tool that `tools` does not have already did. A name that the script uses but neither defines nor finds among the globals, such as a misspelled global, ends with a `ReferenceError`, and the error's `next` lists the globals. An error the script makes itself counts here even when it is named `StopError` or `CallError`, so a script cannot choose the run's error code: `nf` reports a call's own code only for a failure that the evidence records for that call | Yes |
 | `SCRIPT_UNKNOWN_COLUMN` | 1 | The script read a column that the row does not have | Yes |
 | `SCRIPT_CPU_LIMIT`, `SCRIPT_MEMORY_LIMIT`, `SCRIPT_STACK_LIMIT` | 1 | The script reached a [sandbox limit](#the-sandbox). `SCRIPT_CPU_LIMIT` can also come before the script starts, while its module loads or while `nf` reads `meta`, and its message then reads `the script ran 2 s without awaiting a call while it loaded`, with the line when QuickJS knows it. `nf run` and `nf check` both exit 1 for it | Yes |
 | `RESULT_INVALID` | 1 | The return value has no JSON form, or does not match `meta.returns` | Yes |
@@ -676,18 +678,26 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | Field | Required | Contents |
 |---|---|---|
 | `ok` | Yes | Whether the script returned |
-| `script` | Yes | The script's name, its SHA-256 and the path of the copy kept in the run folder |
-| `run` | Yes | The run id, mode, elapsed time, and the run it resumed or replayed |
-| `sources` | Yes | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `"proven"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `"declared"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name |
+| `script` | Yes | The script that ran |
+| `run` | Yes | The run itself |
+| `sources` | Yes | The sources the run used, each with its engine and the identity it read as |
 | `result` | No | What the script returned, checked against meta.returns. Present when ok is true. |
-| `error` | No | The error, with its code, message, call reference (`ref`) and script line (`at.line`). Present when ok is false |
+| `error` | No | Why the run failed. Present when ok is false |
+| `error.code` | Yes | The error code, one of those docs/reference.md lists, which also decides the exit code |
+| `error.message` | Yes | What went wrong, in plain words |
 | `error.ref` | No | The call that failed, when one did |
-| `evidence` | Yes | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: "tool"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell |
-| `changes` | Yes | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
-| `artifacts` | Yes | Files the script saved with `save()` |
+| `error.at` | No | Where in the script the error was raised, when QuickJS knows it |
+| `error.sqlstate` | No | The SQLSTATE the database reported |
+| `error.position` | No | Where in the statement the database found the error, counted from 1 in Unicode code points |
+| `error.candidates` | No | For UNKNOWN_COLUMN and UNKNOWN_TABLE: the real names the statement may have meant |
+| `error.next` | No | What to do next, in one or two full sentences. nf adds it when it builds the envelope and never journals it, so a replay of an earlier run shows today's advice. Other producers of this schema may omit it |
+| `error.see` | No | The command that explains the code in full, nf guide <CODE>. Present with next |
+| `evidence` | Yes | One entry per call the script made, in the order the calls started |
+| `changes` | Yes | One entry per change the script proposed |
+| `artifacts` | Yes | The files the script wrote with save() |
 | `notes` | No | The ids of the field notes the run proposed with notes.propose that are in the notes folder: each was either written to notes/<source>/<id>.json with status proposed, or already existed there as a proposed, accepted or rejected note and was kept, which a warning names. A note that could not be written is not listed, and a warning names it. Present only when the run returned and at least one note is listed; a run that fails writes no notes. |
-| `warnings` | Yes | Things the caller should know, such as a result cut at its row limit, a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run |
-| `budget` | Yes | Each limit and how much of it the run spent, with `artifact_bytes` for `save()` and `estimated_rows` when that limit is set |
+| `warnings` | Yes | Things the caller should know, as plain sentences. nf warns when a sql or named tool call that set no .opts({ limit }) was cut at the default limit, so that a result built from it may be incomplete; when a call failed with a database error that is not a refusal or a limit, whether or not the script caught it ("q3 (label) failed: CODE", followed by what to do next); when a source's reading identity may write or can bypass read-only mode and the source allows it; when a proposed change is bound only to the rows as it leaves them, or its before or after sample is withheld because of a restricted column; when the commit of an applied change failed and may have taken effect; when a field note already existed, could not be written, or a note file in the notes folder is not a valid note; when an MCP Toolbox file has a document, a group's prompts or resources, or a field that nf skips or ignores; and when an auth service's keys were fetched over plain HTTP |
+| `budget` | Yes | Each limit of the run and how much of it the run spent |
 <!-- /nf:gen -->
 
 When the script returns or is stopped, `nf` sends no new call, and every call already in flight finishes before the envelope is built. The envelope on stdout and `result.json` in the run folder therefore always agree.
@@ -718,13 +728,13 @@ The library exports `loadToolbox`, `listTools`, which gives each tool's name, de
 
 `nf mcp` serves every source of the configuration over stdio with the official MCP TypeScript SDK. Register it with `--config` and an absolute path. Without `--config` or `NF_CONFIG`, it reads `nf.yaml` or `nf.yml` only in the folder the client starts it in and never searches that folder's parents, so that the server's sources do not change with the client's working folder, and with only `--tools-file` the Toolbox files are the whole configuration. It reads the configuration, the Toolbox files and the saved scripts once, when it starts, and it verifies each token in an `NF_AUTH_<SERVICE>` variable then, so that a token that fails a check stops the server with `AUTH_REQUIRED` and exit code 5 before it answers anything. The variable's name is `NF_AUTH_` and the service's name in upper case, with each character other than a letter, digit or `_` written as `_`. Every tool call runs through the same runtime as `nf run`, with the budgets of `nf.yaml` and `--budget`, its restricted columns, field notes, trace tags and run folders, so each call that passes its argument checks is one run that `nf runs` lists.
 
-The run of `describe` without a statement is the exception to the budgets. It reads the whole catalog one table at a time, because an adapter reads columns one table at a time, so its statements, the catalog rows it reads and the size of its result grow with the number of tables rather than with the question. The server therefore runs it without a limit on statements, rows or result size, as `nf types` reads the catalog without one, and keeps only the `seconds` budget, which bounds the time it asks of the database. Its envelope reports these limits as 9007199254740991, the largest whole number JavaScript holds exactly. `search` keeps the budgets, because it is one [`catalog.search`](#catalog-content) call, which costs one statement however many tables it reads.
+The run of `describe` without a statement is the exception to the budgets. It reads the whole catalog one table at a time, because an adapter reads columns and keys one table at a time, so its statements, the catalog rows it reads and the size of its result grow with the number of tables rather than with the question. The server therefore runs it without a limit on statements, rows or result size, as `nf types` reads the catalog without one, and keeps only the `seconds` budget, which bounds the time it asks of the database. Its envelope reports these limits as 9007199254740991, the largest whole number JavaScript holds exactly. `search` keeps the budgets, because it is one [`catalog.search`](#catalog-content) call, which costs one statement however many tables it reads.
 
 | Tool | Arguments | What it does |
 |---|---|---|
 | `guide` | `topic` (optional) | Returns the text of [`nf guide`](#nf-guide) for this server's sources, as Markdown: with no topic, the overview, and with a topic such as `local`, `catalog.profile`, `BUDGET_EXCEEDED` or `example revenue`, that part in full. Its overview describes the modes this server allows, its limits and runs folder, and its named tools and saved scripts. An unknown topic is refused with `USAGE` and the list of topics |
 | `search` | `text` (required) | Looks for the whole text, with spaces at either end removed, as a substring in any case. It runs a script with every source that calls [`catalog.search`](#catalog-content) once, which looks at the tables of each source's default schema, their columns and the [accepted field notes](#field-notes), and leaves out a stale note. It returns `{ run, catalog, tools, scripts }`. `catalog` holds at most 50 rows `{ source, kind, schema, table, column, text }`: first the tables whose names hold the text (`kind: "table"`, `column: null`), then the columns (`kind: "column"`), then the notes (`kind: "note"`); `text` is the table's name, the column's name or the note's text. `tools` and `scripts` list the named tools and saved scripts whose name or description holds the text |
-| `describe` | `source`, `tables`, `statement` (all optional) | Without `statement`, it runs a script that reads the catalog of the tables in the source's default schema, or of the tables named in `tables` by name or as `schema.name` in any case, and returns the TypeScript that `nf types` writes to `tables.d.ts` for them, as text. A name that is not a table ends the run with `SCRIPT_ERROR`. With `statement`, it describes the statement through the engine's parser without running it, and returns `{ run, source, columns }`. Giving both `tables` and `statement` is refused |
+| `describe` | `source`, `tables`, `statement` (all optional) | Without `statement`, it runs a script that reads the catalog of the tables in the source's default schema, or of the tables named in `tables` by name or as `schema.name` in any case, and returns the TypeScript that `nf types` writes to `tables.d.ts` for them, as text, with the same keys, accepted field notes and restricted columns in its comments. A name that is not a table ends the run with `SCRIPT_ERROR`. With `statement`, it describes the statement through the engine's parser without running it, and returns `{ run, source, columns }`. Giving both `tables` and `statement` is refused |
 | `run` | `script` (required), `args`, `mode`, `source` | Runs the script with the arguments and returns its envelope as JSON text. `mode` is `observe` (the default) or `propose`, and `propose` is allowed only when the server started with `--mode propose`. `apply` is refused with a message that says to apply from the CLI with `nf run --mode apply --approve <token>`. `source` is the default source, the first of the configuration when it is left out. The run configures only that source unless the script's `meta` sets `sources: "many"`, in which case it configures every source with that one as the default |
 | `<named tool>` | The tool's parameters, as `listTools` gives them | Runs the named tool through `invokeTool`, with the identity of the `NF_AUTH_<SERVICE>` variables, and returns the run's envelope, whose `result` is the rows. The input schema leaves out a parameter that a token claim fills, and does not accept one |
 | `<saved script>` | The script's `@param` arguments, or its `meta.args` | Runs the saved script in `observe` mode through `runSavedScript` and returns the run's envelope |

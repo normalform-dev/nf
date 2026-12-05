@@ -24,7 +24,7 @@ sequenceDiagram
 Four terms recur in this README:
 
 - **Run mode.** The person or program that starts a run chooses `observe` (read only, the default), `propose` (try a write and roll it back) or `apply` (commit a change whose token was approved). The script cannot change it.
-- **Envelope.** The JSON document a run prints. It holds the result or the error, each statement with its row count, the sources and the identities the run signed on as, and how much of each budget the run spent.
+- **Envelope.** The JSON document a run prints. It holds the result or the error, each statement with its row count, the sources and the identities the run signed on as, and how much of each budget the run spent. Every error in it says in `next` what to do about it and names in `see` the `nf guide` command that explains its code, and its warnings name any result that was cut at the default limit of 1000 rows.
 - **Budgets.** Limits on statements, rows, seconds, estimated rows, the size of the result and the bytes saved to files. A run that reaches one stops.
 - **Source.** A database the script may use, defined in `nf.yaml`.
 
@@ -191,7 +191,7 @@ The envelope's `result` holds one entry per status:
 npx nf types --config examples/nf.yaml --scripts scripts
 ```
 
-The command writes `examples/.nf/types/`, beside `examples/nf.yaml`, with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Type-check them:
+The command writes `examples/.nf/types/`, beside `examples/nf.yaml`, with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Each interface carries a comment that gives the table's qualified name, its kind, its estimated row count, its primary key, its foreign keys, such as `customer_id -> public.customers.id`, and the accepted [field notes](docs/reference.md#field-notes) about it. Each field carries a comment with the column's type in the database, how its value arrives in the script, for example `numeric(12,2) -> a decimal string such as "10.10"`, whether it may be null, and its accepted notes; a column that `nf.yaml` lists under `restricted` says `restricted: arrives as a keyed token` instead of how its value arrives. An editor shows these comments when you hover over a field. Type-check the scripts:
 
 ```bash
 npx tsc -p examples/.nf/types/tsconfig.json
@@ -243,6 +243,7 @@ If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file
 
 ## Next steps
 
+- [examples/scripts/README.md](examples/scripts/README.md) lists more than 25 example scripts, ordered from a first query to proposing a change, each with the question it answers and the features it uses, and [examples/recover](examples/recover) holds a failing script and its fix for each error code a script can cause.
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code. Its [field notes](docs/reference.md#field-notes) section explains how a script proposes a note about a table or column, and how a person accepts it with `nf notes` so that later runs see it.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.

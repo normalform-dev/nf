@@ -7,9 +7,11 @@
       "signatures": [
         "sql: SqlTag"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "The sql tag of the run's default source: write a statement as sql`SELECT ...`, and await it to run it.",
+      "doc": "The sql tag of the run's default source: write a statement as sql`SELECT ...`, and await it to run it. Every\n${value} is a bound parameter. A sql call only reads; a change goes through propose().\nThrows: an awaited call that fails on the database ends the run with UNKNOWN_COLUMN, UNKNOWN_TABLE, SYNTAX, TYPE,\nTIMEOUT or OTHER, unless it runs inside parallel or pipeline, where it becomes null. READ_ONLY (a write),\nRESTRICTED, BUDGET_EXCEEDED, ESTIMATE_EXCEEDED and TIME_EXCEEDED end the run wherever the call is.\nSCRIPT_BAD_STATEMENT for a bad option, and SCRIPT_UNKNOWN_COLUMN for reading a column the rows do not have.",
+      "examples": [
+        "const rows = await sql`\n  SELECT ${sql.decimal(sql`SUM(l.amount)`, 2)} AS revenue\n  FROM order_lines l JOIN orders o ON o.id = l.order_id\n  WHERE o.order_date >= ${\"2025-01-01\"} AND o.order_date < ${\"2026-01-01\"}`;"
+      ],
       "members": [
         {
           "name": "sql.id",
@@ -25,8 +27,8 @@
           "signatures": [
             "sql.limit(n: number): Fragment"
           ],
-          "summary": "The engine's row-limit clause.",
-          "doc": "The engine's row-limit clause.",
+          "summary": "The engine's row-limit clause, such as LIMIT 5 or FETCH FIRST 5 ROWS ONLY, at the end of a statement.",
+          "doc": "The engine's row-limit clause, such as LIMIT 5 or FETCH FIRST 5 ROWS ONLY, at the end of a statement.",
           "examples": []
         },
         {
@@ -35,7 +37,7 @@
             "sql.bucket(unit: \"year\" | \"month\" | \"day\", expr: Fragment | Query<any>): Fragment"
           ],
           "summary": "A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'.",
-          "doc": "A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'.",
+          "doc": "A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'. Group by it to count per year, month or day on any engine.",
           "examples": []
         },
         {
@@ -44,7 +46,7 @@
             "sql.decimal(expr: Fragment | Query<any>, scale: number): Fragment"
           ],
           "summary": "An exact decimal that arrives as a fixed-scale string on every engine.",
-          "doc": "An exact decimal that arrives as a fixed-scale string on every engine.",
+          "doc": "An exact decimal that arrives as a fixed-scale string on every engine.\nUse when the value is money or any other exact amount, such as sql.decimal(sql`SUM(amount)`, 2): a float would\nround it, and engines differ in the scale a SUM or AVG returns.",
           "examples": []
         }
       ]
@@ -55,17 +57,19 @@
       "signatures": [
         "catalog: Catalog"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "The catalog of the run's default source: its schemas, tables, columns, keys and accepted field notes, and search, sample and profile to find and look at tables.",
+      "doc": "The catalog of the run's default source: its schemas, tables, columns, keys and accepted field notes, and search,\nsample and profile to find and look at tables. Each call is an evidence entry.\nThrows: BAD_ARGS for blank search text, or for a table the catalog does not know in sample or profile;\nBUDGET_EXCEEDED when its rows pass the rows budget.",
+      "examples": [
+        "const hits = await catalog.search(\"order\");\nconst sample = await catalog.sample(\"order_lines\", 3);\nconst profile = await catalog.profile(\"order_lines\");"
+      ],
       "members": [
         {
           "name": "catalog.schemas",
           "signatures": [
             "catalog.schemas(): Query<CatalogSchema>"
           ],
-          "summary": "",
-          "doc": "",
+          "summary": "The schemas the reading identity can see; `default` marks the one an unqualified name resolves in.",
+          "doc": "The schemas the reading identity can see; `default` marks the one an unqualified name resolves in.",
           "examples": []
         },
         {
@@ -73,8 +77,8 @@
           "signatures": [
             "catalog.tables(schema?: string): Query<CatalogTable>"
           ],
-          "summary": "",
-          "doc": "",
+          "summary": "The tables and views of a schema (the default schema when left out), with the optimizer's row estimate.",
+          "doc": "The tables and views of a schema (the default schema when left out), with the optimizer's row estimate.",
           "examples": []
         },
         {
@@ -82,8 +86,8 @@
           "signatures": [
             "catalog.columns(table: string): Query<CatalogColumn>"
           ],
-          "summary": "",
-          "doc": "",
+          "summary": "The columns of a table, named \"table\" or \"schema.table\", with their types, nullability and primary key.",
+          "doc": "The columns of a table, named \"table\" or \"schema.table\", with their types, nullability and primary key.",
           "examples": []
         },
         {
@@ -91,8 +95,8 @@
           "signatures": [
             "catalog.keys(table: string): Query<CatalogKey>"
           ],
-          "summary": "",
-          "doc": "",
+          "summary": "The primary, foreign and unique keys of a table; a foreign key names the columns it references.",
+          "doc": "The primary, foreign and unique keys of a table; a foreign key names the columns it references.",
           "examples": []
         },
         {
@@ -139,9 +143,11 @@
       "signatures": [
         "notes: Notes"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "The field notes of the run's default source.",
+      "doc": "The field notes of the run's default source. notes.propose leaves a note for the next agent, with this run's\nevidence refs; a person accepts it before any run sees it.\nThrows: BAD_ARGS for a bad table, column, text or evidence ref; REFUSED when the run has no notes folder.",
+      "examples": [
+        "const text = `orders.status holds ${status.distinct} values: ${values}.`;\n// The note is proposed, not accepted: a person accepts it with nf notes accept before any run sees it.\nconst { id } = await notes.propose({ table: \"orders\", column: \"status\", text, evidence: [status.ref] });"
+      ],
       "members": [
         {
           "name": "notes.propose",
@@ -160,9 +166,11 @@
       "signatures": [
         "source(name: string): Source"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "A configured source by its name in nf.yaml, with its own sql tag, catalog and notes.",
+      "doc": "A configured source by its name in nf.yaml, with its own sql tag, catalog and notes. A script that reads more than\none source sets meta.sources to \"many\".\nThrows: SCRIPT_ERROR for a name the run does not configure; the error lists the configured sources.",
+      "examples": [
+        "const archive = source(\"archive\");\nconst span = await archive.sql`SELECT MIN(order_date) AS first_day, MAX(order_date) AS last_day FROM orders`;"
+      ],
       "members": []
     },
     {
@@ -171,9 +179,11 @@
       "signatures": [
         "sources: readonly Source[]"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "Every source of the run, the default first.",
+      "doc": "Every source of the run, the default first.",
+      "examples": [
+        "for (const s of sources) {\n  const tables = await s.catalog.tables();"
+      ],
       "members": []
     },
     {
@@ -182,9 +192,11 @@
       "signatures": [
         "local: Workspace"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "The run's workspace, an in-memory SQL engine.",
+      "doc": "The run's workspace, an in-memory SQL engine. local.table loads rows from a query on any source, or rows the script\nholds, and local.sql queries the loaded tables with one SELECT.\nUse when rows from several sources must be joined, or when a result is larger than a call's row limit and the\nscript should not hold it: a load is not cut at a limit, and its rows never enter the script. Every loaded row\nstill counts against the rows budget.\nThrows: READ_ONLY for a local.sql statement that is not a single SELECT; REFUSED for propose() on local; BAD_ARGS\nfor a bad table name or bad rows; BUDGET_EXCEEDED when a load passes the rows budget.",
+      "examples": [
+        "await local.table(\"orders_by_name\", sql`SELECT o.id, c.name FROM orders o JOIN customers c ON c.id = o.customer_id`);\nconst top = await local.sql`\n  SELECT name, COUNT(*) AS orders FROM orders_by_name\n  GROUP BY name ORDER BY COUNT(*) DESC, name ${local.sql.limit(3)}`;"
+      ],
       "members": [
         {
           "name": "local.sql",
@@ -213,8 +225,10 @@
         "propose(statement: Query<any>): Promise<Change>"
       ],
       "summary": "One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds RETURNING <table>.* itself, naming the table by its alias when the statement gives it one, so that the change reports only the target table's rows, even for an UPDATE ...",
-      "doc": "One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds\nRETURNING <table>.* itself, naming the table by its alias when the statement gives it one, so that the\nchange reports only the target table's rows, even for an UPDATE ... FROM or a DELETE ... USING. One\ntrailing semicolon is allowed; anything after it is refused. The token of an UPDATE or DELETE is bound\nto its rows, so it stops matching once they change.",
-      "examples": [],
+      "doc": "One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds\nRETURNING <table>.* itself, naming the table by its alias when the statement gives it one, so that the\nchange reports only the target table's rows, even for an UPDATE ... FROM or a DELETE ... USING. One\ntrailing semicolon is allowed; anything after it is refused. The token of an UPDATE or DELETE is bound\nto its rows, so it stops matching once they change.\nIn propose mode the statement runs in a transaction that is rolled back, and the change reports its count, a\nsample of rows before and after, and a token. A person approves the token; never run apply mode yourself.\nThrows: REFUSED in observe mode, on a source with no writer, on local, for more than one statement, or for a\nRETURNING clause; and the database's own code when the statement fails.",
+      "examples": [
+        "const change = await propose(sql`\n  UPDATE orders SET status = 'shipped'\n  WHERE customer_id = ${args.customer} AND status = 'open' AND order_date < ${\"2025-01-01\"}`);"
+      ],
       "members": []
     },
     {
@@ -224,8 +238,10 @@
         "apply(change: Change): Promise<Applied>"
       ],
       "summary": "Commit a proposed change in a run that holds its approved token.",
-      "doc": "Commit a proposed change in a run that holds its approved token. An approval applies a change once per\nrun: a second apply() of the same change is refused, even while the first is still running or after it failed.",
-      "examples": [],
+      "doc": "Commit a proposed change in a run that holds its approved token. An approval applies a change once per\nrun: a second apply() of the same change is refused, even while the first is still running or after it failed.\nThrows: REFUSED outside apply mode; APPROVAL_REQUIRED when the run does not hold the change's approved token;\nCHANGE_DRIFTED when the rows changed since the token was made.",
+      "examples": [
+        "if (!change.approved) return { token: change.token, affected: change.affected, sample: change.sample.after };\nconst done = await apply(change);"
+      ],
       "members": []
     },
     {
@@ -234,9 +250,11 @@
       "signatures": [
         "parallel<T extends readonly (() => unknown)[] | []>(thunks: T): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> | null : never }>"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "Run independent calls at once and wait for all of them.",
+      "doc": "Run independent calls at once and wait for all of them. Each item is a function that makes its call, and each\nresult is the call's rows, or null when the call failed on the database; its error is in the evidence.\nUse when the calls do not depend on each other. Use pipeline when each item needs several steps that depend on the\nstep before.\nThrows: the codes that end a run wherever the call is (READ_ONLY, RESTRICTED, REFUSED and the budget codes), and\nany error of the script's own.",
+      "examples": [
+        "const [schemas, tables] = await parallel([() => catalog.schemas(), () => catalog.tables()]);\nif (!schemas || !tables) throw new Error(\"a catalog call failed\");"
+      ],
       "members": []
     },
     {
@@ -247,9 +265,11 @@
         "pipeline<I, A, B>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>): Promise<(B | null)[]>",
         "pipeline<I, A, B, C>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>, s3: Stage<B, I, C>): Promise<(C | null)[]>"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "Send each item through up to three stages, each stage getting the previous stage's result and the item.",
+      "doc": "Send each item through up to three stages, each stage getting the previous stage's result and the item. Items run\nat once, and an item moves to its next stage as soon as its current stage is done. An item whose call failed on the\ndatabase gives null and goes no further.\nUse when each item needs dependent steps, such as finding a customer and then that customer's orders. Use parallel\nfor a fixed set of independent calls.\nThrows: as parallel does.",
+      "examples": [
+        "// Each region goes through both stages as soon as its first stage is done; a failed call becomes null.\nreturn await pipeline(regions, topCustomer, topProduct);"
+      ],
       "members": []
     },
     {
@@ -258,9 +278,11 @@
       "signatures": [
         "phase(title: string): void"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "Start a phase: the calls that follow carry its title in the evidence and in progress, until the next phase.",
+      "doc": "Start a phase: the calls that follow carry its title in the evidence and in progress, until the next phase.\nName the phases of meta.phases.",
+      "examples": [
+        "phase(\"Regions\");\nconst regions = await sql`SELECT id, name FROM regions ORDER BY id`;"
+      ],
       "members": []
     },
     {
@@ -269,28 +291,32 @@
       "signatures": [
         "log(message: string): void"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "Write a line to the progress a person sees on stderr.",
+      "doc": "Write a line to the progress a person sees on stderr. It does not reach the envelope.",
+      "examples": [
+        "const { region, month: worstMonth } = worst as { region: string; month: string };\nlog(`highest return share: ${region} in ${worstMonth}`);"
+      ],
       "members": []
     },
     {
       "name": "budget",
       "kind": "const",
       "signatures": [
-        "budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter }"
+        "budget: { /** Statements sent to sources and the workspace. */ readonly statements: Meter; /** Rows read by calls and loaded into the workspace. */ readonly rows: Meter; /** The seconds the run may take; only the total can be read. */ readonly seconds: SecondsMeter; }"
       ],
-      "summary": "",
-      "doc": "",
-      "examples": [],
+      "summary": "The run's limits and what is left of them: statements sent, rows read, and the seconds the run may take.",
+      "doc": "The run's limits and what is left of them: statements sent, rows read, and the seconds the run may take. A script\nthat does a known amount of work in steps can stop cleanly before a limit ends the run.\nThrows: SCRIPT_ERROR for budget.seconds.spent() and budget.seconds.remaining(), because a script has no clock.",
+      "examples": [
+        "if (budget.statements.remaining() === 0) {\n  log(`stopping after ${months.length} months: the statement budget is spent`);\n  break;\n}"
+      ],
       "members": [
         {
           "name": "budget.statements",
           "signatures": [
             "budget.statements: Meter"
           ],
-          "summary": "",
-          "doc": "",
+          "summary": "Statements sent to sources and the workspace.",
+          "doc": "Statements sent to sources and the workspace.",
           "examples": []
         },
         {
@@ -298,8 +324,8 @@
           "signatures": [
             "budget.rows: Meter"
           ],
-          "summary": "",
-          "doc": "",
+          "summary": "Rows read by calls and loaded into the workspace.",
+          "doc": "Rows read by calls and loaded into the workspace.",
           "examples": []
         },
         {
@@ -307,8 +333,8 @@
           "signatures": [
             "budget.seconds: SecondsMeter"
           ],
-          "summary": "",
-          "doc": "",
+          "summary": "The seconds the run may take; only the total can be read.",
+          "doc": "The seconds the run may take; only the total can be read.",
           "examples": []
         }
       ]
@@ -320,8 +346,10 @@
         "tools: { readonly [name: string]: (args?: Record<string, Bindable | readonly boolean[]>) => ToolCall }"
       ],
       "summary": "The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ...",
-      "doc": "The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ... }), or\ntools[\"my-tool\"]({ ... }) for a name with a hyphen. A tool takes its parameters as one object and returns rows\nlike a sql call. A parameter that the run's identity fills cannot be passed. Reading a tool the run does not\noffer throws, and the error lists the tools it does.",
-      "examples": [],
+      "doc": "The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ... }), or\ntools[\"my-tool\"]({ ... }) for a name with a hyphen. A tool takes its parameters as one object and returns rows\nlike a sql call. A parameter that the run's identity fills cannot be passed. Reading a tool the run does not\noffer throws, and the error lists the tools it does.\nThrows: SCRIPT_ERROR for a tool the run does not offer; BAD_ARGS for a missing or wrong parameter, before anything\nis sent; AUTH_REQUIRED for a tool that needs a token the run does not hold; and the codes of a sql call.",
+      "examples": [
+        "// A name with a hyphen needs brackets: tools[\"revenue-by-region\"].\nconst rows = await tools[\"revenue-by-region\"]({ region: \"Central\", year: 2025 });"
+      ],
       "members": []
     },
     {
@@ -331,8 +359,10 @@
         "save(name: string, rows: readonly object[]): Promise<Artifact>"
       ],
       "summary": "Write rows to a file in the run folder in place of returning them.",
-      "doc": "Write rows to a file in the run folder in place of returning them. A plain file name only. A refused\nsave (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.",
-      "examples": [],
+      "doc": "Write rows to a file in the run folder in place of returning them. A plain file name only. A refused\nsave (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.\nUse when the answer is larger than the result budget (resultBytes, 1,000,000 bytes by default): return where the\nfile is and how many rows it holds, and keep the answer itself small.\nThrows: BAD_ARTIFACT_NAME for a name that is not letters, digits, _ and -; REFUSED in a run with no journal;\nBUDGET_EXCEEDED when the artifact budget is spent.",
+      "examples": [
+        "// The rows are far larger than the result budget of 10,000 bytes, so they go to a file.\nconst file = await save(\"central-2025-lines\", lines);\nreturn { file: file.path, rows: file.rows, columns: file.columns };"
+      ],
       "members": []
     },
     {
@@ -343,7 +373,9 @@
       ],
       "summary": "The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines.",
       "doc": "The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines.\nThe default function receives the same value. A saved script reads its values here.",
-      "examples": [],
+      "examples": [
+        "// The global args holds the checked arguments, as the default function's parameter does.\nconst { table, column } = args as { table: string; column: string };"
+      ],
       "members": []
     }
   ],
@@ -352,49 +384,49 @@
       "name": "name",
       "required": true,
       "type": "string",
-      "doc": "kebab-case"
+      "doc": "The script's name, in kebab-case: lower-case words joined by hyphens, such as revenue-by-region."
     },
     {
       "name": "description",
       "required": true,
       "type": "string",
-      "doc": ""
+      "doc": "One sentence saying what the script answers. nf scripts and the MCP tool of a saved script show it."
     },
     {
       "name": "whenToUse",
       "required": false,
       "type": "string",
-      "doc": ""
+      "doc": "When to pick this script over another, for a saved script that an agent chooses from a list."
     },
     {
       "name": "phases",
       "required": false,
       "type": "readonly { title: string; detail?: string }[]",
-      "doc": ""
+      "doc": "The steps of the script, in order. phase(title) marks where each starts, and the evidence records it per call."
     },
     {
       "name": "args",
       "required": false,
       "type": "JsonSchema",
-      "doc": "A JSON Schema the run's args are checked against before the script starts."
+      "doc": "A JSON Schema the run's args are checked against before the script starts. A mismatch is BAD_ARGS."
     },
     {
       "name": "returns",
       "required": false,
       "type": "JsonSchema",
-      "doc": "A JSON Schema the return value is checked against."
+      "doc": "A JSON Schema the return value is checked against. A mismatch is RESULT_INVALID."
     },
     {
       "name": "sources",
       "required": false,
       "type": "\"one\" | \"many\"",
-      "doc": "\"many\" lets the run configure several sources. Default \"one\"."
+      "doc": "\"many\" lets the run configure several sources. Default \"one\", and a run of several sources is then TOO_MANY_SOURCES."
     },
     {
       "name": "budget",
       "required": false,
       "type": "{ statements?: number; rows?: number; seconds?: number; estimatedRows?: number; resultBytes?: number; artifactBytes?: number }",
-      "doc": "Lowers the run's limits. It can never raise them."
+      "doc": "Lowers the run's limits. It can never raise them. A spent limit ends the run with BUDGET_EXCEEDED."
     }
   ],
   "codes": [
@@ -650,8 +682,8 @@
       "code": "BAD_CONFIG",
       "exit": 2,
       "owner": "operator",
-      "meaning": "nf.yaml or a file it names is invalid.",
-      "next": "Stop and tell the person what the message says: nf.yaml needs fixing, which a script cannot do.",
+      "meaning": "nf.yaml or a file it names is invalid, or a variable it reads is unset or empty and has no default.",
+      "next": "Stop and tell the person what the message says: nf.yaml, a file it names or an environment variable it reads needs fixing, which a script cannot do.",
       "endsRun": false
     },
     {
@@ -659,7 +691,7 @@
       "exit": 2,
       "owner": "operator",
       "meaning": "nf cannot find nf.yaml.",
-      "next": "Stop and tell the person what the message says: nf needs an nf.yaml in the current folder or a folder above it, up to the repository root, or one named with --config.",
+      "next": "Stop and tell the person what the message says: nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root. The search for the root stops below the home folder, so outside a repository, and under the home folder outside a repository of its own, nf reads only the current folder, and it reads the home folder only when it starts there. nf mcp reads nf.yaml or nf.yml only in the folder it starts in.",
       "endsRun": false
     },
     {
@@ -835,17 +867,17 @@
     {
       "field": "script",
       "required": true,
-      "description": "The script's name, its SHA-256 and the path of the copy kept in the run folder"
+      "description": "The script that ran"
     },
     {
       "field": "run",
       "required": true,
-      "description": "The run id, mode, elapsed time, and the run it resumed or replayed"
+      "description": "The run itself"
     },
     {
       "field": "sources",
       "required": true,
-      "description": "Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `\"proven\"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `\"declared\"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name"
+      "description": "The sources the run used, each with its engine and the identity it read as"
     },
     {
       "field": "result",
@@ -855,7 +887,17 @@
     {
       "field": "error",
       "required": false,
-      "description": "The error, with its code, message, call reference (`ref`) and script line (`at.line`). Present when ok is false"
+      "description": "Why the run failed. Present when ok is false"
+    },
+    {
+      "field": "error.code",
+      "required": true,
+      "description": "The error code, one of those docs/reference.md lists, which also decides the exit code"
+    },
+    {
+      "field": "error.message",
+      "required": true,
+      "description": "What went wrong, in plain words"
     },
     {
       "field": "error.ref",
@@ -863,19 +905,49 @@
       "description": "The call that failed, when one did"
     },
     {
+      "field": "error.at",
+      "required": false,
+      "description": "Where in the script the error was raised, when QuickJS knows it"
+    },
+    {
+      "field": "error.sqlstate",
+      "required": false,
+      "description": "The SQLSTATE the database reported"
+    },
+    {
+      "field": "error.position",
+      "required": false,
+      "description": "Where in the statement the database found the error, counted from 1 in Unicode code points"
+    },
+    {
+      "field": "error.candidates",
+      "required": false,
+      "description": "For UNKNOWN_COLUMN and UNKNOWN_TABLE: the real names the statement may have meant"
+    },
+    {
+      "field": "error.next",
+      "required": false,
+      "description": "What to do next, in one or two full sentences. nf adds it when it builds the envelope and never journals it, so a replay of an earlier run shows today's advice. Other producers of this schema may omit it"
+    },
+    {
+      "field": "error.see",
+      "required": false,
+      "description": "The command that explains the code in full, nf guide <CODE>. Present with next"
+    },
+    {
       "field": "evidence",
       "required": true,
-      "description": "One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: \"tool\"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell"
+      "description": "One entry per call the script made, in the order the calls started"
     },
     {
       "field": "changes",
       "required": true,
-      "description": "One entry per proposed change: its token, verb, table, affected rows and whether it was applied"
+      "description": "One entry per change the script proposed"
     },
     {
       "field": "artifacts",
       "required": true,
-      "description": "Files the script saved with `save()`"
+      "description": "The files the script wrote with save()"
     },
     {
       "field": "notes",
@@ -885,12 +957,12 @@
     {
       "field": "warnings",
       "required": true,
-      "description": "Things the caller should know, such as a result cut at its row limit, a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run"
+      "description": "Things the caller should know, as plain sentences. nf warns when a sql or named tool call that set no .opts({ limit }) was cut at the default limit, so that a result built from it may be incomplete; when a call failed with a database error that is not a refusal or a limit, whether or not the script caught it (\"q3 (label) failed: CODE\", followed by what to do next); when a source's reading identity may write or can bypass read-only mode and the source allows it; when a proposed change is bound only to the rows as it leaves them, or its before or after sample is withheld because of a restricted column; when the commit of an applied change failed and may have taken effect; when a field note already existed, could not be written, or a note file in the notes folder is not a valid note; when an MCP Toolbox file has a document, a group's prompts or resources, or a field that nf skips or ignores; and when an auth service's keys were fetched over plain HTTP"
     },
     {
       "field": "budget",
       "required": true,
-      "description": "Each limit and how much of it the run spent, with `artifact_bytes` for `save()` and `estimated_rows` when that limit is set"
+      "description": "Each limit of the run and how much of it the run spent"
     }
   ],
   "limits": [
@@ -920,19 +992,19 @@
     }
   ],
   "globalsIndex": [
-    "sql: SqlTag",
-    "catalog: Catalog",
-    "notes: Notes",
-    "source(name: string): Source",
-    "sources: readonly Source[]",
-    "local: Workspace",
+    "sql: SqlTag — The sql tag of the run's default source: write a statement as sql`SELECT ...`, and await it to run it.",
+    "catalog: Catalog — The catalog of the run's default source: its schemas, tables, columns, keys and accepted field notes, and search, sample and profile to find and look at tables.",
+    "notes: Notes — The field notes of the run's default source.",
+    "source(name: string): Source — A configured source by its name in nf.yaml, with its own sql tag, catalog and notes.",
+    "sources: readonly Source[] — Every source of the run, the default first.",
+    "local: Workspace — The run's workspace, an in-memory SQL engine.",
     "propose(statement: Query<any>): Promise<Change> — One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds RETURNING <table>.* itself, naming the table by it…",
     "apply(change: Change): Promise<Applied> — Commit a proposed change in a run that holds its approved token.",
-    "parallel<T extends readonly (() => unknown)[] | []>(thunks: T): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> | null : never }>",
-    "pipeline<I, A>(items: readonly I[], s1: Stage<I, I, A>): Promise<(A | null)[]>",
-    "phase(title: string): void",
-    "log(message: string): void",
-    "budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter }",
+    "parallel<T extends readonly (() => unknown)[] | []>(thunks: T): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> | null : never }> — Run independent calls at once and wait …",
+    "pipeline<I, A>(items: readonly I[], s1: Stage<I, I, A>): Promise<(A | null)[]> — Send each item through up to three stages, each stage getting the previous stage's result and the item.",
+    "phase(title: string): void — Start a phase: the calls that follow carry its title in the evidence and in progress, until the next phase.",
+    "log(message: string): void — Write a line to the progress a person sees on stderr.",
+    "budget: { /** Statements sent to sources and the workspace. */ readonly statements: Meter; /** Rows read by calls and loaded into the workspace. */ readonly rows: Meter; /** The seconds the run may t…",
     "tools: { readonly [name: string]: (args?: Record<string, Bindable | readonly boolean[]>) => ToolCall } — The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ...",
     "save(name: string, rows: readonly object[]): Promise<Artifact> — Write rows to a file in the run folder in place of returning them.",
     "args: { readonly [name: string]: any } — The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines."

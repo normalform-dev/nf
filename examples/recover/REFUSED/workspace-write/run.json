@@ -1,0 +1,4 @@
+{
+  "cause": "propose() is given a workspace statement, and the workspace has no writer.",
+  "mode": "propose"
+}

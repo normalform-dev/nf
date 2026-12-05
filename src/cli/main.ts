@@ -407,7 +407,7 @@ async function main(argv: string[]): Promise<number> {
       const nfDir = join(dirname(cfg.path), ".nf");
       const dir = resolve(values.out ?? join(nfDir, "types"));
       const scripts = resolve(values.scripts ?? join(dirname(cfg.path), "scripts"));
-      const tables = await tablesDts(adapter, values.schema);
+      const tables = await tablesDts(adapter, values.schema, { notesDir: cfg.notesDir ?? null, ...(s.restricted ? { restricted: s.restricted } : {}) });
       try {
         mkdirSync(dir, { recursive: true });
         ensureNfDirHolding(nfDir, dir);

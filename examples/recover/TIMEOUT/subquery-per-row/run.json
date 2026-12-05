@@ -1,0 +1,4 @@
+{
+  "cause": "A subquery per row makes the statement run past the source's statement timeout (statementTimeoutMs), so the engine cancels it.",
+  "source": "archive"
+}

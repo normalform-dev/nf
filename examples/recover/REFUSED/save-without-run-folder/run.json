@@ -1,0 +1,7 @@
+{
+  "cause": "save() writes a file into the run folder, and a run with --no-journal keeps none.",
+  "noJournal": true,
+  "fixed": {
+    "noJournal": false
+  }
+}

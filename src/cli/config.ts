@@ -142,9 +142,23 @@ export function findConfig(explicit?: string, opts: { walk?: boolean } = {}): st
   }
   const found = discoverConfig(opts);
   if (found) return found;
-  if (opts.walk === false) throw new UsageError("no nf.yaml or nf.yml in this folder: pass --config, or set NF_CONFIG", "NO_CONFIG");
-  throw new UsageError("no nf.yaml or nf.yml in this folder or its parents up to the repository root: pass --config, or set NF_CONFIG", "NO_CONFIG");
+  if (opts.walk === false) throw new UsageError("no nf.yaml or nf.yml in this folder: pass --config, or set NF_CONFIG", "NO_CONFIG", NO_CONFIG_NEXT);
+  throw new UsageError("no nf.yaml or nf.yml in this folder or its parents up to the repository root: pass --config, or set NF_CONFIG", "NO_CONFIG", NO_CONFIG_NEXT);
 }
+
+/** The advice of NO_CONFIG when no file was named: where nf looks, and a minimal nf.yaml for one PostgreSQL source. */
+const NO_CONFIG_NEXT = [
+  "Stop and tell the person what the message says: nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root. The search for the root stops below the home folder, so outside a repository, and under the home folder outside a repository of its own, nf reads only the current folder, and it reads the home folder only when it starts there. nf mcp reads nf.yaml or nf.yml only in the folder it starts in.",
+  "A minimal nf.yaml for one PostgreSQL source, whose reading user's password is in the variable NF_READER_PASSWORD, reads:",
+  "sources:",
+  "  shop:",
+  "    type: postgres",
+  "    host: 127.0.0.1",
+  "    port: 5432",
+  "    database: shop",
+  "    user: nf_reader",
+  "    password: ${NF_READER_PASSWORD}",
+].join("\n");
 
 /**
  * Read the Toolbox files and add their sources to the config. A Toolbox source may not take the name of a source
