@@ -338,8 +338,20 @@ export default async function () {
       const a = fakeAdapter("shop", [], { shop });
       return { columns: (t) => a.catalog.columns(t), close: () => a.close() };
     });
+    // An accepted note about a table that has since been dropped is left out, and does not fail the search.
+    const file = join(notesDir, "shop", `${accepted}.json`);
+    const gone = { ...JSON.parse(readFileSync(file, "utf8")), id: `${accepted}x`, subject: { schema: "main", table: "gone" } };
+    writeFileSync(join(notesDir, "shop", `${accepted}x.json`), JSON.stringify(gone));
     const rows = json(await call(c, "search", { text: "TERRITORY" })).catalog;
     expect(rows).toEqual([{ source: "shop", kind: "note", schema: "main", table: "regions", column: "name", text: "The sales territory, one of five" }]);
+  });
+
+  it("works for a source named like a member of an object's prototype", async () => {
+    const configPath = project();
+    const c = await connect(base({ configPath, notesDir: join(configPath, "..", "notes"), sources: { toString: { connect: async () => fakeAdapter("toString", [], { shop }) } } }));
+    const r = await call(c, "search", { text: "regions" });
+    expect(r.isError, r.content[0]!.text.slice(0, 300)).toBeUndefined();
+    expect(json(r).catalog).toEqual([{ source: "toString", kind: "table", schema: "main", table: "regions", column: null, text: "main.regions" }]);
   });
 });
 

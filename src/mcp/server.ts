@@ -78,9 +78,11 @@ export default async function (args) {
       for (const c of await s.catalog.columns(q))
         if (hit(c.name)) columns.push({ source: s.name, kind: "column", schema: t.schema, table: t.name, column: c.name, text: q + "." + c.name + " " + c.nativeType });
     }
-    for (const q of args.noteTables[s.name] || [])
+    for (const [source, q] of args.noteTables) {
+      if (source !== s.name) continue;
       for (const n of await s.catalog.notes(q))
         if (hit(n.text)) notes.push({ source: s.name, kind: "note", schema: n.schema, table: n.table, column: n.column, text: n.text });
+    }
   }
   return [...tables, ...columns, ...notes].slice(0, args.limit);
 }
@@ -168,15 +170,16 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   /** The options of a run that reads a whole catalog: those of every run, with CATALOG_LIMITS. */
   const catalogRun = (): Omit<RunOptions, "script" | "sources"> => ({ ...common(), budget: { ...o.budget, ...CATALOG_LIMITS } });
   /**
-   * The tables of each source that an accepted field note whose text holds the needle is about, read from the note
-   * files. search reads only these with catalog.notes, which leaves out a note that has gone stale.
+   * The [source, table] pairs that an accepted field note whose text holds the needle is about, read from the note
+   * files. search reads only these with catalog.notes, which leaves out a note that has gone stale. A list rather
+   * than an object keyed by source, so that a source named like a prototype member, such as toString, reads nothing.
    */
-  const noteTables = (needle: string): Record<string, string[]> => {
-    const out: Record<string, string[]> = {};
+  const noteTables = (needle: string): [string, string][] => {
+    const out: [string, string][] = [];
     if (!o.notesDir) return out;
     for (const n of names) {
       const accepted = readNotes(o.notesDir, n).notes.map((f) => f.note).filter((x) => x.status === "accepted" && matches(needle, x.text));
-      if (accepted.length) out[n] = [...new Set(accepted.map((x) => `${x.subject.schema}.${x.subject.table}`))];
+      for (const t of new Set(accepted.map((x) => `${x.subject.schema}.${x.subject.table}`))) out.push([n, t]);
     }
     return out;
   };
