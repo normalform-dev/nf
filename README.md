@@ -191,10 +191,10 @@ The envelope's `result` holds one entry per status:
 npx nf types --config examples/nf.yaml --scripts scripts
 ```
 
-The command writes `.nf/types/` with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Type-check them:
+The command writes `examples/.nf/types/`, beside `examples/nf.yaml`, with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Type-check them:
 
 ```bash
-npx tsc -p .nf/types/tsconfig.json
+npx tsc -p examples/.nf/types/tsconfig.json
 ```
 
 A script that writes ``sql<OrdersRow>`SELECT * FROM orders` `` and then reads `r.statuss` fails this check with `Property 'statuss' does not exist on type 'OrdersRow'`. `tsc` cannot see a misspelled column inside the SQL text. The database finds that one: `.describe()` checks a statement without running it, and a run that sends it stops with `UNKNOWN_COLUMN` and a list of the real column names.
@@ -233,7 +233,7 @@ sources:
     ssl: true
 ```
 
-Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a reading role that can write, and [docs/security.md](docs/security.md) explains why.
+Save it at the top of your project and commit it. `nf` finds it from any subfolder of the repository, and `--config` names another file. Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a reading role that can write, and [docs/security.md](docs/security.md) explains why.
 
 If an agent may join or group on a column but should never see its values, such as an email address, list it under the source as `restricted: [public.customers.email]`. The script then gets keyed tokens in place of its values, and `nf` refuses with `RESTRICTED` a statement that would return the column inside an expression. The [reference](docs/reference.md#restricted-columns) explains the rule, and [docs/security.md](docs/security.md#restricted-columns) says what it does not prevent: a script written to extract the values can rebuild them through filters and joins on the column, so only the database's column privileges keep them from a script you do not trust.
 

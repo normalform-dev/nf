@@ -394,4 +394,40 @@ describe("nf run", () => {
     expect(statSync(join(dir, ".nf", "token.key")).mode & 0o777).toBe(0o600);
     for (const f of filesUnder(join(dir, "runs"))) expect(leaks(f.text), f.path).toEqual([]);
   });
+
+  it("(j) keeps the key and .nf/.gitignore beside the root's nf.yaml when the run starts in a subfolder, and never rewrites the file", () => {
+    // A repository whose nf.yaml is at its root, found by walking up from src/deep/ (docs/design/config.md).
+    const dir = join(tmp, "repo-j");
+    const deep = join(dir, "src", "deep");
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    mkdirSync(deep, { recursive: true });
+    const yaml = readFileSync(join(root, "examples", "nf.yaml"), "utf8").replace("runsDir: ../.nf/runs", "runsDir: runs").replace("    writer:", "    restricted: [public.customers.name]\n    writer:");
+    writeFileSync(join(dir, "nf.yaml"), yaml);
+    writeFileSync(join(deep, "names.ts"), META + "export default async () => [...await sql`SELECT name FROM customers ORDER BY id`.opts({ limit: 3 })]\n");
+    const env: Record<string, string | undefined> = { ...process.env, HOME: join(tmp, "home-j") };
+    delete env.NF_CONFIG;
+    delete env.NF_RUNS_DIR;
+    const cli = join(root, "dist", "src", "cli", "main.js");
+    const names = () => {
+      const envelope = JSON.parse(execFileSync(process.execPath, [cli, "run", "names.ts", "--quiet"], { cwd: deep, encoding: "utf8", env })) as { ok: boolean; result: { name: string }[] };
+      expect(envelope.ok).toBe(true);
+      for (const row of envelope.result) expect(row.name).toMatch(TOKEN);
+      return envelope.result.map((r) => r.name);
+    };
+    const nfDir = join(dir, ".nf");
+    const gitignore = join(nfDir, ".gitignore");
+    const first = names();
+    expect(statSync(join(nfDir, "token.key")).mode & 0o777).toBe(0o600);
+    expect(statSync(nfDir).mode & 0o777).toBe(0o700);
+    expect(readFileSync(gitignore, "utf8")).toBe("# Created by nf automatically.\n*\n");
+    expect(readdirSync(deep)).toEqual(["names.ts"]);
+    // An existing .nf/.gitignore is left as the team wrote it.
+    writeFileSync(gitignore, "!conformance/\n");
+    expect(names()).toEqual(first);
+    expect(readFileSync(gitignore, "utf8")).toBe("!conformance/\n");
+    // A project whose .nf/ and key predate the file gets it on the next run.
+    rmSync(gitignore);
+    expect(names()).toEqual(first);
+    expect(readFileSync(gitignore, "utf8")).toBe("# Created by nf automatically.\n*\n");
+  });
 });

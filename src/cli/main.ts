@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 // nf: the Normal Form command line. stdout carries one JSON document and nothing else; progress goes to stderr.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
 import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
+import { ensureNfDir } from "../runtime/nf-dir.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { loadToolbox } from "../toolbox/load.js";
 import { toolsetTools } from "../toolbox/tools.js";
@@ -26,8 +27,9 @@ Usage:
   nf check <script.ts | -> [--args]  Read and check meta and args. Sends nothing
   nf catalog [table] [--source s]    The catalog of a source, as JSON
   nf types [--source s] [--out dir] [--scripts dir]
-                                     Write script.d.ts, tables.d.ts and a tsconfig.json that
-                                     checks the scripts in --scripts (default ./scripts)
+                                     Write script.d.ts, tables.d.ts and a tsconfig.json into --out (default
+                                     .nf/types beside nf.yaml) that checks the scripts in --scripts (default
+                                     scripts/ beside nf.yaml)
   nf adapter test [source]           Run the conformance suite against a source that holds the seeded
                                      shop, print its report and keep it in .nf/conformance/<source>.json
                                      beside nf.yaml
@@ -50,7 +52,8 @@ Usage:
                                      the run tool allows (default observe); apply stays on the CLI
 
 Options of run:
-  --config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)
+  --config <file>        nf.yaml (default: $NF_CONFIG; without it the nearest nf.yaml or nf.yml from here up to the
+                         repository root)
   --source <a,b>         Sources to configure; the first is the default (default: the first in the config)
   --args <json|@file>    Arguments, checked against meta.args
   --mode <mode>          observe (default), propose or apply
@@ -66,7 +69,7 @@ Options of run:
   --quiet                No progress on stderr
   --compact              Print the JSON document on one line, whatever the command and even on failure
   --tools-file <file>    An MCP Toolbox tools.yaml whose sources and tools the run may use (repeatable).
-                         Without an nf.yaml, the files are the whole configuration
+                         When no nf.yaml or nf.yml is found, the files are the whole configuration
   --toolset <name>       Offer the script only the named tools of this Toolbox toolset
   --auth <service>=<file> A token for a Toolbox authService, read from the file (repeatable)
 
@@ -401,6 +404,7 @@ async function main(argv: string[]): Promise<number> {
     const doc = { source: name, connector: connector ? { package: connector.package, version: connector.version } : null, ...report };
     const file = conformancePath(dirname(cfg.path), name);
     try {
+      ensureNfDir(join(dirname(cfg.path), ".nf"));
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
     } catch (e) {
@@ -423,13 +427,27 @@ async function main(argv: string[]): Promise<number> {
         else out({ source: adapter.name, card: adapter.card, identity: adapter.identity, schemas: await adapter.catalog.schemas(), tables: await adapter.catalog.tables(values.schema) });
         return EXIT.ok;
       }
-      const dir = resolve(values.out ?? join(".nf", "types"));
+      // The defaults sit beside nf.yaml, so that they agree with nf scripts about where scripts/ is. A value on
+      // the command line is relative to the current folder, as every path there is.
+      const nfDir = join(dirname(cfg.path), ".nf");
+      const dir = resolve(values.out ?? join(nfDir, "types"));
+      const scripts = resolve(values.scripts ?? join(dirname(cfg.path), "scripts"));
       const tables = await tablesDts(adapter, values.schema);
       try {
         mkdirSync(dir, { recursive: true });
+        // Only the .nf beside nf.yaml gets a .gitignore, never a folder that --out chose elsewhere. The two are
+        // compared by real path, because --out may name that .nf through a symbolic link. A missing nfDir means
+        // that dir is not inside it.
+        let inside: string;
+        try {
+          inside = relative(realpathSync(nfDir), realpathSync(dir));
+        } catch {
+          inside = "..";
+        }
+        if (inside !== ".." && !inside.startsWith(".." + sep) && !isAbsolute(inside)) ensureNfDir(nfDir);
         writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));
         writeFileSync(join(dir, "tables.d.ts"), tables);
-        writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, resolve(values.scripts ?? "scripts")) || "."), null, 2) + "\n");
+        writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, scripts) || "."), null, 2) + "\n");
       } catch (e) {
         throw new UsageError(`cannot write the types to ${dir}: ${(e as Error).message}`);
       }
