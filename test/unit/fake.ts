@@ -23,6 +23,7 @@ export interface Fake extends Adapter {
 }
 
 const card = (writer: boolean): DialectCard => ({
+  contract: "1.0",
   engine: "fake",
   version: "1",
   level: writer ? 3 : 2,
@@ -31,6 +32,7 @@ const card = (writer: boolean): DialectCard => ({
   limit: "limit",
   catalog: "none",
   features: { describe: true, describeExpressionTypes: true, exactDecimal: true, rowEstimate: true, returning: true, readOnly: "transaction", concurrentStatements: true },
+  guard: { sideEffectRoutines: [], sessionStatements: [] },
   notes: [],
 });
 
