@@ -3,3 +3,4 @@ dist/
 .nf/
 *.log
 .env
+.claude/
