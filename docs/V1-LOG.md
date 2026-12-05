@@ -378,3 +378,22 @@ Adam asked for three more things through a side session while phase 4b was being
 - *Config discovery* (docs/design/config.md) is built first, as a small part of its own, because the guide, the help and the docs describe it.
 - *Arm C's script API is frozen* in bench/lib/script-api-full.d.ts, a copy of spec/script.d.ts at 9182621, the commit the full benchmark ran on, so a rerun asks the same question of the model and phase 4b's comment edits to the contract can merge.
 
+
+### Cross-review fixes (PR #37)
+
+**What happened.** Before phase 4b started, independent reviewers read the code merged since phase 2 against the contracts and docs. A second review then checked the fixes. PR #37 fixes every defect that was confirmed, plus a cursor overflow that the benchmark found, and each fix has a regression test. Three of the defects were security defects:
+
+- a proposed `DELETE` could leak raw restricted values in its before sample when the statement named the table as `U&"..."` or wrote through a view;
+- a PostgreSQL table with a `DO INSTEAD ... RETURNING` rule could do the same;
+- a restricted table name longer than 63 bytes slipped past the exposure check, because PostgreSQL cuts such a name to 63 bytes before it resolves it.
+
+The runtime now tokenizes a change's samples by each column's origin, as it already did for reads, and withholds a sample whose origin it cannot know. PostgreSQL's identifier length is read at sign-on into a new optional card field, `identifiers.maxBytes`, listed under contract 1.1. The other fixes cover the following: resume and replay fidelity (budget meters, journaled refusals, the replay's default source and `catalog.profile`'s time), names such as `constructor` in `--source`, `--toolset`, `--auth` and Toolbox files, BC and infinite dates in the workspace, and a row count above 2^32 that crashed the PostgreSQL cursor.
+
+**Decisions:**
+
+- *Samples are tokenized by origin, not by the table name in the statement.* Reading the table name better was the alternative. It was rejected because no reading of the text handles views or rules, while the origin the database reports does.
+- *A sample with an unknown origin is withheld with a warning, not shown.* This means a change through a view, or through a connector whose writer reports no origins, shows no samples on a source with restricted columns. Showing them with every column tokenized was rejected, because it would tokenize columns that are not restricted and still miss the rule case.
+- *On resume and replay, a script's `budget.statements` and `budget.rows` meters count each call that the journal answered at its original cost.* The run's own meters, its budget checks and the envelope still count only what the run itself spent. Without this, a script that pages by its budget returned a different result on resume.
+- *The equal-meters promise is narrowed rather than made exact.* Inside a `pipeline` stage or a function passed to `parallel`, the journal answers every pending call at once, while the original run counted each call as its rows arrived. A replay cannot repeat that timing. `docs/reference.md` therefore promises equal readings only where no other call is in flight.
+
+**For you to decide.** A replay of a run that stopped on a spent statement or row budget, or on `ESTIMATE_EXCEEDED`, still ends with `REPLAY_MISS` rather than the original stop. This matches the documented rule that a replay spends nothing and that the over-budget call was never sent. Changing it means journaling budget stops, which is a design change, so I left it as it is.
