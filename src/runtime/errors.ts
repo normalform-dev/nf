@@ -120,11 +120,14 @@ export const exitOf = (code: string): Exit => (CODES as Record<string, Exit>)[co
 
 /** A refusal or a limit raised by the bridge itself, before or instead of a database call. */
 export class StopError extends Error {
-  code: string;
-  constructor(code: keyof typeof STOP_EXIT, message: string) {
+  code: Code;
+  /** What to do next, when this raise site knows better than the code's entry in hints.ts. */
+  next?: string;
+  constructor(code: Code, message: string, next?: string) {
     super(message);
     this.name = "StopError";
     this.code = code;
+    if (next) this.next = next;
   }
 }
 
@@ -150,22 +153,28 @@ export class RestrictedError extends StopError {
 
 /** Bad script, bad meta, bad arguments, bad configuration. */
 export class UsageError extends Error {
-  code: string;
-  constructor(message: string, code = "USAGE") {
+  code: Code;
+  /** What to do next, when this raise site knows better than the code's entry in hints.ts. */
+  next?: string;
+  constructor(message: string, code: Code = "USAGE", next?: string) {
     super(message);
     this.name = "UsageError";
     this.code = code;
+    if (next) this.next = next;
   }
 }
 
 /** Sign-on failed, or the identity is not one a read path may use. */
 export class SignOnError extends Error {
-  code: string;
+  code: Code;
   source: string;
-  constructor(source: string, message: string, code = "SIGN_ON_FAILED") {
+  /** What to do next, when this raise site knows better than the code's entry in hints.ts. */
+  next?: string;
+  constructor(source: string, message: string, code: Code = "SIGN_ON_FAILED", next?: string) {
     super(message);
     this.name = "SignOnError";
     this.code = code;
     this.source = source;
+    if (next) this.next = next;
   }
 }
