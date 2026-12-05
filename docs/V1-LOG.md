@@ -37,6 +37,38 @@ These rules hold throughout: the repositories stay private, nothing is published
 
 **Results.** Type check clean; 205 unit tests and 86 PostgreSQL integration tests pass.
 
+### The development loop (PR #1) and contract 1.0 (PR #2)
+
+**What changed.** `NF_PGDATABASE` picks the database for the example config, the seed and the PostgreSQL tests, and `scripts/test-db.mjs` creates a seeded copy with the same grants as `shop`, so that agents working in parallel never reseed each other's rows. `CLAUDE.md` gives agents the layout, the checks and the rules. `spec/adapter.d.ts` is now contract 1.0, and `docs/design/phase1.md` fixes the decisions that the parallel parts of phase 1 share.
+
+**Decisions.**
+
+- *The contract was written before the work was split.* The contract text is short, and every part of phase 1 depends on it, so it went in first as its own pull request. The cards got the new fields with empty guard lists, and the runtime does not enforce them until the phase 1 runtime pull request.
+- *The ledger of applied tokens: yes, one per host.* The roadmap left open whether hosts keep a ledger of applied tokens. A ledger in the runs directory is a small amount of code and closes the one replay gap that binding tokens to rows cannot close, a repeated `INSERT`. A token whose `applying` line has no line after it stays refused, because the change may have committed. Refusing to apply twice is safer than applying twice. The alternatives were no ledger, which would leave the replay gap open, or a ledger in the database, which needs a table the writer may write to on every engine.
+- *Guard refusals use the existing `READ_ONLY` code.* An agent handles a refused routine the same way as any other refused write, so it gets no code of its own.
+- *The example connector is SQLite through `node:sqlite`.* It needs no server and no native addon, so the connector gate runs anywhere, including CI.
+- *The roadmap session was archived.* The session "Normal Form adapter drivers and JSON-RPC protocol", which owned `ROADMAP.md`, was archived after phase 0 was pushed. From here, this build session edits the roadmap itself and records each edit in this log.
+
+**Failed and redone.** The first launch of phase 1's wave 1 started before PR #2 merged, so its agents would have branched from a `main` without the contract. It was stopped within a minute, its worktrees and branches were removed, and it was launched again after the merge.
+
+### The Mapepire client (PR #4) and its place in CI (PR #9)
+
+**What changed.** `src/adapters/mapepire/client.ts` starts the Mapepire server from `normalform-dev/mapepire-jdbc` as a child process in its `--single` mode and speaks its protocol over standard input and output. The session "Fork Mapepire server and prototype general JDBC" wrote it, a review agent found 11 defects, and that session fixed them, two of them in the server (mapepire-jdbc PRs #2 and #3). `scripts/build-mapepire.sh` builds the server jar and fetches pgjdbc and jt400 with strict checksums into `.nf/mapepire/`.
+
+**Decisions.**
+
+- *A client of our own, not a fork of `mapepire-js`.* `nf` needs only the child-process transport, so a small client is less to maintain than a fork that tracks upstream's WebSocket and TLS code. A Mapepire server already running on the IBM i can be reached later through upstream `mapepire-js`.
+- *Rows as arrays in column order.* Two result columns can share a name, and drivers spell catalog column names in different cases, so position is the only reliable key.
+- *Exact numbers on by default*, because the adapter contract requires decimals and large integers as strings.
+- *One child process per JDBC connection.* A source with a writer starts a second client for the write path.
+- *The adapter keeps its own deadline.* The server's timeout is in whole seconds, and under memory pressure the server can stop answering without an error, so the adapter closes the client when its deadline passes.
+- *Db2 for i sets ISO date and time formats*, because jt400 otherwise returns a date in the job's format, such as `01/31/25`.
+- *No CI secret was created.* CI's own token cannot read the private `mapepire-jdbc` repository. CI runs the protocol tests, which need neither Java nor a database, with the unit tests. The tests through pgjdbc run in CI only when the repository has a secret `MAPEPIRE_REPO_TOKEN` that can read `mapepire-jdbc`. **Until Adam adds that secret, those tests run only locally.** The alternative of making `mapepire-jdbc` public was ruled out, because the repositories stay private.
+
+**Tested.** 16 protocol tests run in CI. 18 PostgreSQL tests through pgjdbc and 11 IBM i tests through jt400 passed locally, run by the fork session.
+
+**Fixed along the way.** Agent worktrees live under `.claude/` inside the checkout, and vitest's path filter picked up their copies of the tests. `vitest.config.ts` now excludes `.claude/`.
+
 ### Phase 1: the guard of observe mode
 
 **Decisions.**

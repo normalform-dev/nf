@@ -62,6 +62,13 @@
             "required": ["user"],
             "additionalProperties": false,
             "properties": { "user": { "type": "string" } }
+          },
+          "connector": {
+            "type": "object",
+            "description": "The custom connector that served this source (type: module). package and version are null for a connector named by a path",
+            "required": ["package", "version"],
+            "additionalProperties": false,
+            "properties": { "package": { "type": ["string", "null"] }, "version": { "type": ["string", "null"] } }
           }
         }
       }

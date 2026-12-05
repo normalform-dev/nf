@@ -51,6 +51,13 @@ export interface RunOptions {
   progress?: (line: string) => void;
 }
 
+/** The package and version of a custom connector, which src/cli/connector.ts records on its adapter. */
+function connectorOf(adapter: Adapter): { connector?: { package: string | null; version: string | null } } {
+  const c = (adapter as { connector?: { package?: unknown; version?: unknown } }).connector;
+  if (!c) return {};
+  return { connector: { package: typeof c.package === "string" ? c.package : null, version: typeof c.version === "string" ? c.version : null } };
+}
+
 export interface EnvelopeError {
   code: string;
   message: string;
@@ -94,6 +101,8 @@ export interface Envelope {
     identity: { user: string; can_write: boolean }; read_only: string[];
     /** The identity the write path signed on as. Present only when a propose or apply ran on this source. */
     writer?: { user: string };
+    /** The custom connector that served this source: its package and version, both null for a connector named by a path. */
+    connector?: { package: string | null; version: string | null };
   }[];
   result?: unknown;
   error?: EnvelopeError;
@@ -418,6 +427,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           name, engine: adapter.card.engine, version: adapter.card.version, level: adapter.card.level, contract: adapter.card.contract,
           identity: { user: id.user, can_write: id.canWrite },
           read_only: [...(id.canWrite ? [] : ["identity"]), adapter.card.features.readOnly].filter((v, i, a) => a.indexOf(v) === i),
+          ...connectorOf(adapter),
         });
         semaphores.set(name, new Semaphore(concurrency));
       }

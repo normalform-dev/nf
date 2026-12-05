@@ -34,7 +34,17 @@ Use two roles: one that can only read, and one for changes. Never use the role t
 4. Revoke `CREATE` on the schema and the database from `PUBLIC`, so that neither role can create objects.
 5. Put the passwords in environment variables and refer to them in `nf.yaml` as `${NAME}`. If you use `url`, its user and password belong to the reader only; give the writer its own `writer.user` and `writer.password`.
 
-To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`.
+To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`. For a source served by a connector, this shows what the connector reports, which it may not have checked against the engine (see [Connectors](#connectors)).
+
+## Connectors
+
+A connector named in a `type: module` source runs inside the `nf` process, outside the sandbox, with the same access to files, network and environment variables as `nf` itself. Installing one is like installing a database driver, so install only connectors you trust, and pin their versions.
+
+A connector that states conformance level 1 cannot make its engine refuse a write, so the identity is the only guard on its read path. `nf` refuses such a source unless it sets `readOnlyAccount: true`, which is your statement that the account it signs on as may only read. Set it only after you have checked that account's privileges. A level 1 connector built with the adapter kit that reports no identity shows the user `unknown` with `"canWrite": false`, which rests on that statement alone. At level 2 and 3 the kit refuses a connector that reports no identity, so `nf` never reports an unchecked read-only identity for a source that does not set `readOnlyAccount`.
+
+The envelope's `sources[].connector` records the package name and version of the connector that served each source, so a run can be traced to the code that ran it.
+
+The example SQLite connector opens its file read-only and runs only `SELECT`, `WITH` and `VALUES`, alone or after `EXPLAIN`. It refuses every other statement before SQLite compiles it, because SQLite applies many `PRAGMA` settings, some of them for the whole process, while it compiles them. It runs each statement in a child process, which it kills at the statement's deadline. It reports a file that the `nf` process can write as an identity that may write, so make the file read-only, as [Write a connector](connectors.md) shows.
 
 ## allowWritableReader
 
