@@ -182,7 +182,7 @@ export const COMMANDS: CommandDoc[] = [
   {
     name: "--version",
     usage: "nf --version",
-    summary: "Prints the version. `nf -v` does the same",
+    summary: "Prints the version. `nf -V` does the same",
     prints: '`{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact`',
     example: "nf --version",
   },
@@ -196,6 +196,7 @@ export const OPTIONS = [
   {
     name: "config",
     type: "string",
+    short: "c",
     arg: "<file>",
     commands: ["run", "catalog", "types", "adapter test", "sources", "runs", "runs show", "scripts", "scripts save", ...NOTES, "mcp", "guide"],
     default: "`$NF_CONFIG`, then the nearest `nf.yaml` or `nf.yml` from the current folder up to the repository root",
@@ -207,6 +208,7 @@ export const OPTIONS = [
   {
     name: "source",
     type: "string",
+    short: "s",
     arg: "<a,b>",
     commands: ["run", "catalog", "types", "adapter test", "guide"],
     default: "The first source in the file",
@@ -216,6 +218,7 @@ export const OPTIONS = [
   {
     name: "args",
     type: "string",
+    short: "a",
     arg: "<json | @file>",
     commands: ["run", "check"],
     default: "`{}`",
@@ -224,6 +227,7 @@ export const OPTIONS = [
   {
     name: "mode",
     type: "string",
+    short: "m",
     arg: "<mode>",
     commands: ["run", "mcp"],
     default: "`observe`",
@@ -244,6 +248,7 @@ export const OPTIONS = [
   {
     name: "budget",
     type: "string",
+    short: "b",
     arg: "<k=v,...>",
     commands: ["run", "mcp"],
     default: "See [Budgets](#budgets)",
@@ -285,6 +290,7 @@ export const OPTIONS = [
   {
     name: "quiet",
     type: "boolean",
+    short: "q",
     commands: ["run", "mcp"],
     default: "Off",
     meaning: "Prints no progress lines",
@@ -337,6 +343,7 @@ export const OPTIONS = [
   {
     name: "out",
     type: "string",
+    short: "o",
     arg: "<dir>",
     commands: ["types"],
     default: "`.nf/types` in the folder that holds `nf.yaml`",
@@ -353,6 +360,7 @@ export const OPTIONS = [
   {
     name: "tools-file",
     type: "string",
+    short: "t",
     arg: "<file>",
     multiple: true,
     commands: ["run", "check", "catalog", "types", "adapter test", "sources", "scripts", "scripts save", ...NOTES, "mcp", "guide"],
@@ -415,7 +423,18 @@ export const OPTIONS = [
     default: "Off",
     meaning: "Prints the command's help on stdout and exits 0, whatever else the command line holds",
   },
+  {
+    name: "version",
+    type: "boolean",
+    short: "V",
+    commands: ["--version"],
+    default: "Off",
+    meaning: "Prints the version. It takes the place of a command, as `nf --version`, rather than following one",
+  },
 ] as const satisfies readonly OptionDoc[];
+
+/** The one-letter form of an option, without the dash. */
+export const shortOf = (name: string): string | undefined => (OPTIONS as readonly OptionDoc[]).find((o) => o.name === name)?.short;
 
 /** The values parseArgs gives for the options, typed from the table. */
 export type OptionValues = {
@@ -483,7 +502,8 @@ const wrap = (text: string, width: number, indent: string): string => {
   return lines.map((l, i) => (i ? indent + l : l)).join("\n");
 };
 
-const optionLine = (o: OptionDoc) => `--${o.name}${o.short ? `, -${o.short}` : ""}${o.arg ? ` ${o.arg}` : ""}`;
+// -c, --config <file>; an option with no short form is indented by the width of "-c, ", so the long names line up.
+const optionLine = (o: OptionDoc) => `${o.short ? `-${o.short}, ` : "    "}--${o.name}${o.arg ? ` ${o.arg}` : ""}`;
 
 /** The text of nf --help. Its first line sends a reader to nf guide. */
 export function topHelp(): string {
@@ -499,6 +519,10 @@ export function topHelp(): string {
     ...COMMANDS.map((c) => `  ${c.usage.split("\n")[0]!.padEnd(width)}  ${plain(firstSentence(c.summary))}`),
     "",
     "Run nf <command> --help for a command's options.",
+    `Short forms: ${(OPTIONS as readonly OptionDoc[])
+      .filter((o) => o.short)
+      .map((o) => `-${o.short} --${o.name}`)
+      .join(", ")}.`,
     "Exit codes: 0 returned, 1 script failed, 2 usage, 3 query failed, 4 refused, 5 sign-on, 6 budget spent, 7 approval.",
   ];
   return lines.join("\n");
