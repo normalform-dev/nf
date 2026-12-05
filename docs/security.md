@@ -1,6 +1,6 @@
 # Security
 
-This page explains what keeps a Normal Form run from changing a database, what it does not protect against, and how to set up the two database identities.
+This page explains what keeps a Normal Form run from changing a database, what it does not protect against, how to set up the two database identities, and how `nf` handles the tokens of MCP Toolbox auth services.
 
 ## What protects a run
 
@@ -35,6 +35,21 @@ Use two roles: one that can only read, and one for changes. Never use the role t
 5. Put the passwords in environment variables and refer to them in `nf.yaml` as `${NAME}`. If you use `url`, its user and password belong to the reader only; give the writer its own `writer.user` and `writer.password`.
 
 To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`. For a source served by a connector, this shows what the connector reports, which it may not have checked against the engine (see [Connectors](#connectors)).
+
+## Tokens and claims
+
+A named tool from an MCP Toolbox file can take a parameter from a claim of a signed-in user's token, as [Use an MCP Toolbox tools.yaml](toolbox.md#act-for-a-signed-in-user) shows. The token comes from the host, never from the script: from `--auth <service>=<file>` on the command line, from `identity` in the library, and, for the MCP server, from the variables `NF_AUTH_<SERVICE>`.
+
+| What | How `nf` handles it |
+|---|---|
+| Verification | Before the script starts, `nf` checks each token's signature against the service's published keys, then its audience and expiry, and for a Google token its issuer. A token that fails any check stops the run with `AUTH_REQUIRED`, and the message says which check failed without repeating the token |
+| The claims | They stay in the `nf` process. The script never sees the token or its claims, and cannot pass a value for a claim-filled parameter: `nf` refuses one with `BAD_ARGS` |
+| The envelope and the journal | They hold a claim's value only where a parameter binds it, in that call's `params`, because the evidence records what was sent. The token and the other claims, such as the subject, appear nowhere |
+| Replays | A call's journal key includes the values a token filled, so a resumed or replayed run answers a tool call from the journal only under a token with the same claims. A replay therefore verifies the token again, which reaches the authorization server |
+
+Keep token files readable only by you, and pass them by file rather than on the command line, where other users of the machine could see them in the process list. An `authorizationServer` with `http://` lets anyone on the network path replace the keys and forge tokens, so use `https://` outside a test; the envelope warns about `http://`.
+
+A tool's statement is checked when the file loads: `nf` refuses one that writes, such as an `INSERT` or a data-modifying `WITH`. That check reads the statement's text, so the reading identity and the engine's read-only session remain what stops a write, as for any `sql` call. A Toolbox template parameter, which Toolbox pastes into the statement's text, is accepted only as the name of a table or a column that the catalog has, and `nf` quotes it.
 
 ## Connectors
 

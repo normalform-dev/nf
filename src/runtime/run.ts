@@ -10,6 +10,8 @@ import { Ledger, type LedgerLine } from "./ledger.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
 import { render, type Rendered } from "./render.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
+import type { Toolbox } from "../toolbox/load.js";
+import { bindTools, type BoundTools } from "../toolbox/tools.js";
 
 export type Mode = "observe" | "propose" | "apply";
 
@@ -55,6 +57,12 @@ export interface RunOptions {
   defaultLimit?: number;
   /** Progress lines for a person watching. */
   progress?: (line: string) => void;
+  /** Named tools from MCP Toolbox files (src/toolbox), which the script calls as tools.<name>({...}). */
+  toolbox?: Toolbox;
+  /** The run's identity: a token for each auth service of the toolbox, verified before the script starts. */
+  identity?: Record<string, string>;
+  /** Offer the script only the tools of this toolset. */
+  toolset?: string;
 }
 
 /** The package, version and proof of level of a custom connector, which src/cli/connector.ts records on its adapter. */
@@ -94,6 +102,8 @@ export interface EvidenceEntry {
   label: string;
   kind: string;
   source: string;
+  /** For kind tool: the named tool that ran. */
+  tool?: string;
   statement?: string;
   portable?: string;
   params?: unknown[];
@@ -153,8 +163,8 @@ export interface RunOutcome {
 const sha = (x: unknown) => createHash("sha256").update(typeof x === "string" ? x : JSON.stringify(x)).digest("hex");
 /** A digest of a set of rows that does not depend on their order. */
 const rowsDigest = (rows: Record<string, unknown>[]) => sha(rows.map((row) => JSON.stringify(row)).sort());
-const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply"]);
-const CACHEABLE = new Set(["sql", "describe", "explain", "catalog"]);
+const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply", "tool"]);
+const CACHEABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
 const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys"]);
 const SAMPLE = 3;
 /** Keys per statement when a change reads its rows by primary key: far below any engine's parameter limit. */
@@ -425,6 +435,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       folder = new RunFolder(opts.runsDir, runId);
       folder.write("script.ts", opts.script);
     }
+    // The identity is verified before any source signs on. A replay verifies it too, because the values that
+    // claims fill are part of each tool call's journal key.
+    const tools: BoundTools | undefined = opts.toolbox ? await bindTools(opts.toolbox, { identity: opts.identity ?? {}, ...(opts.toolset !== undefined ? { toolset: opts.toolset } : {}), sources: sourceNames }) : undefined;
+    if (tools) warnings.push(...tools.warnings);
     if (earlier && opts.resume) for (const e of earlier.entries) if (!e.error && CACHEABLE.has(e.kind)) cache.set(e.key, e);
     if (earlier && opts.replay) for (const e of earlier.entries) replayed.set(e.key, e);
 
@@ -508,6 +522,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const call = async (c: Record<string, unknown>): Promise<unknown> => {
       const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown; limit?: number };
       const kind = String(c.kind);
+      /** A named tool runs like a sql call once the toolbox has made its statement. */
+      const isSql = kind === "sql" || kind === "tool";
       const sourceName = String(c.source);
       const ref = `q${evidence.length + 1}`;
       // Only a string reaches the evidence: a phase or label of another type is refused below.
@@ -542,6 +558,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         } else if (kind === "apply") {
           ev.token = String(c.token);
           keyParts = [sourceName, kind, ev.token];
+        } else if (kind === "tool") {
+          if (!tools) throw new UsageError("this run has no named tools", "SCRIPT_BAD_STATEMENT");
+          ev.tool = String(c.tool);
+          const prepared = await tools.prepare(ev.tool, sourceName, c.args, cards.get(sourceName)!, adapter);
+          r = { text: prepared.text, canonical: prepared.text, params: prepared.params };
+          Object.assign(ev, { statement: r.text, params: r.params });
+          ev.label ||= `tools.${ev.tool}`;
+          keyParts = [sourceName, kind, ev.tool, r.text, r.params, options.limit ?? null];
         } else {
           r = render(adapter ?? null, c.parts);
           if (adapter) {
@@ -557,7 +581,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // The guard of observe mode: a statement that calls a routine with side effects, or that is a
         // session statement, from the card's lists is refused before it is sent. A replay sends nothing and
         // gets the refusal from the journal, where the original run recorded it.
-        if (kind === "sql" && mode === "observe" && !opts.replay) {
+        if (isSql && mode === "observe" && !opts.replay) {
           const refusal = guardRefusal(cards.get(sourceName)!, r!.text);
           if (refusal) throw new GuardError(refusalMessage(refusal));
         }
@@ -600,8 +624,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "apply") return await applyChange(adapter!, ev, key, t);
 
         // sql and catalog: these run on the source and spend the budget
-        const limit = kind === "sql" ? (options.limit ?? defaultLimit) : Infinity;
-        if (kind === "sql" && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
+        const limit = isSql ? (options.limit ?? defaultLimit) : Infinity;
+        if (isSql && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
         const hit = cache.get(key);
         if (hit) {
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
@@ -611,7 +635,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         let reserved = 0;
         try {
           if (spent.rows >= limits.rows) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
-          if (kind === "sql" && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
+          if (isSql && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
             takeStatements(1);
             const est = (await adapter!.explain(r!.text, r!.params)).estimatedRows;
             ev.estimated_rows = est;
@@ -637,10 +661,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
               left = free - reservedRows;
               // A catalog call reads its rows whole, so they are counted when they arrive instead, and it
               // needs only one row free to start.
-              if (left >= (kind === "sql" ? Math.min(limit, free) : 1)) break;
+              if (left >= (isSql ? Math.min(limit, free) : 1)) break;
               await new Promise<void>((resolve) => rowWaiters.push(resolve));
             }
-            if (kind === "sql") reservedRows += maxRows = reserved = Math.min(limit, left);
+            if (isSql) reservedRows += maxRows = reserved = Math.min(limit, left);
             takeStatements(1);
             if (kind === "catalog") {
               const rows = (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
@@ -934,7 +958,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     };
 
     const host: Host = {
-      info: { defaultSource, sources: sourceNames.map((name) => ({ name, card: cards.get(name) })) },
+      info: { defaultSource, sources: sourceNames.map((name) => ({ name, card: cards.get(name) })), ...(tools ? { tools: tools.visible } : {}) },
       call: (op, payload) => {
         // Once the script has settled, a call it did not await sends nothing new.
         if (closed) return Promise.resolve({ error: { code: "REFUSED", message: "the script has finished: a call it did not await is not sent", stop: true } });
@@ -993,6 +1017,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   } catch (e) {
     // Before the script starts: usage, or sign-on. A database error here can only come from signing on.
     if (e instanceof SignOnError || e instanceof UsageError) return failWith(e.code as Code, e.message);
+    // A token of the run's identity that failed verification (AUTH_REQUIRED).
+    if (e instanceof StopError) return failWith(e.code as Code, e.message);
     if (e instanceof DbError) return failWith("SIGN_ON_FAILED", e.message, e.sqlstate ? { sqlstate: e.sqlstate } : {});
     return failWith("INTERNAL", (e as Error)?.stack ?? String(e));
   } finally {

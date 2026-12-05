@@ -150,7 +150,7 @@ export default async function () {
 }
 ```
 
-Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts).
+Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose`, `tools` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts).
 
 Create a `scripts` folder in the repository and save the script in it as `scripts/orders-by-status.ts`:
 
@@ -237,11 +237,14 @@ Replace `db.example.com`, `sales` and the role name with your own. Leave out `wr
 
 To read Db2 for i on an IBM i, use a source of `type: mapepire` with `engine: db2i`, which [docs/db2i.md](docs/db2i.md) sets up.
 
+If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file tools.yaml` instead of writing an `nf.yaml`. Its PostgreSQL sources become sources, and a script calls its tools as `tools.<name>({ ... })`, as [docs/toolbox.md](docs/toolbox.md) shows.
+
 ## Next steps
 
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
+- [docs/toolbox.md](docs/toolbox.md) runs the tools of an existing MCP Toolbox `tools.yaml` from a script, with parameters filled from a signed-in user's token.
 - [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example, and how `nf adapter test` checks that a connector reaches the level its card states.
 - [docs/ROADMAP.md](docs/ROADMAP.md) describes the phases after this one.
 

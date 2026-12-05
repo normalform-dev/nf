@@ -44,8 +44,11 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--schema <s>` | `catalog`, `types` | The source's default schema | The schema whose tables `nf catalog` lists and `nf types` writes |
 | `--out <dir>` | `types` | `.nf/types` | Where `nf types` writes its three files |
 | `--scripts <dir>` | `types` | `scripts` | The folder of scripts that the generated `tsconfig.json` checks |
+| `--tools-file <file>` | `run`, `catalog`, `types`, `adapter test` | None | An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use. Repeat it for several files. When neither `--config` nor `NF_CONFIG` names a file and the current folder has no `nf.yaml` or `nf.yml`, the Toolbox files are the whole configuration, and the default source is their first source |
+| `--toolset <name>` | `run` | All tools | Offers the script only the named tools of this Toolbox toolset or group. An unknown toolset stops the run with `USAGE` |
+| `--auth <service>=<file>` | `run` | None | A token for the Toolbox `authService` named `<service>`, read from the file with white space trimmed. Repeat it for several services. `nf` verifies each token before the script starts |
 
-`--resume` and `--replay` cannot be used together, and neither works with `--no-journal`. `nf run` checks `--mode`, `--args` and `--budget` before it creates the runs folder, so a mistyped option leaves no folder behind.
+`--resume` and `--replay` cannot be used together, and neither works with `--no-journal`. `--toolset` and `--auth` need a Toolbox file, from `--tools-file` or from `toolbox:` in `nf.yaml`, and stop the run with `USAGE` without one. `nf run` checks `--mode`, `--args` and `--budget` before it creates the runs folder, so a mistyped option leaves no folder behind.
 
 ## nf.yaml
 
@@ -76,6 +79,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `sources.<name>.<other>` | None | Yes | For `type: module`, every other field goes to the connector's `connect(options)`, together with `name`, the source name, and `configDir`, the folder that holds `nf.yaml`. The connector documents the fields it reads |
 | `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. A `db2i` source needs it, because `nf` reports every Db2 for i profile as one that may write. See [security](security.md#allowwritablereader) |
 | `sources.<name>.allowSpecialAuthorities` | `false` | No | For `type: mapepire` with `engine: db2i`, the literal `true` lets the reading profile hold `*ALLOBJ`, `*SECADM` or `*SERVICE`, which `nf` otherwise refuses with `IDENTITY_UNSAFE`. The envelope's `warnings` then names the authorities. Any other source with this field stops the command with `BAD_CONFIG`. See [security](security.md#db2-for-i) |
+| `toolbox` | None | No | A path, or a list of paths, to [MCP Toolbox files](#mcp-toolbox-files), relative to the file. Their sources join `sources`, and their tools become named tools. With `toolbox`, the file needs no `sources` |
 | `runsDir` | None | No | Where run folders are kept, relative to the file |
 | `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
 
@@ -265,7 +269,7 @@ The suite is also a library function, `runConformance({ connect, seed?, level?, 
 | 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id, or a source whose adapter implements a contract version that `nf` does not support. A call option of the wrong type, which the bridge finds while the script runs, also exits 2 |
 | 3 | A query failed and the script did not handle it, or a replay met a call its journal does not have |
 | 4 | A statement or action was refused by the run mode, the guard of observe mode, the engine's read-only mode or the identity's privileges |
-| 5 | Sign-on failed, or the identity was refused |
+| 5 | Sign-on failed, the identity was refused, or a named tool needs a verified token that the run does not have |
 | 6 | A budget was spent |
 | 7 | An approval is missing, the token was already applied or tried in this run, the ledger shows that an earlier run applied it, or the change no longer matches its proposal |
 
@@ -289,10 +293,11 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, its `url` cannot be parsed, or a connector's `connect` threw. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
 | `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files`, or on Db2 for i a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` on a source without `allowSpecialAuthorities` | Before the script starts |
 | `IDENTITY_MAY_WRITE` | 5 | The reading identity holds a write privilege and `allowWritableReader` is not set | Before the script starts |
+| `AUTH_REQUIRED` | 5 | A named tool needs a verified token that the run does not have: its `authRequired` names services the run has no token for, or a parameter is filled from a claim of such a service, or the token lacks that claim or holds a value of another type. Before the script starts, a token passed with `--auth` or `identity` that fails verification also stops the run with this code, and the message says which check failed | Yes |
 | `BUDGET_EXCEEDED`, `ESTIMATE_EXCEEDED`, `TIME_EXCEEDED` | 6 | A budget is spent | Yes |
 | `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, an `apply()` of the same token already started in this run, whether it committed, failed or is still running, or the [ledger](#the-ledger-of-applied-tokens) shows that an earlier run applied the token or may have | Yes |
 | `CHANGE_DRIFTED` | 7 | At apply, the change touched a different number of rows, or the rows held other values before or after it than when it was proposed, so it was rolled back | Yes |
-| `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })` or `sql.id()` with no name | Yes |
+| `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })`, `sql.id()` with no name, or a named tool on a source other than its own | Yes |
 | `BAD_ARTIFACT_NAME` | 1 | `save()` was given a name that is not a plain file name of letters, digits, `_` and `-` | Yes |
 | `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, and the message reads `<name>: <message>`. An error the script makes itself counts here even when it is named `StopError` or `CallError`, so a script cannot choose the run's error code: `nf` reports a call's own code only for a failure that the evidence records for that call | Yes |
 | `SCRIPT_UNKNOWN_COLUMN` | 1 | The script read a column that the row does not have | Yes |
@@ -303,8 +308,8 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded. A CPU limit reached while it loaded is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
 | `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
 | `BAD_META` | 2 | `meta` is missing or invalid. A CPU limit reached while `nf` reads it, in a getter or a `toJSON`, is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
-| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args`. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase | Yes |
-| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, and a level 1 connector whose source does not set `readOnlyAccount: true` | Before the script starts |
+| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args`. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase. A [named tool](#mcp-toolbox-files) call also ends the run with `BAD_ARGS` before anything is sent when its parameters are not one object, name a parameter the tool does not have, pass a parameter that the run's identity fills, leave out a required parameter, or give a value of the wrong type or outside its `allowedValues`, `excludedValues`, `minValue` or `maxValue`, and when a template parameter is not a table or column of the source | Yes |
+| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, a level 1 connector whose source does not set `readOnlyAccount: true`, and a Toolbox file that `nf` refuses, as [MCP Toolbox files](#mcp-toolbox-files) lists | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
 | `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
 | `NOT_SEEDED` | 2 | `nf adapter test` found that the source's database does not hold the seeded shop, so it sent nothing that could write. The message lists what differs, such as a table's row count or the status of order 7 | Before the suite's cases start |
@@ -323,13 +328,35 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
 | `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `"proven"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `"declared"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name |
 | `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
-| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
+| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: "tool"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
 | `artifacts` | Files the script saved with `save()` |
 | `warnings` | Things the caller should know, such as a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run |
 | `budget` | Each limit and how much of it the run spent, with `artifact_bytes` for `save()` and `estimated_rows` when that limit is set |
 
 When the script returns or is stopped, `nf` sends no new call, and every call already in flight finishes before the envelope is built. The envelope on stdout and `result.json` in the run folder therefore always agree.
+
+## MCP Toolbox files
+
+`nf` reads an MCP Toolbox `tools.yaml` in Toolbox's flat format, one YAML document per resource, unchanged. [Use an MCP Toolbox tools.yaml](toolbox.md) shows how. In each document `nf` fills in `${NAME}`, and `${NAME:default}` with a default, as Toolbox does: a variable that is unset or empty takes the default, `${NAME:}` has the empty string as its default, and a variable with no default that is unset or empty stops the command with `BAD_CONFIG`. `nf` fills in each value after it reads the YAML, so a value from the environment cannot add fields to the file. Names are unique per kind across all the files.
+
+| Kind | What `nf` reads | What it refuses with `BAD_CONFIG` |
+|---|---|---|
+| `source` | `type: postgres` with `host`, `port`, `database`, `user` and `password`, which become a source of the PostgreSQL adapter. `queryParams` become the query of a connection URL, so `sslmode` and the like apply, and `connectTimeout` is in seconds. `readOnly` is accepted, because every source is read-only. `queryExecMode` and `sqlCommenter` are ignored with a warning | Any other `type`, named in the message; an unknown field; a name that does not start with a letter or `_` |
+| `tool` | `type: postgres-sql` with `source`, `description`, `statement`, `parameters`, `templateParameters` and `authRequired`. `$1`, `$2` and so on bind the parameters in the order `parameters` lists them. One trailing semicolon is dropped. `annotations` and `ui` are ignored | Any other `type`, named in the message; a statement that does not start with `SELECT`, `WITH`, `VALUES` or `TABLE`, holds more than one statement, or uses `INSERT`, `UPDATE` (other than `FOR UPDATE`), `DELETE`, `MERGE` or `INTO` outside strings and comments; `scopesRequired`; an unknown field; a source, auth service or template parameter that is not defined |
+| Parameter | `name`, `type` (`string`, `integer`, `float`, `boolean` or `array` with `items`), `description`, `required`, `default`, `allowedValues`, `excludedValues`, `minValue`, `maxValue`, and `authServices: [{ name, field }]` for a value filled from a token claim | `type: map`; `secure: true`; `escape`; a default of the wrong type; a claim-filled parameter that is optional or has a default; an unknown field |
+| Template parameter | `type: string`, written in the statement as `{{.name}}`. At the call, the value must be the name of a table, `schema.table`, or a column of the source's catalog, and `nf` writes it as a quoted name, as `sql.id` does | Any other type, and any other use of `{{ }}` in the statement, such as `{{array .columns}}` |
+| `toolset`, `group` | The `tools` list. A group's prompts and resources are skipped with a warning | A tool that is not defined |
+| `authService` | `type: generic` with `audience`, `authorizationServer` and optional `scopesRequired`; `type: google` with `clientId` | `mcpEnabled: true`; any other `type`; an unknown field |
+| `prompt`, `resource`, `resourceTemplate`, `embeddingModel`, and unknown kinds | Nothing: each is skipped, and the envelope's `warnings` names it | |
+
+A document without `kind`, such as a file in Toolbox's older format with a `sources:` map, stops the command with `BAD_CONFIG`.
+
+A value of `allowedValues` or `excludedValues` matches a parameter's value when it equals it, or when, read as a regular expression, it matches the whole value. In a script, `tools.<name>(args)` checks the values against the declared types before anything is sent, and fills a missing optional parameter with its default, or with `NULL` when it has none.
+
+A token for an auth service, from `--auth` or the library's `identity`, is verified before the script starts. For `type: generic`, `nf` reads `<authorizationServer>/.well-known/openid-configuration`, takes the key set from its `jwks_uri`, and checks the token's signature, that its `aud` holds `audience`, that it has an `exp` that has not passed, and that its `scope` holds every scope of `scopesRequired`. For `type: google`, it checks the signature against Google's keys, that `aud` is `clientId`, that `iss` is Google, and the expiry. An `authorizationServer` that uses `http://` works, and the envelope's `warnings` says so. A tool with `authRequired` needs a verified token of one of the services it names, and a claim-filled parameter takes the claim from the first service in its list that the run holds a token for.
+
+The library exports `loadToolbox`, `listTools`, which gives each tool's name, description, source, parameters as a JSON Schema without the claim-filled ones, toolsets and auth services, `invokeTool`, which runs one tool by name as a run of its own, and `identityFromEnv`, which reads the tokens from the variables `NF_AUTH_<SERVICE>`, the service's name in upper case with every character other than a letter, digit or `_` written as `_`. All are in `src/toolbox/`.
 
 ## Run folders
 
