@@ -424,7 +424,7 @@ async function main(argv: string[]): Promise<number> {
         return EXIT.ok;
       }
       const dir = resolve(values.out ?? join(".nf", "types"));
-      const tables = await tablesDts(adapter, values.schema);
+      const tables = await tablesDts(adapter, values.schema, { notesDir: cfg.notesDir ?? null, ...(s.restricted ? { restricted: s.restricted } : {}) });
       try {
         mkdirSync(dir, { recursive: true });
         writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));

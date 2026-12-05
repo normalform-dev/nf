@@ -191,7 +191,7 @@ The envelope's `result` holds one entry per status:
 npx nf types --config examples/nf.yaml --scripts scripts
 ```
 
-The command writes `.nf/types/` with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Each interface carries a comment that gives the table's qualified name, its kind, its estimated row count, its primary key and its foreign keys, such as `customer_id -> public.customers.id`, and each field carries a comment with the column's type in the database, how its value arrives in the script, for example `numeric(12,2) -> a decimal string such as "10.10"`, and whether it may be null. An editor shows these comments when you hover over a field. Type-check the scripts:
+The command writes `.nf/types/` with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Each interface carries a comment that gives the table's qualified name, its kind, its estimated row count, its primary key, its foreign keys, such as `customer_id -> public.customers.id`, and the accepted [field notes](docs/reference.md#field-notes) about it. Each field carries a comment with the column's type in the database, how its value arrives in the script, for example `numeric(12,2) -> a decimal string such as "10.10"`, whether it may be null, and its accepted notes; a column that `nf.yaml` lists under `restricted` says `restricted: arrives as a keyed token` instead of how its value arrives. An editor shows these comments when you hover over a field. Type-check the scripts:
 
 ```bash
 npx tsc -p .nf/types/tsconfig.json

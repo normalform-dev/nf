@@ -1,7 +1,9 @@
 // The examples suite against a real server: every script in examples/scripts runs through the built nf as
 // examples/scripts/manifest.json says and returns the manifest's oracle values with the evidence it claims, and
 // every recovery pair in examples/recover ends with its folder's code and, fixed, returns ok. The oracle values in
-// the manifest were computed with independent SQL against the rows that examples/seed.mjs generates.
+// the manifest were computed with independent SQL against the rows that examples/seed.mjs generates. Last, nf types
+// and the MCP describe tool give the archive the same row types, whose comments carry its keys, an accepted field
+// note and its restricted column.
 //
 // The runs use a temporary nf.yaml with three sources, which this file writes: shop (the database of
 // NF_PGDATABASE, with its writer), archive (a copy of the shop made with scripts/test-db.mjs that lacks the orders
@@ -13,6 +15,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CODES } from "../../src/runtime/errors.js";
@@ -132,8 +136,9 @@ function check(actual: unknown, expected: unknown, path: string): void {
 }
 
 /** The options of nf run for a step. */
-function runOptions(s: { args?: unknown; mode?: string; source?: string; budget?: Record<string, number>; approve?: unknown; resume?: unknown; replay?: unknown }): string[] {
+function runOptions(s: { args?: unknown; mode?: string; source?: string; budget?: Record<string, number>; approve?: unknown; resume?: unknown; replay?: unknown; noJournal?: boolean }): string[] {
   const out: string[] = ["--quiet"];
+  if (s.noJournal) out.push("--no-journal");
   if (s.args !== undefined) out.push("--args", JSON.stringify(s.args));
   if (s.mode) out.push("--mode", s.mode);
   if (s.source) out.push("--source", s.source);
@@ -189,4 +194,33 @@ describe("the recovery pairs", () => {
       }, 120_000);
     }
   }
+});
+
+describe("the row types of the archive", () => {
+  it("carry its keys, its accepted notes and its restricted column, in nf types and in the MCP describe tool alike", async () => {
+    const proposed = await nf(["run", join(scriptsDir, "archive-note.ts"), ...runOptions({ source: "shop,archive" })]);
+    expect(proposed.exit, JSON.stringify(proposed.doc.error)).toBe(0);
+    const accepted = await nf(["notes", "accept", at(proposed.doc, "result.id") as string, "--by", "examples"]);
+    expect(accepted.exit, JSON.stringify(accepted.doc)).toBe(0);
+
+    const out = join(tmp, "types");
+    const types = await nf(["types", "--source", "archive", "--out", out]);
+    expect(types.exit, JSON.stringify(types.doc)).toBe(0);
+    const dts = readFileSync(join(out, "tables.d.ts"), "utf8");
+    expect(dts).toMatch(/ \* public\.customers, table, about \d+ rows\n \* Primary key: id\n \* Foreign key: region_id -> public\.regions\.id\n/);
+    expect(dts).toMatch(/\/\*\* character varying\(\d+\) -> restricted: arrives as a keyed token, not null \*\/\n {2}name: string;/);
+    expect(dts).toMatch(/ \* Note: The archive holds orders from \S+ to 2025-12-24; newer orders are only in the shop\.\n {3}\*\/\n {2}order_date: /);
+
+    // The SDK's client gives the child only the variables it is given, so the database's name is passed to it.
+    const transport = new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--config", config, "--quiet"], env: { NF_PGDATABASE: db }, cwd: tmp });
+    const client = new Client({ name: "examples", version: "0" });
+    await client.connect(transport);
+    try {
+      const described = (await client.callTool({ name: "describe", arguments: { source: "archive" } })) as { isError?: boolean; content: { text: string }[] };
+      expect(described.isError, described.content[0]?.text).toBeUndefined();
+      expect(described.content[0]!.text).toBe(dts);
+    } finally {
+      await client.close();
+    }
+  }, 120_000);
 });

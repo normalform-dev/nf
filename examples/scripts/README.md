@@ -12,13 +12,20 @@ Most examples need only the shop of [`examples/nf.yaml`](../nf.yaml). From the r
 npx nf run examples/scripts/first-query.ts --config examples/nf.yaml
 ```
 
-Without `--config`, nf looks for `nf.yaml` in the current folder and then in each parent folder up to the repository's root. Pass the arguments that the manifest lists with `--args`, and the mode with `--mode`:
+Without `--config`, nf reads `nf.yaml` in the current folder, or the file that `NF_CONFIG` names. Pass the arguments that the manifest lists with `--args`, and the mode with `--mode`:
 
 ```bash
 npx nf run examples/scripts/lookup.ts --config examples/nf.yaml --args '{"customer":5,"month":"2024-10"}'
 ```
 
-Four examples need more than the shop. `named-tool.ts` calls the named tool of [`examples/tools.yaml`](../tools.yaml), so pass `--tools-file examples/tools.yaml --source shop-tools`. `sources-overview.ts`, `two-sources.ts`, `restricted-tokens.ts` and `archive-note.ts` read a second source named `archive`: a copy of the shop that lacks the orders placed after 2025-12-24 and restricts `customers.name`. The test makes that copy with `node scripts/test-db.mjs shop_archive`, deletes the late orders, and adds the source to a temporary `nf.yaml`:
+Five examples need more than the shop. `named-tool.ts` calls the named tool of [`examples/tools.yaml`](../tools.yaml), so pass `--tools-file examples/tools.yaml --source shop-tools`. The other four read a second source named `archive`, which is a copy of the shop that lacks the orders placed after 2025-12-24 and restricts `customers.name`. To make that copy, create a seeded database named `shop_archive` and delete its late orders as the admin role of the compose container:
+
+```bash
+node scripts/test-db.mjs shop_archive
+podman compose exec postgres psql -U postgres -d shop_archive -c "DELETE FROM order_lines WHERE order_id IN (SELECT id FROM orders WHERE order_date >= '2025-12-25')" -c "DELETE FROM orders WHERE order_date >= '2025-12-25'" -c "ANALYZE"
+```
+
+Use `docker compose` in place of `podman compose` if Docker runs the container. Then copy `examples/nf.yaml` to `examples/archive.yaml` and add the source under its `sources:`:
 
 ```yaml
   archive:
@@ -30,6 +37,12 @@ Four examples need more than the shop. `named-tool.ts` calls the named tool of [
     password: ${NF_READER_PASSWORD:-nf-reader-dev}
     restricted: [public.customers.name]
     statementTimeoutMs: 2000
+```
+
+`restricted-tokens.ts` reads only the archive, so run it with `--source archive`. `sources-overview.ts`, `two-sources.ts` and `archive-note.ts` read both sources, so run them with `--source shop,archive`:
+
+```bash
+npx nf run examples/scripts/two-sources.ts --config examples/archive.yaml --source shop,archive
 ```
 
 ## The examples, in order
@@ -85,4 +98,4 @@ The manifest runs both steps, and `npm run db:seed` puts the shop back as it was
 
 ## Recovery pairs
 
-[`examples/recover/`](../recover) holds one folder per error code that a script can fix, and one folder per cause inside it, such as `UNKNOWN_COLUMN/misspelled-column`. Each holds `fails.ts`, which ends with that code, `fixed.ts`, which takes the legitimate path and returns, and `run.json`, which states the cause in one sentence and gives the arguments, mode, budget and sources both runs use. When the fix is in how the script runs rather than in its text, as for a run in the wrong mode, `run.json` gives the changed options under `fixed`. The fix for `READ_ONLY` and `RESTRICTED` is always the documented path (a proposed change, or tokens counted in the workspace), never a way around the check.
+[`examples/recover/`](../recover) holds one folder per error code that a script can fix, and one folder per cause inside it, such as `UNKNOWN_COLUMN/misspelled-column`. Each holds `fails.ts`, which ends with that code, `fixed.ts`, which takes the legitimate path and returns, and `run.json`, which states the cause in one sentence and gives the arguments, mode, budget and sources both runs use, and `"noJournal": true` for a run with `--no-journal`. When the fix is in how the script runs rather than in its text, as for a run in the wrong mode, `run.json` gives the changed options under `fixed`. `REFUSED` has one folder for each cause a script can fix, and `test/unit/examples.test.ts` gives the reason for each of its other causes, such as an apply that only a person may approve. The fix for `READ_ONLY` and `RESTRICTED` is always the documented path (a proposed change, or tokens counted in the workspace), never a way around the check.

@@ -49,8 +49,10 @@ export interface RecoveryRun {
   mode?: "observe" | "propose";
   budget?: Record<string, number>;
   source?: string;
+  /** --no-journal: the run keeps no run folder. */
+  noJournal?: boolean;
   /** Options that differ for fixed.ts, when the fix is in how the script is run rather than in its text. */
-  fixed?: { args?: unknown; mode?: "observe" | "propose"; budget?: Record<string, number>; source?: string };
+  fixed?: { args?: unknown; mode?: "observe" | "propose"; budget?: Record<string, number>; source?: string; noJournal?: boolean };
 }
 
 /** The first two lines of an example: `// Question: <one sentence>` and `// Uses: <names>`. */

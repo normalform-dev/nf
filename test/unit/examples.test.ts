@@ -1,7 +1,8 @@
 // The examples suite without a database: every example starts with its Question and Uses lines, is listed in
 // manifest.json and README.md, names only real parts of the script API and type-checks against spec/script.d.ts;
 // together the examples use every global, member and meta field; and every error code that a script fixes has a
-// recovery pair in examples/recover or a reason in EXEMPT. test/pg/examples.test.ts runs them.
+// recovery pair in examples/recover or a reason in EXEMPT, as does every cause of REFUSED in REFUSED_CAUSES.
+// test/pg/examples.test.ts runs them.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +28,7 @@ const SCRIPT_OWNED_UNTIL_CODE_DOCS = [
   "UNKNOWN_COLUMN", "UNKNOWN_TABLE", "SYNTAX", "TYPE", "TIMEOUT", "REFUSED", "READ_ONLY", "RESTRICTED", "BUDGET_EXCEEDED",
   "ESTIMATE_EXCEEDED", "TIME_EXCEEDED", "SCRIPT_ERROR", "SCRIPT_UNKNOWN_COLUMN", "SCRIPT_CPU_LIMIT", "SCRIPT_MEMORY_LIMIT",
   "SCRIPT_STACK_LIMIT", "SCRIPT_BAD_STATEMENT", "BAD_ARTIFACT_NAME", "RESULT_INVALID", "BAD_SCRIPT", "SCRIPT_SYNTAX", "BAD_META",
-  "BAD_ARGS", "TOO_MANY_SOURCES", "NO_SOURCE",
+  "BAD_ARGS", "TOO_MANY_SOURCES", "NO_SOURCE", "OTHER",
 ];
 
 /** Script-owned codes that no single script run on the seeded shop can end with, and why. */
@@ -36,7 +37,26 @@ const EXEMPT: Record<string, string> = {
   BAD_RUN_ID: "only a --resume or --replay value that is not a run id raises it",
   NO_SUCH_RUN: "only a --resume or --replay naming a run that the runs folder does not hold raises it",
   REPLAY_MISS: "only a sequence of runs raises it: a replay of a run whose script has changed since",
-  OTHER: "it is a database error that nf cannot classify, and no statement on the seeded shop produces one reliably",
+};
+
+/**
+ * Each place in src/runtime/run.ts that refuses a call with REFUSED, found by a part of its message, with the
+ * recovery pair of examples/recover/REFUSED that shows its fix, or the reason no script can fix it. A new raise
+ * site fails the test until it is added here.
+ */
+const REFUSED_CAUSES: Record<string, { pair: string } | { exempt: string }> = {
+  "reading meta": { exempt: "only nf's own reading of a script's meta raises it, and that sends no call" },
+  "the workspace has no writer": { pair: "workspace-write" },
+  "propose needs a run started in propose": { pair: "propose-in-observe" },
+  "apply needs a run started in apply mode": { exempt: "only a person applies a change, by approving its token" },
+  "has no writer identity": { exempt: "the source needs a writer identity in nf.yaml, which only a person can add" },
+  "that starts with its verb": { pair: "statement-not-leading-verb" },
+  "has no RETURNING": { exempt: "the engine cannot report the rows a change touches, and no script changes that" },
+  "nothing may follow its semicolon": { pair: "two-statements" },
+  "remove the statement's RETURNING clause": { pair: "returning-given" },
+  "keeps no run folder": { pair: "save-without-run-folder" },
+  "this run has no notes folder": { exempt: "nf run and nf mcp always give a run the notes folder of nf.yaml, so only a program that calls run() without one meets it" },
+  "a call it did not await": { exempt: "the script has already returned, so this refusal never ends a run" },
 };
 
 async function scriptOwned(): Promise<string[]> {
@@ -163,8 +183,8 @@ describe("the recovery pairs in examples/recover", () => {
       }
       const r = JSON.parse(text(join(p.dir, "run.json"))) as RecoveryRun;
       expect(r.cause, `${p.code}/${p.cause}: run.json cause is one sentence`).toMatch(/^[A-Za-z].+\.$/);
-      for (const k of Object.keys(r)) expect(["cause", "args", "mode", "budget", "source", "fixed"], `${p.code}/${p.cause}: run.json ${k}`).toContain(k);
-      for (const k of Object.keys(r.fixed ?? {})) expect(["args", "mode", "budget", "source"], `${p.code}/${p.cause}: run.json fixed.${k}`).toContain(k);
+      for (const k of Object.keys(r)) expect(["cause", "args", "mode", "budget", "source", "noJournal", "fixed"], `${p.code}/${p.cause}: run.json ${k}`).toContain(k);
+      for (const k of Object.keys(r.fixed ?? {})) expect(["args", "mode", "budget", "source", "noJournal"], `${p.code}/${p.cause}: run.json fixed.${k}`).toContain(k);
       if (r.mode) expect(["observe", "propose"]).toContain(r.mode);
     }
   });
@@ -179,7 +199,14 @@ describe("the recovery pairs in examples/recover", () => {
     }
   });
 
-  it("give REFUSED one pair for each cause an agent can fix", () => {
-    expect(pairs.filter((p) => p.code === "REFUSED").map((p) => p.cause)).toEqual(["propose-in-observe", "returning-given", "two-statements", "workspace-write"]);
+  it("give REFUSED one pair for each cause an agent can fix, and a reason for each other cause", () => {
+    const run = text(join(root, "src", "runtime", "run.ts"));
+    // Every REFUSED raise site: the text of its message, as a string or a template literal.
+    const sites = [...run.matchAll(/stop\("REFUSED", (?:"((?:[^"\\]|\\.)*)"|`([^`]*)`)|code: "REFUSED", message: "([^"]*)"/g)].map((m) => m[1] ?? m[2] ?? m[3]!);
+    expect(sites.length).toBeGreaterThan(0);
+    for (const site of sites) expect(Object.keys(REFUSED_CAUSES).filter((k) => site.includes(k)), `REFUSED_CAUSES names the raise site "${site}" once`).toHaveLength(1);
+    for (const k of Object.keys(REFUSED_CAUSES)) expect(sites.some((site) => site.includes(k)), `"${k}" is part of a REFUSED message in run.ts`).toBe(true);
+    const wanted = Object.values(REFUSED_CAUSES).flatMap((c) => ("pair" in c ? [c.pair] : [])).sort();
+    expect(pairs.filter((p) => p.code === "REFUSED").map((p) => p.cause)).toEqual(wanted);
   });
 });
