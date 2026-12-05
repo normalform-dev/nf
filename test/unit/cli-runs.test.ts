@@ -9,6 +9,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/cli/config.js";
 import { listRuns, showRun } from "../../src/cli/runs.js";
 import { configSources, listSources, type SourceEntry } from "../../src/cli/sources.js";
+import { hintOf } from "../../src/runtime/hints.js";
 import { run } from "../../src/runtime/run.js";
 import { type Fake, fakeAdapter, opts } from "./fake.js";
 
@@ -113,12 +114,15 @@ describe("nf sources", () => {
 
   it("with --check, signs on to each source, reports each failure on its own, and exits with the first failure's code", () => {
     const r = nf(dir, ["sources", "--check"], { NF_TEST_UNSET_PASSWORD: "x" });
-    const sources = r.doc.sources as { name: string; check: { ok: boolean; error?: { code: string } } }[];
+    const sources = r.doc.sources as { name: string; check: { ok: boolean; error?: { code: string; next?: string; see?: string } } }[];
     expect(sources.map((s) => [s.name, s.check.ok, s.check.error?.code])).toEqual([
       ["pg", false, "SIGN_ON_FAILED"],
       ["ibmi", false, "BAD_CONFIG"],
       ["conn", false, "BAD_CONFIG"],
     ]);
+    // Each failure carries what to do next and the guide topic, as every error nf reports does.
+    for (const s of sources) expect(s.check.error, s.name).toMatchObject({ next: expect.stringMatching(/\S/), see: `nf guide ${s.check.error!.code}` });
+    expect(sources[0]!.check.error!.next).toBe(hintOf("SIGN_ON_FAILED").next);
     expect(r.status).toBe(5);
   });
 

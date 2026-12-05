@@ -224,6 +224,14 @@ describe("guide topics", () => {
   it("prints meta, envelope, errors, examples, an example and commands", () => {
     expect(topicText(["meta"])).toMatch(/- `name: string`[\s\S]*- `budget\?/);
     expect(topicText(["envelope"])).toMatch(/- `ok`: [\s\S]*- `warnings`/);
+    // The fields' detail beyond the schema's one-line descriptions reaches the guide, not only the reference.
+    expect(topicText(["envelope"])).toContain('A call of a named tool has `kind: "tool"` and names the tool in `tool`');
+    expect(topicText(["envelope"])).toContain("an entry of kind `load`, whose `table` names the workspace table and whose `from`");
+    expect(topicText(["envelope"])).toContain('`writer` names the writer identity');
+    expect(topicText(["envelope"])).toContain('`"proven"` when `nf adapter test` proved');
+    expect(topicText(["envelope"])).toContain("`job` is present on a Db2 for i source");
+    expect(topicText(["envelope"])).toContain("It has `artifact_bytes` for `save()`, and `estimated_rows` when that limit is set");
+    expect(topicText(["envelope"])).toContain("It holds the script's `name`, its `sha256`");
     expect(topicText(["errors"])).toMatch(/### A fault in nf\n\n- `INTERNAL` \(exit 1\): /);
     expect(topicText(["errors"])).toMatch(/- `BUDGET_EXCEEDED` \(exit 6, ends the run\): /);
     expect(topicText(["examples"])).toContain("- `revenue`");

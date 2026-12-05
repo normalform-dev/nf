@@ -137,14 +137,32 @@ export function readScriptApi(text: string): { globals: GlobalDoc[]; meta: Surfa
   return { globals: [...globals.values()], meta };
 }
 
-/** The envelope's fields, from the schema's descriptions. */
+/**
+ * What a top-level field holds beyond its one-line description in the schema, appended to that description, so that
+ * the reference's table and nf guide envelope (and the MCP guide tool) both carry it. The field names here are the
+ * schema's own; spec/envelope.schema.json describes each of them in full.
+ */
+const ENVELOPE_DETAIL: Record<string, string> = {
+  script: "It holds the script's `name`, its `sha256` and the `path` of the copy kept in the run folder",
+  run: "It holds the run `id`, the `mode`, `elapsed_ms`, the run it resumed (`resumed_from`) and whether it was a `replay`",
+  sources:
+    "Each entry gives the source's `engine`, `version`, conformance `level`, the version of the adapter contract its adapter implements (`contract`), its reading `identity` and its `read_only` mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `\"proven\"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `\"declared\"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name",
+  evidence:
+    "Each entry gives the statement, its canonical form (`portable`), its `params`, its `rows`, its timing, and whether the journal answered it (`cached`). A call of a named tool has `kind: \"tool\"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell",
+  changes: "Each entry gives the change's `token`, `verb`, `table`, `affected` rows and whether it was `applied`",
+  budget: "It has `artifact_bytes` for `save()`, and `estimated_rows` when that limit is set",
+};
+
+/** The envelope's fields, from the schema's descriptions and ENVELOPE_DETAIL. */
 function readEnvelope(schema: Record<string, unknown>): Surface["envelope"] {
   const props = schema.properties as Record<string, { description?: string; $ref?: string }>;
   const required = new Set(schema.required as string[]);
   const defs = schema.$defs as Record<string, { properties?: Record<string, { description?: string }>; required?: string[] }>;
   const out: Surface["envelope"] = [];
   for (const [field, p] of Object.entries(props)) {
-    out.push({ field, required: required.has(field), description: p.description ?? "" });
+    const detail = ENVELOPE_DETAIL[field];
+    const description = p.description ?? "";
+    out.push({ field, required: required.has(field), description: detail ? `${description.replace(/\.?$/, ".")} ${detail}` : description });
     if (field === "error") {
       const e = defs.error!;
       for (const [k, v] of Object.entries(e.properties ?? {}))

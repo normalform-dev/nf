@@ -38,6 +38,11 @@ export interface OptionDoc {
   env?: string;
   /** What the option does. The first sentence is what a command's help prints. */
   meaning: string;
+  /**
+   * The default or meaning that one command's help prints in place of the shared one, for an option that works
+   * differently there, such as --config under mcp. The reference's options table keeps the shared text.
+   */
+  helpFor?: Readonly<Record<string, { default?: string; meaning?: string }>>;
 }
 
 export const VERSION = "0.1.0";
@@ -197,6 +202,7 @@ export const OPTIONS = [
     env: "NF_CONFIG",
     meaning:
       "The configuration file. `--config` wins over `NF_CONFIG`, and both turn off the search that [Where nf finds nf.yaml](#where-nf-finds-nfyaml) describes. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to a file it finds. `nf mcp` reads `nf.yaml` only in the folder it starts in, not its parents",
+    helpFor: { mcp: { default: "`$NF_CONFIG`, then `nf.yaml` or `nf.yml` in the folder `nf mcp` starts in, not its parents" } },
   },
   {
     name: "source",
@@ -223,6 +229,10 @@ export const OPTIONS = [
     default: "`observe`",
     meaning:
       "For `run`, `observe`, `propose` or `apply`. For `mcp`, the highest mode the `run` tool allows, `observe` or `propose`; `apply` stops `nf mcp` with `USAGE`, because the server never applies a change",
+    helpFor: {
+      run: { meaning: "The mode the run starts in: `observe`, `propose` or `apply`" },
+      mcp: { meaning: "The highest mode the `run` tool allows, `observe` or `propose`; `apply` stops `nf mcp` with `USAGE`, because the server never applies a change" },
+    },
   },
   {
     name: "approve",
@@ -482,7 +492,8 @@ export function topHelp(): string {
     "Start here: nf guide prints your sources and everything a script can use.",
     "",
     `nf ${VERSION}: one script per question, one evidence envelope per run. Every command but help, guide and mcp`,
-    "prints one JSON document on stdout; progress goes to stderr.",
+    "prints one JSON document on stdout; progress goes to stderr. Without --config or NF_CONFIG, nf reads the nearest",
+    "nf.yaml or nf.yml from the current folder up to the repository root, and nf mcp reads only the folder it starts in.",
     "",
     "Commands:",
     ...COMMANDS.map((c) => `  ${c.usage.split("\n")[0]!.padEnd(width)}  ${plain(firstSentence(c.summary))}`),
@@ -506,8 +517,9 @@ export function commandHelp(cmd: string): string {
     const width = Math.max(...opts.map((o) => optionLine(o).length));
     out.push("Options:");
     for (const o of opts) {
-      const extra = [o.default ? `default: ${plain(o.default)}` : "", o.env ? `env ${o.env}` : ""].filter(Boolean).join("; ");
-      const text = `${plain(firstSentence(o.meaning))}.${extra ? ` (${extra})` : ""}`;
+      const { default: dflt, meaning } = { default: o.default, meaning: o.meaning, ...o.helpFor?.[cmd] };
+      const extra = [dflt ? `default: ${plain(dflt)}` : "", o.env ? `env ${o.env}` : ""].filter(Boolean).join("; ");
+      const text = `${plain(firstSentence(meaning))}.${extra ? ` (${extra})` : ""}`;
       out.push(`  ${optionLine(o).padEnd(width)}  ${wrap(text, 96 - width, " ".repeat(width + 4))}`);
     }
   }

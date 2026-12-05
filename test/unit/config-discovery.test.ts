@@ -238,5 +238,15 @@ describe("finding nf.yaml", () => {
     expect(help("types")).toContain("--scripts <dir> The folder of scripts that the generated tsconfig.json checks. (default: scripts in the folder that holds nf.yaml, the folder that nf scripts reads)");
     expect(help("run")).toContain("no nf.yaml or nf.yml is found, the Toolbox files are the whole configuration");
     expect(help("mcp")).toContain("Without --config or NF_CONFIG it reads nf.yaml only in the folder it starts in, not its parents");
+    // nf mcp's own option list must not contradict its summary: its --config default is its start folder, and its
+    // --mode takes observe or propose only.
+    expect(help("mcp")).toContain("--config <file> The configuration file. (default: $NF_CONFIG, then nf.yaml or nf.yml in the folder nf mcp starts in, not its parents; env NF_CONFIG)");
+    expect(help("mcp")).not.toContain("up to the repository root");
+    expect(help("mcp")).toContain("--mode <mode> The highest mode the run tool allows, observe or propose; apply stops nf mcp with USAGE, because the server never applies a change. (default: observe)");
+    expect(help("mcp")).not.toContain("propose or apply");
+    expect(help("run")).toContain("--mode <mode> The mode the run starts in: observe, propose or apply. (default: observe)");
+    // nf --help states both rules, as the hand-written help did before the options table.
+    const top = spawnSync(process.execPath, [cli, "--help"], { cwd: home, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home } }).stdout.replace(/\s+/g, " ");
+    expect(top).toContain("Without --config or NF_CONFIG, nf reads the nearest nf.yaml or nf.yml from the current folder up to the repository root, and nf mcp reads only the folder it starts in.");
   });
 });

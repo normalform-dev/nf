@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Adapter } from "../../spec/adapter.js";
 import { DbError, SignOnError, UsageError } from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
 import { checkContract } from "../runtime/run.js";
 import { type Config, resolveSource } from "./config.js";
 import { type ConnectorAdapter, conformancePath, connectSource, levelOf, locate } from "./connector.js";
@@ -30,8 +31,8 @@ export interface SourceCheck {
   identity?: { user: string; safe: boolean; can_write: boolean; reasons: string[] };
   /** What a run on this source would warn about, such as a reading identity that may write and is accepted. */
   warnings?: string[];
-  /** Present when the sign-on or the identity check failed. */
-  error?: { code: string; message: string };
+  /** Present when the sign-on or the identity check failed, with what to do next and the guide topic, as every error nf reports carries. */
+  error?: { code: string; message: string; next: string; see: string };
 }
 
 export interface ListedSource {
@@ -125,7 +126,9 @@ async function check(entry: SourceEntry, inspect?: (adapter: Adapter) => void): 
   } catch (e) {
     const code = e instanceof UsageError || e instanceof SignOnError ? e.code : e instanceof DbError ? "SIGN_ON_FAILED" : "INTERNAL";
     const identity = adapter ? { identity: { user: adapter.identity.user, safe: adapter.identity.safe, can_write: adapter.identity.canWrite, reasons: adapter.identity.reasons } } : {};
-    return { check: { ok: false, ...identity, error: { code, message: (e as Error).message } }, ...(adapter ? { adapter } : {}) };
+    // The raise site's own next wins over the code's entry in hints.ts, as in the CLI's failure document.
+    const own = e instanceof UsageError || e instanceof SignOnError ? e.next : undefined;
+    return { check: { ok: false, ...identity, error: { code, message: (e as Error).message, ...hintOf(code, own) } }, ...(adapter ? { adapter } : {}) };
   } finally {
     await adapter?.close().catch(() => {});
   }
