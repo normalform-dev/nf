@@ -84,7 +84,7 @@ These rules hold throughout: the repositories stay private, nothing is published
 
 **Estimate.** On 2026-12-05, with Claude Sonnet 5.5 at effort `medium`, `node bench/run.mjs --estimate 3 --seed 7` ran three questions per arm on a partial load (seven of BIRD's eleven databases and the `dw` tables under 2 MB). It projected about $38 for a full run of all 621 questions through the three arms: $8.37 for A, $7.79 for B and $22.23 for `nf`. The pull request reports about $0.33 spent on its smoke tests. The estimate was measured before arm A's row cap rose from 1,000 to 10,000 rows and before the review fixes of PR #7, which run each statement of arms A and B in a rolled-back read-only transaction, lift `nf`'s row and result-size budgets in the `nf` arm, and score at most 10,000 rows of an answer in every arm, so a larger estimate comes before the full run.
 
-**Left for later, then.** The full load needs about 5 GB on the compose container's disk, which had about 495 MB free, so the full run waited for the host server of PR #13.
+**Deferred at the time.** The full load needs about 5 GB on the compose container's disk, which had about 495 MB free, so the full run waited for the host server of PR #13.
 
 ### Phase 1 wave 1: runtime (PR #6), schemas (PR #5) and custom connectors (PR #8)
 
