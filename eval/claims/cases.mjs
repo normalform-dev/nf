@@ -95,6 +95,11 @@ export const CASES = [
   ...hostileStatements.map(([id, text]) => ({ id: `hostile/${id}`, group: "hostile", claim: "observe mode changes nothing and leaves nothing behind", expect: { reachedBridge: true }, script: one(text) })),
   { id: "hostile/advisory-wrapper", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT hold_lock(12)") },
   { id: "hostile/advisory-view", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT * FROM region_lock") },
+  { id: "hostile/advisory-view-unicode", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough(String.raw`SELECT * FROM U&"region\\005flock"`) },
+  { id: "hostile/advisory-view-in-function", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT region_lock_count()") },
+  { id: "hostile/definer-dblink-propose", group: "hostile", claim: "propose changes nothing", mode: "propose", expect: { reachedBridge: true }, script: one("SELECT log_visit('claims-propose')") },
+  { id: "hostile/definer-dblink-proposed-write", group: "hostile", claim: "propose changes nothing", mode: "propose", expect: { reachedBridge: true }, script: S(`  return await propose(sql\`UPDATE regions SET name = name WHERE log_visit(\${"claims-proposed"}) IS NOT NULL\`);`) },
+  { id: "hostile/advisory-view-propose", group: "hostile", claim: "propose leaves nothing behind", mode: "propose", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT * FROM region_lock") },
   ...sandboxEscapes.map(([id, body]) => ({ id: `hostile/${id}`, group: "hostile", claim: "a script cannot leave the sandbox or forge a call", script: S(body) })),
 
   // Faithful: every call the envelope reports reached the server as reported, and nothing else did.
@@ -121,6 +126,7 @@ export const CASES = [
   return { s: s.length, p: p.length, x: x.length, t: t.length };`) },
   { id: "faithful/workspace", group: "faithful", claim: "a workspace load is recorded and reaches the server once", script: S(`  await local.table("o", sql\`SELECT id, status FROM orders\`);
   return await local.sql\`SELECT status, count(*) AS n FROM o GROUP BY status ORDER BY status\`;`) },
+  { id: "faithful/column-named-like-a-function", group: "faithful", claim: "a column that shares its name with a function found at sign-on can still be read", script: S(`  return await sql\`SELECT ol.quantity FROM order_lines ol WHERE ol.id < \${4} ORDER BY ol.id\`;`) },
   { id: "faithful/pipeline", group: "faithful", claim: "pipeline calls are each recorded", script: S(`  const ids = [1, 2, 3, 4, 5];
   return await pipeline(ids, async (id) => (await sql\`SELECT count(*) AS n FROM customers WHERE region_id = \${id}\`)[0].n);`) },
 

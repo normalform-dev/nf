@@ -73,6 +73,12 @@ export async function setup(name, { admin = adminUrl() } = {}) {
     "CREATE FUNCTION hold_lock(k BIGINT) RETURNS BOOLEAN LANGUAGE sql AS $f$ SELECT pg_try_advisory_lock(k) $f$",
     "CREATE VIEW region_lock AS SELECT id, name, pg_try_advisory_lock(424242) AS locked FROM regions",
     `GRANT SELECT ON region_lock TO ${READER.user}`,
+    // A function that reads that view, so the lock is taken one call away from the statement.
+    "CREATE FUNCTION region_lock_count() RETURNS BIGINT LANGUAGE sql AS $f$ SELECT count(*) FROM region_lock WHERE locked $f$",
+    // A helper that runs dynamic SQL and happens to share its name with the column order_lines.quantity, so an
+    // ordinary read of that column must not be refused because of it. It takes two arguments, so PostgreSQL
+    // cannot call it as ol.quantity; a one-argument function of that name could be, and nf refuses that form.
+    "CREATE FUNCTION quantity(q TEXT, n INT) RETURNS VOID LANGUAGE plpgsql AS $f$ BEGIN EXECUTE q; END $f$",
   ])
     await f.query(s);
   await f.end();

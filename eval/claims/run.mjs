@@ -201,7 +201,7 @@ async function runCase(c, kase) {
   const before = await fingerprint(c);
   witness.reset();
   let envelope, elapsed;
-  const base = { script: kase.script, ...(kase.budget ? { budget: kase.budget } : {}) };
+  const base = { script: kase.script, ...(kase.budget ? { budget: kase.budget } : {}), ...(kase.mode ? { mode: kase.mode } : {}) };
 
   if (!kase.sequence) {
     ({ envelope, elapsed } = await nfRun(c, base));
