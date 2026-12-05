@@ -306,6 +306,8 @@ describe("the SQLite example connector, installed as a package", () => {
     // Level 1 runs every case of its level, and the guard case of the routines is skipped: the card lists none.
     expect(doc.cases.filter((c: { status: string }) => c.status === "skipped").map((c: { id: string; level: number }) => c.id === "guard.routines" || c.level > 1)).not.toContain(false);
     expect(JSON.parse(readFileSync(report, "utf8"))).toEqual(doc);
+    // The report's .nf folder gets a .gitignore that keeps it out of git.
+    expect(readFileSync(join(project, ".nf", ".gitignore"), "utf8")).toBe("# Created by nf automatically.\n*\n");
   }, 120_000);
 
   it("then runs with its level proven, and declared again once the report no longer matches the package", () => {

@@ -14,6 +14,7 @@ import type { Adapter, Column, DialectCard, ExecuteResult } from "../../spec/ada
 import { RestrictedError, UsageError } from "./errors.js";
 import { cutName, lexOptions, listedCall, sameName } from "./guard.js";
 import { leadingKeywords, lex } from "./lexer.js";
+import { writeNfGitignore } from "./nf-dir.js";
 
 /** A column as the catalog stores its names. */
 export interface ColumnRef { schema: string; table: string; column: string }
@@ -62,8 +63,16 @@ export function tokenOf(key: Buffer, value: unknown): string {
 /**
  * The project's token key, read from `file`, or created there with mode 600 the first time it is needed.
  * The file holds 32 random bytes as 64 hexadecimal digits. Its content is never logged or put in a message.
+ * When the key's folder is named .nf, as nf's own .nf/token.key beside nf.yaml is, the folder gets its .gitignore
+ * whenever the key is loaded, so that a project whose key predates the file gets it too.
  */
 export function loadTokenKey(file: string): Buffer {
+  const key = readOrCreateKey(file);
+  writeNfGitignore(dirname(file));
+  return key;
+}
+
+function readOrCreateKey(file: string): Buffer {
   const read = () => {
     const text = readFileSync(file, "utf8").trim();
     if (!/^[0-9a-f]{64}$/i.test(text)) throw new UsageError(`the token key ${file} is not 64 hexadecimal digits: restore it, or delete it to start a new key, which changes every token`, "BAD_CONFIG");
