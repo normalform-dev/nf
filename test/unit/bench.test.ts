@@ -1,13 +1,33 @@
 // The benchmark's scorer (execution match between a model's answer and the gold SQL's rows), the filter
-// that stands between the BIRD dump and psql, the load over a connection, the BEAVER gold fixes, and the nf
-// arm's counts. No network, no database.
-import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
-import { countEvidence } from "../../bench/lib/arms.mjs";
+// that stands between the BIRD dump and psql, the load over a connection, the BEAVER gold fixes, the nf
+// arm's counts, and the full benchmark's warm-up split, reuse of the baseline, notes policy, kill criterion
+// and arm C. No network, no database.
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it } from "vitest";
+import type { CatalogColumn } from "../../spec/adapter.js";
+import { C_CALLS, countEvidence, createArm, missingCatalogCalls } from "../../bench/lib/arms.mjs";
 import { filterDump, lex } from "../../bench/lib/dump.mjs";
+import {
+  applyPolicy,
+  type BenchRecord,
+  binomialUpperTail,
+  changedIds,
+  freshCounts,
+  killCriterion,
+  killSentence,
+  policyDecision,
+  POLICY_BY,
+  reusePlan,
+  reuseRecord,
+  splitWarmup,
+  unansweredWarmup,
+} from "../../bench/lib/full.mjs";
 import { applyGoldFixes } from "../../bench/lib/gold-fixes.mjs";
 import { runSql, splitLines } from "../../bench/lib/run-sql.mjs";
 import { hasTopLevelOrderBy, normalizeValue, sameRows, score } from "../../bench/lib/score.mjs";
+import { acceptNote, type Note, readNotes } from "../../src/notes/index.js";
 import { run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts } from "./fake.js";
 
@@ -355,5 +375,311 @@ describe("the BEAVER gold fixes", () => {
       if (f.gold_order) expect(f.order_reason?.length).toBeGreaterThan(0);
       if (f.action === "port" || f.action === "fix") expect(f.sql).not.toMatch(/`|\bWITH ROLLUP\b|\bSTR_TO_DATE\b|\bIFNULL\b|\bCONCAT\(|\bFORMAT\(/i);
     }
+  });
+});
+
+// ------------------------------------------------------------------ the full benchmark of phase 3
+
+const tmp = mkdtempSync(join(tmpdir(), "nf-bench-"));
+afterAll(() => rmSync(tmp, { recursive: true, force: true }));
+
+/** Questions of three databases: 50 of a, 7 of b and 99 of dw, in two datasets. */
+const QUESTIONS = [
+  ...Array.from({ length: 50 }, (_, i) => ({ id: `bird-${i}`, dataset: "bird", db_id: "a" })),
+  ...Array.from({ length: 7 }, (_, i) => ({ id: `bird-${50 + i}`, dataset: "bird", db_id: "b" })),
+  ...Array.from({ length: 99 }, (_, i) => ({ id: `beaver-dw-${i}`, dataset: "beaver", db_id: "dw" })),
+];
+
+describe("the warm-up split", () => {
+  it("lists the warm-up questions without a finished arm C record, so a narrowed warm-up supplies no notes", () => {
+    const { warmup } = splitWarmup(QUESTIONS, 1);
+    const rec = (id: string, arm: string, stop: string): BenchRecord => ({ id, dataset: "x", arm, stop, correct: false });
+    const all = warmup.map((q) => rec(q.id, "C", "answered"));
+    expect(unansweredWarmup(warmup, all)).toEqual([]);
+    // A --limit 1 warm-up: one question answered.
+    expect(unansweredWarmup(warmup, all.slice(0, 1))).toHaveLength(warmup.length - 1);
+    // A run that ended in a harness or API error, and a record of another arm, do not count.
+    const [first, second] = warmup;
+    const mixed = [...all.slice(2), rec(first!.id, "C", "api_error"), rec(second!.id, "B", "answered")];
+    expect(unansweredWarmup(warmup, mixed).map((q) => q.id)).toEqual([first!.id, second!.id]);
+  });
+
+  it("is the same for the same seed, whatever the input order, and changes with the seed", () => {
+    const one = splitWarmup(QUESTIONS, 1).warmup.map((q) => q.id);
+    expect(splitWarmup(QUESTIONS, 1).warmup.map((q) => q.id)).toEqual(one);
+    expect(splitWarmup([...QUESTIONS].reverse(), 1).warmup.map((q) => q.id).sort()).toEqual([...one].sort());
+    expect(splitWarmup(QUESTIONS, 2).warmup.map((q) => q.id)).not.toEqual(one);
+  });
+
+  it("keeps the warm-up and the measured questions apart, and together they are every question", () => {
+    const { warmup, measure } = splitWarmup(QUESTIONS, 7);
+    const w = new Set(warmup.map((q) => q.id));
+    expect(measure.some((q) => w.has(q.id))).toBe(false);
+    expect(warmup.length + measure.length).toBe(QUESTIONS.length);
+  });
+
+  it("sets aside 30% of each database's questions, rounded, and measures the other 70%", () => {
+    const { warmup, measure, counts } = splitWarmup(QUESTIONS, 3);
+    expect(counts).toEqual({ a: { usable: 50, warmup: 15, measure: 35 }, b: { usable: 7, warmup: 2, measure: 5 }, dw: { usable: 99, warmup: 30, measure: 69 } });
+    for (const db of ["a", "b", "dw"]) {
+      expect(warmup.filter((q) => q.db_id === db)).toHaveLength(counts[db]!.warmup);
+      expect(measure.filter((q) => q.db_id === db)).toHaveLength(counts[db]!.measure);
+    }
+  });
+
+  it("splits each database on its own, so dropping one leaves the others' splits as they were", () => {
+    const all = splitWarmup(QUESTIONS, 5).warmup.filter((q) => q.db_id === "dw").map((q) => q.id);
+    const alone = splitWarmup(QUESTIONS.filter((q) => q.db_id === "dw"), 5).warmup.map((q) => q.id);
+    expect(alone).toEqual(all);
+  });
+});
+
+describe("reuse of the baseline", () => {
+  const check = { gold_changed: { ported: { ids: ["beaver-dw-7"] }, fixed_previously_usable: { ids: ["beaver-dw-36"] } } };
+  const rec = (id: string, arm: string, extra: Partial<BenchRecord> = {}): BenchRecord => ({
+    id, dataset: id.startsWith("bird") ? "bird" : "beaver", arm, stop: "answered", correct: false, correct_set: false, cost_usd: 0.02, ...extra,
+  });
+  const baseline = {
+    name: "baseline-2026-12-05",
+    model: "claude-sonnet-5-5",
+    effort: "medium",
+    max_turns: 20,
+    results: [
+      rec("bird-1", "A", { correct: true, correct_set: true }),
+      rec("bird-1", "B", { stop: "harness_error" }),
+      rec("bird-1", "nf", { stop: "max_turns" }),
+      rec("beaver-dw-36", "A"),
+      rec("beaver-dw-113", "nf", { correct: false, correct_set: true }),
+      rec("beaver-dw-113", "B", { correct: true, correct_set: true }),
+    ],
+  };
+  const settings = { model: "claude-sonnet-5-5", effort: "medium", max_turns: 20 };
+  const questions = [
+    { id: "bird-1", dataset: "bird", db_id: "x" },
+    { id: "beaver-dw-7", dataset: "beaver", db_id: "dw" },
+    { id: "beaver-dw-36", dataset: "beaver", db_id: "dw" },
+    { id: "beaver-dw-113", dataset: "beaver", db_id: "dw", gold_order: "undetermined" },
+  ];
+
+  it("lists every gold the BEAVER check changed", () => {
+    expect([...changedIds(check)].sort()).toEqual(["beaver-dw-36", "beaver-dw-7"]);
+  });
+
+  it("reuses an unchanged question's record, marked, and asks again a changed gold, an error, a missing record and arm C", () => {
+    const plan = reusePlan({ baseline, check, questions, arms: ["A", "B", "nf", "C"], settings });
+    expect([...plan.keys()].sort()).toEqual(["beaver-dw-113|B", "beaver-dw-113|nf", "bird-1|A", "bird-1|nf"]);
+    expect(plan.get("bird-1|A")).toMatchObject({ correct: true, reused: "baseline-2026-12-05" });
+    // The turn limit is the model's own outcome, so that record is reused; a harness error is not.
+    expect(plan.get("bird-1|nf")).toMatchObject({ stop: "max_turns", reused: "baseline-2026-12-05" });
+    expect(plan.has("bird-1|B")).toBe(false);
+    // dw-36's gold changed after the baseline, which kept no answer to score against the new gold.
+    expect(plan.has("beaver-dw-36|A")).toBe(false);
+    expect(freshCounts(questions, ["A", "B", "nf", "C"], plan)).toEqual({ A: { beaver: 3 }, B: { bird: 1, beaver: 2 }, nf: { beaver: 2 }, C: { bird: 1, beaver: 3 } });
+  });
+
+  it("scores a gold whose order is undetermined again as sets, and keeps the baseline's verdict beside it", () => {
+    const r = reuseRecord(rec("beaver-dw-113", "nf", { correct: false, correct_set: true }), questions[3]!, new Set(), "baseline-2026-12-05");
+    expect(r).toMatchObject({ correct: true, baseline_correct: false, reused: "baseline-2026-12-05" });
+    const same = reuseRecord(rec("beaver-dw-113", "B", { correct: true, correct_set: true }), questions[3]!, new Set(), "baseline-2026-12-05");
+    expect(same).not.toHaveProperty("baseline_correct");
+  });
+
+  it("refuses to reuse a baseline that ran with other settings", () => {
+    expect(() => reusePlan({ baseline, check, questions, arms: ["A"], settings: { ...settings, effort: "high" } })).toThrow(/effort medium/);
+  });
+
+  it("reuses the committed baseline only where the BEAVER check left the gold alone", () => {
+    const real = JSON.parse(readFileSync(new URL("../../bench/results/baseline-2026-12-05.json", import.meta.url), "utf8"));
+    const realCheck = JSON.parse(readFileSync(new URL("../../bench/results/beaver-check-2026-12-05.json", import.meta.url), "utf8"));
+    const changed = changedIds(realCheck);
+    expect(changed.size).toBe(37);
+    const qs = [...new Set(real.results.map((r: BenchRecord) => r.id))].map((id) => ({ id: id as string, dataset: "x", db_id: "x" }));
+    const plan = reusePlan({ baseline: real, check: realCheck, questions: qs, arms: ["A", "B", "nf"], settings });
+    expect(plan.size).toBeGreaterThan(1500);
+    for (const key of plan.keys()) expect(changed.has(key.split("|")[0]!)).toBe(false);
+  });
+});
+
+describe("the notes policy", () => {
+  const col = (name: string, position: number): CatalogColumn => ({
+    schema: "public", table: "orders", name, position, type: "integer", nativeType: "integer", scale: null, nullable: false, default: null, primaryKey: position === 1,
+  });
+  const columns = [col("id", 1), col("status", 2)];
+  const connect = async () => ({ columns: async (t: string) => (t === "public.orders" ? columns : []), close: async () => {} });
+  const note = (extra: Partial<Note>) => ({ id: "note_1", run: "run_a", status: "proposed", evidence: ["q1"], ...extra });
+  /** A fake source whose catalog knows one table, orders. */
+  const source = () => {
+    const a = fakeAdapter("db", [{ match: /SELECT status/, rows: [{ status: "open" }] }]);
+    Object.assign(a.catalog, { columns: async (t: string) => (t === "orders" || t === "public.orders" ? columns : []) });
+    return a;
+  };
+
+  it("accepts a proposed note whose evidence refs are entries of the run that proposed it", () => {
+    const runs = new Map([["run_a", new Set(["q1", "q2"])]]);
+    expect(policyDecision(note({ evidence: ["q1", "q2"] }), runs)).toEqual({ accept: true });
+    expect(policyDecision(note({ evidence: ["q3"] }), runs)).toMatchObject({ accept: false, reason: expect.stringMatching(/q3/) });
+    expect(policyDecision(note({ evidence: [] }), runs).accept).toBe(false);
+    expect(policyDecision(note({ run: "run_b" }), runs).accept).toBe(false);
+    expect(policyDecision(note({ status: "rejected" }), runs).accept).toBe(false);
+  });
+
+  it("turns arm C's warm-up proposals into notes accepted by bench-policy, which arm C's measured runs are served", async () => {
+    const dir = join(tmp, "policy");
+    // A warm-up run of arm C proposes two notes through the runtime and the database's notes folder.
+    const arm = await createArm("C", { database: "db", notesDir: dir, propose: true, runtime: { run, connectPostgres: async () => source() } });
+    expect(arm.system).toMatch(/propose a field note/);
+    const proposed = await arm.handle("run_script", {
+      script: `export const meta = { name: "t", description: "t" };
+export default async () => {
+  const rows = await sql\`SELECT status FROM orders GROUP BY status\`;
+  const a = await notes.propose({ table: "orders", text: "status is open or shipped", evidence: [rows.ref] });
+  const b = await notes.propose({ table: "orders", column: "status", text: "open means unpaid", evidence: [rows.ref] });
+  return [[a.id], [b.id]];
+}`,
+    });
+    expect(proposed.isError, proposed.text).toBeFalsy();
+    expect(arm.proposals).toHaveLength(1);
+    expect(arm.proposals[0]).toMatchObject({ refs: ["q1"] });
+    const [idA, idB] = (JSON.parse(proposed.text!).result as [string][]).map((r) => r[0]) as [string, string];
+    // A note that a run outside the warm-up's records left in the folder: the policy does not count or accept it.
+    const other = await run(opts(`export default async () => { const r = await sql\`SELECT status FROM orders\`; return (await notes.propose({ table: "orders", text: "from elsewhere", evidence: [r.ref] })).id; }`, source(), { notesDir: dir }));
+    const stray = other.envelope.result as string;
+    // A note whose evidence names a ref the run's envelope does not hold is declined.
+    const b = readNotes(dir, "db").notes.find((f) => f.note.id === idB)!;
+    writeFileSync(b.path, JSON.stringify({ ...b.note, evidence: ["q9"] }, null, 2));
+    const records: BenchRecord[] = [{ id: "q-1", dataset: "bird", arm: "C", stop: "answered", correct: false, proposals: arm.proposals }];
+
+    const out = await applyPolicy({ dir, source: "db", records, notes: { readNotes, acceptNote }, connect });
+    expect(out).toMatchObject({ proposed: 2, accepted: 1, declined: [{ id: idB, reason: expect.stringMatching(/q9/) }] });
+    const byId = new Map(readNotes(dir, "db").notes.map((f) => [f.note.id, f.note]));
+    expect(byId.get(idA)).toMatchObject({ status: "accepted", accepted_by: POLICY_BY });
+    expect(byId.get(idB)!.status).toBe("proposed");
+    expect(byId.get(stray)!.status).toBe("proposed");
+    // Run again, as after --resume: the accepted note still counts, and nothing changes.
+    expect(await applyPolicy({ dir, source: "db", records, notes: { readNotes, acceptNote }, connect })).toMatchObject({ proposed: 2, accepted: 1 });
+
+    // In the measure phase arm C is not asked for notes, and its runs are served the accepted one only.
+    const measured = await createArm("C", { database: "db", notesDir: dir, runtime: { run, connectPostgres: async () => source() } });
+    expect(measured.system).toMatch(/catalog\.search/);
+    expect(measured.system).not.toMatch(/propose a field note/);
+    const read = await measured.handle("run_script", { script: `export const meta = { name: "t", description: "t" };\nexport default async () => (await catalog.notes("orders")).map((n) => [n.text, n.accepted_by]);` });
+    expect(JSON.parse(read.text!).result).toEqual([["status is open or shipped", POLICY_BY]]);
+  });
+});
+
+describe("arm C and the nf arm", () => {
+  it("shows the nf arm the baseline's script API, and arm C today's, with the same tools", async () => {
+    const runtime = { run, connectPostgres: async () => fakeAdapter("db", []) };
+    const nf = await createArm("nf", { database: "db", runtime });
+    const c = await createArm("C", { database: "db", notesDir: join(tmp, "c"), runtime });
+    const today = readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8");
+    const then = readFileSync(new URL("../../bench/lib/script-api-baseline.d.ts", import.meta.url), "utf8");
+    expect(nf.system).toContain(then);
+    expect(nf.system).not.toContain("declare const local");
+    expect(c.system).toContain(today);
+    expect(c.tools.map((t) => t.name)).toEqual(nf.tools.map((t) => t.name));
+  });
+
+  it("refuses arm C without a notes folder", async () => {
+    await expect(createArm("C", { database: "db", runtime: { run, connectPostgres: async () => fakeAdapter("db", []) } })).rejects.toThrow(/notes folder/);
+  });
+
+  it("does not count a workspace statement or a catalog search as a statement sent to the database", () => {
+    const s = { statements: 0, refused: 0, errors: 0, toolCalls: 0 };
+    countEvidence(s, {
+      evidence: [
+        { kind: "sql", source: "db" },
+        { kind: "sql", source: "local" },
+        { kind: "load", source: "local" },
+        { kind: "catalog", source: "db", statement: 'catalog.search("building")' },
+      ],
+    });
+    expect(s.statements).toBe(1);
+  });
+
+  it("counts a profile's statements per column, and not the catalog entry of the profile as a whole", () => {
+    // The shape of a catalog.profile envelope on a two-column table: one catalog entry, then one sql entry per column.
+    const s = { statements: 0, refused: 0, errors: 0, toolCalls: 0 };
+    countEvidence(s, {
+      evidence: [
+        { kind: "catalog", source: "db", statement: 'catalog.profile("public.regions")' },
+        { kind: "sql", source: "db", statement: "SELECT ... regions.id" },
+        { kind: "sql", source: "db", statement: "SELECT ... regions.name" },
+      ],
+    });
+    expect(s.statements).toBe(2);
+  });
+
+  it("finds the catalog calls a build lacks, and fails loudly when the probe itself fails", async () => {
+    const answering = (result: unknown) => ({ run: async () => ({ envelope: { ok: true, result } }), connectPostgres: async () => fakeAdapter("db", []) });
+    expect(await missingCatalogCalls("db", { runtime: answering({ search: "function", sample: "function", profile: "function" }) })).toEqual([]);
+    expect(await missingCatalogCalls("db", { runtime: answering({ search: "function", sample: "undefined", profile: "undefined" }) })).toEqual(["sample", "profile"]);
+    const failing = { run: async () => ({ envelope: { ok: false, error: { code: "CONNECT", message: "refused" } } }), connectPostgres: async () => fakeAdapter("db", []) };
+    await expect(missingCatalogCalls("db", { runtime: failing })).rejects.toThrow(/probe .* failed on db: CONNECT: refused/);
+  });
+
+  it("probes the runtime with a script it runs, and finds the calls that spec/script.d.ts, which arm C is shown, declares", async () => {
+    const missing = await missingCatalogCalls("db", { runtime: { run, connectPostgres: async () => fakeAdapter("db", []) } });
+    const spec = readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8");
+    const declared = C_CALLS.filter((n) => new RegExp(`^\\s*${n}(<[^>]*>)?\\(`, "m").test(spec));
+    expect(C_CALLS.filter((n) => !missing.includes(n))).toEqual(declared);
+  });
+});
+
+describe("the kill criterion", () => {
+  it("computes the exact one-sided binomial tail", () => {
+    expect(binomialUpperTail(5, 5)).toBe(1 / 32);
+    expect(binomialUpperTail(4, 4)).toBe(1 / 16);
+    expect(binomialUpperTail(3, 3)).toBe(1 / 8);
+    expect(binomialUpperTail(9, 7)).toBeCloseTo(46 / 512, 15);
+    expect(binomialUpperTail(10, 5)).toBeCloseTo(638 / 1024, 15);
+    expect(binomialUpperTail(0, 0)).toBe(1);
+    expect(binomialUpperTail(4, 0)).toBe(1);
+    expect(binomialUpperTail(4, 5)).toBe(0);
+    // P(X >= 60) for 100 fair coins is 0.0284439668204904...
+    expect(binomialUpperTail(100, 60)).toBeCloseTo(0.02844396682049, 12);
+  });
+
+  /** Paired records on one dataset: both arms right, only C, only B, and neither. */
+  function pairs(both: number, cOnly: number, bOnly: number, neither: number, dataset = "beaver"): BenchRecord[] {
+    const out: BenchRecord[] = [];
+    let i = 0;
+    const add = (c: boolean, b: boolean) => {
+      const id = `${dataset}-${i++}`;
+      out.push({ id, dataset, arm: "C", stop: "answered", correct: c }, { id, dataset, arm: "B", stop: "answered", correct: b }, { id, dataset, arm: "A", stop: "answered", correct: true });
+    };
+    for (let k = 0; k < both; k++) add(true, true);
+    for (let k = 0; k < cOnly; k++) add(true, false);
+    for (let k = 0; k < bOnly; k++) add(false, true);
+    for (let k = 0; k < neither; k++) add(false, false);
+    return out;
+  }
+
+  it("says C beats B only when C has more correct answers and p <= 0.10", () => {
+    expect(killCriterion(pairs(3, 5, 0, 60), "beaver")).toMatchObject({ pairs: 68, c_correct: 8, b_correct: 3, c_only: 5, b_only: 0, p: 1 / 32, c_beats_b: true });
+    expect(killCriterion(pairs(3, 4, 0, 60), "beaver")).toMatchObject({ p: 1 / 16, c_beats_b: true });
+    expect(killCriterion(pairs(3, 3, 0, 60), "beaver")).toMatchObject({ p: 1 / 8, c_beats_b: false });
+    const k = killCriterion(pairs(1, 7, 2, 59), "beaver");
+    expect(k.p).toBeCloseTo(46 / 512, 15);
+    expect(k.c_beats_b).toBe(true);
+    expect(killCriterion(pairs(5, 2, 2, 60), "beaver")).toMatchObject({ c_correct: 7, b_correct: 7, c_beats_b: false });
+    expect(killCriterion(pairs(5, 0, 0, 60), "beaver")).toMatchObject({ p: 1, c_beats_b: false });
+    expect(killSentence(killCriterion(pairs(3, 5, 0, 60), "beaver"))).toMatch(/C beats B\.$/);
+    expect(killSentence(killCriterion(pairs(3, 3, 0, 60), "beaver"))).toMatch(/C does not beat B/);
+  });
+
+  it("gives no verdict when fewer questions are paired than the phase measures", () => {
+    const partial = killCriterion(pairs(3, 5, 0, 60), "beaver", { measured: 69 });
+    expect(partial).toMatchObject({ pairs: 68, measured: 69, complete: false, p: 1 / 32, c_beats_b: false });
+    expect(killSentence(partial)).toMatch(/Partial: only 68 of the 69 measured questions are paired/);
+    expect(killCriterion(pairs(3, 5, 0, 61), "beaver", { measured: 69 })).toMatchObject({ complete: true, c_beats_b: true });
+  });
+
+  it("pairs only the questions both arms answered without a harness error, on the dataset asked", () => {
+    const rs = [...pairs(0, 5, 0, 0), ...pairs(0, 0, 9, 0, "bird")];
+    rs.push({ id: "beaver-x", dataset: "beaver", arm: "C", stop: "answered", correct: true });
+    rs.push({ id: "beaver-y", dataset: "beaver", arm: "C", stop: "harness_error", correct: false }, { id: "beaver-y", dataset: "beaver", arm: "B", stop: "answered", correct: true });
+    expect(killCriterion(rs, "beaver")).toMatchObject({ pairs: 5, excluded: 2, c_only: 5, b_only: 0, c_beats_b: true });
+    expect(killCriterion(rs, "bird")).toMatchObject({ pairs: 9, c_only: 0, b_only: 9, p: 1, c_beats_b: false });
   });
 });
