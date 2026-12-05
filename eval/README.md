@@ -5,7 +5,7 @@ This folder holds the evaluations of NormalForm (`nf`) that sit beside the bench
 | Folder | What it tests | Needs a model |
 |---|---|---|
 | `claims/` | That observe mode changes nothing and leaves nothing behind, that every statement the server runs is in the envelope and every reported statement reached the server with the reported rows, that budgets stop work on the server, that a replay sends nothing and a resume sends only what is missing, and that propose changes nothing while apply changes exactly the proposed rows, once | No |
-| `tokens/` | Where an arm's input tokens go: the fixed prompt that every turn reads again, against what the conversation adds | Token counts only, which cost nothing |
+| `tokens/` | Where an arm's input tokens go: the fixed prompt that every turn reads again, against what the conversation adds (`prefix.mjs`), and whether `nf guide` in place of the full script API cuts arm C's input without costing accuracy, paired on held-out BIRD questions (`paired.mjs`) | `prefix.mjs` counts tokens only, which costs nothing; `paired.mjs` asks Claude Haiku 5.5 |
 | `lib/` | The wire witness (`wire.mjs`), a proxy that records what PostgreSQL was asked to execute, and the setup of the claims eval's database (`setup.mjs`) | |
 
 Results go to `results/`, one JSON file per run, committed whatever they show.
