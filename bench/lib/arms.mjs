@@ -280,7 +280,7 @@ async function armNf(database, stats, keep, { runtime, c } = {}) {
   // catalog and describe use one adapter for the question; each run_script call connects its own, as nf run does.
   let adapter;
   const connected = async () => (adapter ??= await runtime.connectPostgres(cfg));
-  const scriptApi = readFileSync(c ? join(ROOT, "spec/script.d.ts") : join(HERE, "script-api-baseline.d.ts"), "utf8");
+  const scriptApi = readFileSync(join(HERE, c ? "script-api-full.d.ts" : "script-api-baseline.d.ts"), "utf8");
   const proposals = [];
   const metaCall = async (fn) => {
     stats.statements++;
