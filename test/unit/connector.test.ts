@@ -2,8 +2,9 @@
 // type: module, and the gate of phase 1's connector part: the SQLite example, packed and installed as a
 // package in a project outside the repository, answers the revenue script with the oracle's numbers.
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -58,6 +59,7 @@ describe("defineAdapter", () => {
     let signal: AbortSignal | undefined;
     const a = define({
       card: { ...card(2) },
+      identity: { user: "u", safe: true, canWrite: false, reasons: [] },
       execute: (_t, _p, o) => {
         signal = o.signal;
         return new Promise(() => {});
@@ -155,6 +157,7 @@ describe("defineAdapter", () => {
     const committed: boolean[] = [];
     const a = define({
       card: card(3),
+      identity: { user: "w", safe: true, canWrite: false, reasons: [] },
       describe: () => [],
       explain: async () => ({ estimatedRows: null, plan: "" }),
       cancel: () => {},
@@ -179,7 +182,11 @@ describe("defineAdapter", () => {
 
   it("refuses a card that claims a level its functions do not reach", () => {
     expect(() => define({ card: card(2) })).toThrow(/needs describe, explain, cancel/);
-    expect(() => define({ card: card(3), describe: () => [], explain: async () => ({ estimatedRows: null, plan: "" }), cancel: () => {} })).toThrow(/needs transaction/);
+    const level2 = { describe: () => [], explain: async () => ({ estimatedRows: null, plan: "" }), cancel: () => {} };
+    expect(() => define({ card: card(3), ...level2, identity: { user: "u", safe: true, canWrite: false, reasons: [] } })).toThrow(/needs transaction/);
+    // Nothing would check the read-only identity the kit reports for a connector that gives none.
+    expect(() => define({ card: card(2), ...level2 })).toThrow(/needs identity/);
+    expect(define({ card: card(1) }).identity).toEqual({ user: "unknown", safe: true, canWrite: false, reasons: [] });
   });
 
   it("reads the catalog from INFORMATION_SCHEMA through execute", async () => {
@@ -283,6 +290,15 @@ export default async function connect(options) {
     writeFileSync(join(dir, "level1.yaml"), `sources:\n  db:\n${source(1)}`);
     writeFileSync(join(dir, "level1-declared.yaml"), `sources:\n  db:\n${source(1, "    readOnlyAccount: true\n")}`);
     writeFileSync(join(dir, "missing.yaml"), "sources:\n  db:\n    type: module\n    module: ./adapters/nope.js\n");
+    // Packages that only import resolution finds as nf.yaml's folder would import them: one whose exports offer
+    // only an "import" condition, and one whose "require" entry must not be the one loaded.
+    for (const [pkg, exports] of [["esm-only", { ".": { import: "./index.js" } }], ["dual", { ".": { require: "./index.cjs", import: "./index.js" } }]] as const) {
+      mkdirSync(join(dir, "node_modules", pkg), { recursive: true });
+      writeFileSync(join(dir, "node_modules", pkg, "package.json"), JSON.stringify({ name: pkg, version: "1.2.3", type: "module", exports }));
+      writeFileSync(join(dir, "node_modules", pkg, "index.js"), `export { default } from "../../adapters/x.js";\n`);
+      writeFileSync(join(dir, "node_modules", pkg, "index.cjs"), `throw new Error("the require entry was loaded");\n`);
+      writeFileSync(join(dir, `${pkg}.yaml`), `sources:\n  db:\n    type: module\n    module: ${pkg}\n    level: 2\n`);
+    }
     writeFileSync(join(dir, "nopackage.yaml"), "sources:\n  db:\n    type: module\n    module: nf-connector-not-installed\n");
   }, 120_000);
 
@@ -290,10 +306,19 @@ export default async function connect(options) {
     const { exit, doc } = nf(tmp, "run", join(dir, "s.ts"), "--config", join(dir, "level2.yaml"), "--no-journal", "--quiet");
     expect(exit).toBe(0);
     expect(doc.result).toEqual([1, 2]);
-    expect(doc.sources[0]).toMatchObject({ name: "db", engine: "x", level: 2 });
+    expect(doc.sources[0]).toMatchObject({ name: "db", engine: "x", level: 2, connector: { package: null, version: null } });
     const cat = nf(tmp, "catalog", "--config", join(dir, "level2.yaml"));
     expect(cat.doc.card.notes).toEqual(["hello", dir]);
     expect(cat.doc.source).toBe("db");
+  });
+
+  it("resolves a package name as an import from the folder of nf.yaml would, and records its package and version", () => {
+    for (const pkg of ["esm-only", "dual"]) {
+      const { exit, doc } = nf(tmp, "run", join(dir, "s.ts"), "--config", join(dir, `${pkg}.yaml`), "--no-journal", "--quiet");
+      expect(doc.error).toBeUndefined();
+      expect(exit).toBe(0);
+      expect(doc.sources[0].connector).toEqual({ package: pkg, version: "1.2.3" });
+    }
   });
 
   it("reports a connector's error with its common code, not as a fault in nf", () => {
@@ -369,7 +394,23 @@ describe("the SQLite example connector, installed as a package", () => {
     expect(doc.result.byRegion).toEqual({ Central: "1463915.10", East: "1619740.69", North: "1300494.52", South: "1530335.57", West: "1587669.66" });
     expect(doc.result.byMonth).toHaveLength(60);
     expect(doc.result.byMonth[0]).toEqual({ region: "Central", month: "2025-01", orders: 148, revenue: "111447.48" });
-    expect(doc.sources[0]).toMatchObject({ name: "shop", engine: "sqlite", level: 1, identity: { can_write: false }, read_only: ["identity", "connection"] });
+    expect(doc.sources[0]).toMatchObject({
+      name: "shop", engine: "sqlite", level: 1, identity: { can_write: false }, read_only: ["identity", "connection"],
+      connector: { package: "nf-connector-sqlite", version: "0.1.0" },
+    });
+  });
+
+  it("keeps a statement's deadline, even within one long statement", () => {
+    writeFileSync(join(project, "slow.ts"), `export const meta = { name: "slow", description: "slow" };
+export default async function () {
+  return await sql\`WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c\`;
+}
+`);
+    const started = performance.now();
+    const { doc } = nf(project, "run", "slow.ts", "--budget", "seconds=2", "--no-journal", "--quiet");
+    // The statement's own deadline and the run's time budget both end here; before, it ran to its end.
+    expect(doc.error?.code).toMatch(/^(TIMEOUT|TIME_EXCEEDED)$/);
+    expect(performance.now() - started).toBeLessThan(15_000);
   });
 
   describe("the connector itself", () => {
@@ -387,16 +428,60 @@ describe("the SQLite example connector, installed as a package", () => {
     it("refuses what a read-only SQLite connection lets through", async () => {
       const out = join(project, "copy.db");
       await expect(a.execute(`VACUUM INTO '${out}'`, [], OPTS)).rejects.toMatchObject({ code: "READ_ONLY" });
+      await expect(a.execute(`EXPLAIN VACUUM INTO '${out}'`, [], OPTS)).rejects.toMatchObject({ code: "READ_ONLY" });
+      expect(existsSync(out)).toBe(false);
       await expect(a.execute("SELECT 1; DELETE FROM orders", [], OPTS)).rejects.toMatchObject({ code: "SYNTAX" });
       await expect(a.execute("PRAGMA query_only = 0", [], OPTS)).rejects.toMatchObject({ code: "READ_ONLY" });
       await expect(a.execute("WITH x AS (SELECT 1) DELETE FROM orders", [], OPTS)).rejects.toMatchObject({ code: "READ_ONLY" });
       expect((await a.execute("SELECT ';' AS semi -- ; DELETE\n", [], OPTS)).rows).toEqual([{ semi: ";" }]);
+      expect((await a.execute("EXPLAIN QUERY PLAN SELECT id FROM regions", [], OPTS)).rows.length).toBeGreaterThan(0);
+    });
+
+    it("refuses a PRAGMA before SQLite compiles it, which would apply it", async () => {
+      // SQLite applies a PRAGMA while it compiles it. temp_store_directory is a setting of the whole process, so a
+      // new connection in this process shows whether the connector's own connection ever compiled one.
+      const tempDir = () => new DatabaseSync(":memory:").prepare("PRAGMA temp_store_directory").get()?.temp_store_directory ?? "";
+      const moved = join(project, "moved-temp");
+      mkdirSync(moved, { recursive: true });
+      const before = tempDir();
+      try {
+        for (const pragma of [`PRAGMA temp_store_directory = '${moved}'`, "PRAGMA case_sensitive_like = 1"])
+          for (const text of [pragma, `EXPLAIN ${pragma}`, `EXPLAIN QUERY PLAN ${pragma}`, `/* */ explain\n${pragma.toLowerCase()}`]) {
+            await expect(a.execute(text, [], OPTS)).rejects.toMatchObject({ code: "READ_ONLY" });
+            await expect(a.describe(text)).rejects.toMatchObject({ code: "READ_ONLY" });
+            await expect(a.explain(text, [])).rejects.toMatchObject({ code: "READ_ONLY" });
+          }
+        expect(tempDir()).toBe(before);
+      } finally {
+        new DatabaseSync(":memory:").exec(`PRAGMA temp_store_directory = '${before}'`);
+      }
+      expect((await a.execute("SELECT 'a' LIKE 'A' AS m", [], OPTS)).rows).toEqual([{ m: 1 }]);
+      // The catalog still reads the pragma table functions.
+      expect((await a.catalog.columns("regions")).length).toBeGreaterThan(0);
+    });
+
+    it("stops a statement at its deadline and still runs the next", async () => {
+      const started = performance.now();
+      await expect(a.execute("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c", [], { maxRows: 10, timeoutMs: 300, callId: "q1" }))
+        .rejects.toMatchObject({ code: "TIMEOUT" });
+      expect(performance.now() - started).toBeLessThan(3_000);
+      const slow = a.execute("WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) AS n FROM c", [], { maxRows: 10, timeoutMs: 60_000, callId: "q2" });
+      setTimeout(() => void a.cancel("q2"), 200);
+      await expect(slow).rejects.toMatchObject({ code: "TIMEOUT" });
+      expect((await a.execute("SELECT count(*) AS n FROM regions", [], OPTS)).rows).toEqual([{ n: 5 }]);
+    });
+
+    it("reads at most maxRows + 1 rows", async () => {
+      const r = await a.execute("SELECT id FROM orders ORDER BY id", [], { maxRows: 3, timeoutMs: 5_000 });
+      expect(r.rows).toEqual([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      expect(r.truncated).toBe(true);
     });
 
     it("maps SQLite's errors to the common codes", async () => {
       await expect(a.execute("SELECT nope FROM orders", [], OPTS)).rejects.toMatchObject({ code: "UNKNOWN_COLUMN" });
       await expect(a.execute("SELECT * FROM nope", [], OPTS)).rejects.toMatchObject({ code: "UNKNOWN_TABLE" });
       await expect(a.describe("SELEC 1")).rejects.toMatchObject({ code: "SYNTAX" });
+      await expect(a.execute("SELECT FROM", [], OPTS)).rejects.toMatchObject({ code: "SYNTAX" });
     });
 
     it("describes, binds and types values", async () => {

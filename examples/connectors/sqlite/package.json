@@ -9,7 +9,8 @@
     ".": "./index.js"
   },
   "files": [
-    "index.js"
+    "index.js",
+    "run.js"
   ],
   "engines": {
     "node": ">=22.18"

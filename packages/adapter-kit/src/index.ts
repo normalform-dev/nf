@@ -57,9 +57,9 @@ export interface AdapterDefinition {
   name: string;
   card: DialectCard;
   /**
-   * Who the connector signed on as. When absent, the kit reports an identity that may only read, with the user
-   * "unknown". That is a claim the kit cannot check: a level 1 connector's source must confirm it with
-   * `readOnlyAccount: true`, and a connector that can ask the engine what its account may do should report it here.
+   * Who the connector signed on as, and what it may do. Required at level 2 and 3. A level 1 connector may leave
+   * it out: the kit then reports an identity that may only read, with the user "unknown", which nothing has
+   * checked, so nf runs such a source only when it sets `readOnlyAccount: true` to confirm it.
    */
   identity?: Identity;
   /** The user the write path signs on as, for a level 3 connector. */
@@ -300,6 +300,8 @@ export function defineAdapter(def: AdapterDefinition): Adapter {
   const { card } = def;
   const missing = [
     ...(card.level >= 2 ? (["describe", "explain", "cancel"] as const).filter((f) => typeof def[f] !== "function") : []),
+    // Only a level 1 source has a person's statement that its account may only read (readOnlyAccount).
+    ...(card.level >= 2 && !def.identity ? ["identity"] : []),
     ...(card.level === 3 && typeof def.transaction !== "function" ? ["transaction"] : []),
   ];
   if (missing.length) throw new Error(`card.level ${card.level} needs ${missing.join(", ")}, which this connector does not supply. State the level it reaches.`);

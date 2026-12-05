@@ -2,9 +2,9 @@
 // name resolved from the folder that holds nf.yaml. Its default export, connect(options), receives the source's
 // other fields and returns an Adapter. A connector runs in this process, outside the sandbox, like a driver.
 import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
+import { registerHooks } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Adapter, AdapterError, ErrorCode, Transaction } from "../../spec/adapter.js";
 import { connectPostgres } from "../adapters/postgres/index.js";
 import { DbError, SignOnError, StopError, UsageError } from "../runtime/errors.js";
@@ -27,6 +27,26 @@ export function connectSource(s: SourceConfig, configPath: string): Promise<Adap
 const isPath = (m: string) => m === "." || m === ".." || m.startsWith("./") || m.startsWith("../") || isAbsolute(m);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
+const RESOLVE = "nf-connector-resolve:";
+
+/**
+ * The URL that `import(name)` loads from a module in the folder dir. import.meta.resolve takes no parent without
+ * an experimental flag, so a resolve hook, registered only for this call, hands Node's own import resolution
+ * (the "import" condition of a package's exports, or its main) the folder's nf.yaml as the parent.
+ */
+function resolveImport(name: string, dir: string): string {
+  const parentURL = pathToFileURL(join(dir, "nf.yaml")).href;
+  const hooks = registerHooks({
+    resolve: (specifier, context, next) =>
+      specifier.startsWith(RESOLVE) ? next(specifier.slice(RESOLVE.length), { ...context, parentURL }) : next(specifier, context),
+  });
+  try {
+    return import.meta.resolve(RESOLVE + name);
+  } finally {
+    hooks.deregister();
+  }
+}
+
 /** The file a source's module names, and for a package, its name and version. */
 function locate(name: string, module: string, dir: string): ConnectorInfo {
   const bad = (why: string) => new UsageError(`sources.${name}.module: ${why}`, "BAD_CONFIG");
@@ -35,13 +55,14 @@ function locate(name: string, module: string, dir: string): ConnectorInfo {
     if (!existsSync(path)) throw bad(`${path} does not exist`);
     return { module, path, package: null, version: null };
   }
-  let path: string;
+  let url: string;
   try {
-    // As Node resolves an import from a file in that folder. The package's exports need a "default" condition.
-    path = createRequire(join(dir, "nf.yaml")).resolve(module);
+    url = resolveImport(module, dir);
   } catch (e) {
     throw bad(`cannot find the package ${module} from ${dir}: ${message(e)}. Install it in that folder`);
   }
+  if (!url.startsWith("file:")) throw bad(`${module} is not a package installed in ${dir}: it resolves to ${url}`);
+  const path = fileURLToPath(url);
   // The package's own package.json is the nearest one above its entry file that carries its name.
   const pkg = module.startsWith("@") ? module.split("/").slice(0, 2).join("/") : module.split("/")[0]!;
   for (let d = dirname(path); ; d = dirname(d)) {

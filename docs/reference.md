@@ -60,7 +60,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `sources.<name>.statementTimeoutMs` | 30000 | Yes | The longest one statement may run. The run's `seconds` budget can make it shorter |
 | `sources.<name>.poolSize` | 4 | Yes | Connections on the read path |
 | `sources.<name>.connectTimeoutMs` | 10000 | Yes | How long to wait for a connection |
-| `sources.<name>.module` | None | Yes | For `type: module`, the connector. A value that starts with `./`, `../` or `/` is a file path, relative to the folder that holds `nf.yaml`. Any other value is a package name, which `nf` resolves from that folder as Node resolves an import, so the package's `exports` needs a `default` condition. A module that cannot be found or loaded, or that has no default export, stops the command with `BAD_CONFIG`. See [Write a connector](connectors.md) |
+| `sources.<name>.module` | None | Yes | For `type: module`, the connector. A value that starts with `./`, `../` or `/` is a file path, relative to the folder that holds `nf.yaml`. Any other value is a package name, which `nf` resolves from that folder as Node resolves an `import` in a file there, using the `import` condition of the package's `exports`, or its `main`. A module that cannot be found or loaded, or that has no default export, stops the command with `BAD_CONFIG`. See [Write a connector](connectors.md) |
 | `sources.<name>.readOnlyAccount` | `false` | No | For `type: module`, the literal `true` states that the source's account may only read. A connector whose card states level 1 cannot make the engine refuse a write, so without this field `nf` refuses it with `BAD_CONFIG` before the script starts |
 | `sources.<name>.<other>` | None | Yes | For `type: module`, every other field goes to the connector's `connect(options)`, together with `name`, the source name, and `configDir`, the folder that holds `nf.yaml`. The connector documents the fields it reads |
 | `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. See [security](security.md#allowwritablereader) |
@@ -218,7 +218,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `ok` | `true` when the script returned a result |
 | `script` | The script's name, its SHA-256 and the path of the copy kept in the run folder |
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
-| `sources` | Each source's engine, version, conformance level, reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran |
+| `sources` | Each source's engine, version, conformance level, reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path |
 | `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
 | `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |

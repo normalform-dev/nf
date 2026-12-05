@@ -61,7 +61,9 @@ sources:
     readOnlyAccount: true
 ```
 
-`module` names the installed package, and `nf` resolves it from the folder that holds `nf.yaml`. Every other field except `type` goes to the connector, which reads `file` relative to that folder. The example connector reaches conformance level 1, because `node:sqlite` cannot cancel a running statement, and a level 1 source must set `readOnlyAccount: true`.
+`module` names the installed package, and `nf` resolves it from the folder that holds `nf.yaml`, as an `import` in a file of that folder would. Every other field except `type` goes to the connector, which reads `file` relative to that folder. The example connector states conformance level 1, so its source must set `readOnlyAccount: true`. Because `node:sqlite` cannot interrupt a running statement, the connector runs each statement in a child process, which it kills when the statement reaches its deadline or is cancelled.
+
+The connector runs only `SELECT`, `WITH` and `VALUES`, alone or after `EXPLAIN` or `EXPLAIN QUERY PLAN`. It refuses every other statement, such as `PRAGMA`, `ATTACH` or `VACUUM INTO`, from its text alone, before SQLite compiles it, because SQLite applies many `PRAGMA` settings while it compiles them.
 
 ### Run the revenue script
 
@@ -78,7 +80,7 @@ The envelope's `result.byRegion.Central` is `"1463915.10"`, the same figure Post
 
 ### Start a package
 
-A connector is an ES module package that depends on the kit and on your database's driver. Its `package.json` needs an `exports` entry with a `default` condition, so that `nf` can resolve it:
+A connector is an ES module package that depends on the kit and on your database's driver. `nf` loads it as Node imports a package, so its `package.json` names the entry file in `exports` (an `import` or `default` condition, or a plain path) or in `main`:
 
 ```json
 {
@@ -131,7 +133,7 @@ The [`defineAdapter` options](../packages/adapter-kit/src/index.ts) also take `d
 | 2 | Checks: `describe()`, `explain()`, a read-only mode the engine enforces, and cancel | `describe`, `explain` and `cancel` |
 | 3 | Changes: `propose` and `apply` | `transaction` |
 
-`defineAdapter` throws when the card states a level its functions do not reach. State the level your connector really reaches. Give `fragments` for `sql.bucket` and `sql.decimal` when your engine does not accept the standard SQL defaults, and `mapError` when its errors carry no SQLSTATE. The [SQLite connector](../examples/connectors/sqlite/index.js) shows all of them.
+`defineAdapter` throws when the card states a level its functions do not reach. State the level your connector really reaches. At level 2 and 3 it also needs `identity`, which reports the account the connector signed on as and whether that account may write, because nothing else confirms that the account may only read. At level 1 you may leave `identity` out: the kit then reports the user `unknown` with no write privilege, which the source's `readOnlyAccount: true` confirms. Give `fragments` for `sql.bucket` and `sql.decimal` when your engine does not accept the standard SQL defaults, and `mapError` when its errors carry no SQLSTATE. The [SQLite connector](../examples/connectors/sqlite/index.js) shows all of them.
 
 ### Load it by path
 
