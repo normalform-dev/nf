@@ -98,6 +98,10 @@ describe("the tools of nf mcp", () => {
     expect(tools.find((t) => t.name === "revenue-by-region")!.inputSchema).toMatchObject({
       properties: { region: { type: "string" }, year: { type: "integer", minimum: 2000, maximum: 2100 } }, required: ["region", "year"], additionalProperties: false,
     });
+    // A mistyped argument is refused by nf before any run, as JSON with next and see.
+    const bad = await call(c, "revenue-by-region", { region: "Central", year: "2025" });
+    expect(bad.isError).toBe(true);
+    expect(json(bad).error).toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(/^revenue-by-region: year: /), see: "nf guide BAD_ARGS" });
     const orders = tools.find((t) => t.name === "my_orders")!;
     expect(Object.keys(orders.inputSchema.properties!)).toEqual(["status"]);
     expect(orders.description).toMatch(/token of shop-auth/);
