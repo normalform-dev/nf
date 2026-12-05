@@ -2,7 +2,7 @@
 // Skipped unless NF_IBMI_TESTS=1, so CI never runs it. Every statement reads literals or the system catalog, or
 // writes to a temporary table in QTEMP, which disappears with the job, so nothing on the system changes.
 //
-//   test/mapepire/build-server.sh                     # once: the server jar, pgjdbc and jt400
+//   scripts/build-mapepire.sh                     # once: the server jar, pgjdbc and jt400
 //   set -a; . ./.env; set +a                          # DB2i_HOST, DB2i_USER, DB2i_PASS
 //   NF_IBMI_TESTS=1 npx vitest run test/mapepire/ibmi.test.ts
 //
@@ -19,7 +19,7 @@ const server: MapepireServerConfig = { jar: join(dir, "mapepire-server.jar"), dr
 const { DB2i_HOST: host, DB2i_USER: user, DB2i_PASS: password } = process.env;
 const enabled = process.env.NF_IBMI_TESTS === "1";
 if (enabled && (!host || !user || !password || !existsSync(server.jar) || !existsSync(server.drivers?.[0] ?? ""))) {
-  throw new Error("NF_IBMI_TESTS=1 needs DB2i_HOST, DB2i_USER and DB2i_PASS, and the jars from test/mapepire/build-server.sh");
+  throw new Error("NF_IBMI_TESTS=1 needs DB2i_HOST, DB2i_USER and DB2i_PASS, and the jars from scripts/build-mapepire.sh");
 }
 // naming=sql: schema.table. prompt=false: never open a sign-on window. The timeout mechanism makes a statement's
 // timeout cancel it, instead of comparing the optimizer's estimate with the limit before it runs. Without the

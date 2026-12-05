@@ -22,6 +22,7 @@
     "src/**/*.ts",
     "spec/adapter.d.ts",
     "test/unit/**/*.ts",
-    "test/pg/**/*.ts"
+    "test/pg/**/*.ts",
+    "test/mapepire/**/*.ts"
   ]
 }

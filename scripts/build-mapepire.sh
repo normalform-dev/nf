@@ -3,8 +3,8 @@
 # the tests use (pgjdbc and jt400) beside it. Nothing it writes is committed: the default output folder,
 # .nf/mapepire, is ignored by git.
 #
-#   test/mapepire/build-server.sh          # builds main
-#   MAPEPIRE_REF=<branch|tag|sha> test/mapepire/build-server.sh
+#   scripts/build-mapepire.sh          # builds main
+#   MAPEPIRE_REF=<branch|tag|sha> scripts/build-mapepire.sh
 #
 # It needs git with read access to the private repository, a JDK 8 or newer, and Maven 3 (`mvn` on the
 # PATH, or one that an earlier Maven wrapper left under ~/.m2/wrapper/dists).
@@ -14,7 +14,7 @@
 # would store a URL's token in .git/config.
 set -euo pipefail
 
-root=$(cd "$(dirname "$0")/../.." && pwd)
+root=$(cd "$(dirname "$0")/.." && pwd)
 out=${NF_MAPEPIRE_DIR:-$root/.nf/mapepire}
 ref=${MAPEPIRE_REF:-main}
 repo=${MAPEPIRE_REPO:-https://github.com/normalform-dev/mapepire-jdbc.git}
@@ -26,7 +26,7 @@ if [ -z "$mvn" ]; then
   mvn=$(ls -d "$HOME"/.m2/wrapper/dists/apache-maven-3*/*/bin/mvn 2>/dev/null | tail -1 || true)
 fi
 if [ -z "$mvn" ]; then
-  echo "build-server.sh: Maven 3 is needed: put mvn on the PATH" >&2
+  echo "build-mapepire.sh: Maven 3 is needed: put mvn on the PATH" >&2
   exit 1
 fi
 
@@ -52,7 +52,7 @@ git -C "$src" checkout -q --detach FETCH_HEAD
 (cd "$src" && "$mvn" -B -q -C clean package -DskipTests -Dmaven.compiler.release=8)
 jars=("$src"/target/mapepire-server-*-jar-with-dependencies.jar)
 if [ "${#jars[@]}" -ne 1 ] || [ ! -f "${jars[0]}" ]; then
-  echo "build-server.sh: expected one server jar in $src/target, found ${#jars[@]}" >&2
+  echo "build-mapepire.sh: expected one server jar in $src/target, found ${#jars[@]}" >&2
   exit 1
 fi
 cp "${jars[0]}" "$out/mapepire-server.jar"
