@@ -1,4 +1,4 @@
-// nf mcp: Normal Form as an MCP server. It offers three fixed tools, search, describe and run, and one tool for
+// nf mcp: NormalForm as an MCP server. It offers four fixed tools, search, describe, run and guide, and one tool for
 // each named tool of the Toolbox files and each saved script. Every tool call is one run through run(), so it has
 // the guard, the budgets, the journal and a run folder like any nf run, and nf runs lists it. The server never
 // applies a change: run offers observe and propose only, because applying needs a person's approval on the CLI.
@@ -6,15 +6,18 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod";
 import type { Adapter, CatalogColumn, CatalogTable } from "../../spec/adapter.js";
+import { guideText, type GuideInput, SKELETON } from "../cli/guide.js";
+import { surface } from "../cli/surface.js";
 import { tablesDts } from "../cli/typesgen.js";
-import { EXIT, UsageError } from "../runtime/errors.js";
-import type { Limits } from "../runtime/meta.js";
+import { type Code, EXIT, UsageError } from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
+import { type Limits, resolveLimits } from "../runtime/meta.js";
 import { type Mode, readMeta, run, type RunOptions, type RunOutcome, type SourceSpec } from "../runtime/run.js";
 import { listSavedScripts, loadSavedScript, runSavedScript, type SavedScript } from "../scripts/index.js";
 import { invokeTool, listTools, type Toolbox, toolsetTools } from "../toolbox/index.js";
 
 /** The names of the fixed tools. A named tool or saved script of one of these names stops the server at start. */
-export const FIXED_TOOLS = ["search", "describe", "run"] as const;
+export const FIXED_TOOLS = ["search", "describe", "run", "guide"] as const;
 
 export interface McpOptions {
   /** The sources a call may use, built as nf run builds them; the first is the default. */
@@ -41,8 +44,11 @@ export interface McpOptions {
 
 type Json = Record<string, unknown>;
 const text = (doc: unknown, isError = false): CallToolResult => ({ content: [{ type: "text", text: typeof doc === "string" ? doc : JSON.stringify(doc, null, 2) }], ...(isError ? { isError: true } : {}) });
-/** A call that was refused before any run started: no run folder exists for it. */
-const refuse = (message: string): CallToolResult => text(message, true);
+/**
+ * A call that was refused before any run started: no run folder exists for it. Its text is JSON with the error's
+ * code and message, and the next step and the guide topic that an envelope's error carries.
+ */
+const refuse = (code: Code, message: string, next?: string): CallToolResult => text({ error: { code, message, ...hintOf(code, next) } }, true);
 /** The envelope of a run as the tool's result, an error when the run did not exit 0. */
 const envelopeResult = (o: RunOutcome): CallToolResult => text(o.envelope, o.exit !== EXIT.ok);
 
@@ -92,10 +98,41 @@ export default async function (args) {
 }
 `;
 
-const RUN_DESCRIPTION = `Run one Normal Form script against the database and return its evidence envelope as JSON: the result, every statement it sent, and the budget it spent.
-A script is JavaScript or TypeScript with no imports: \`export const meta = { name: "kebab-name", description: "..." };\` then \`export default async function (args) { ... }\`. Its globals include the tagged template sql\`SELECT ... WHERE x = \${value}\` (values become bound parameters), sql.id(name), sql.decimal(expr, scale), sql.bucket(unit, expr), catalog.tables()/columns(t)/keys(t)/notes(t), parallel([() => ..., ...]), phase(title), log(text) and tools.<name>({...}) for named tools. Rows are strict: reading a column a statement did not return throws.
-Use describe for the tables' row types and search to find tables, columns, named tools and saved scripts.
-mode is observe (the default: reads only) or propose (a change runs in a transaction that is rolled back, and the envelope gives its token). This server never applies a change: apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token.`;
+/**
+ * The run tool's description: what a call does, the skeleton of a script, one line per global, and where the rest
+ * is. The globals' lines come from src/generated/surface.json, so they follow spec/script.d.ts.
+ */
+export function runDescription(): string {
+  const script = SKELETON.split("\n").slice(1, -1).join("\n");
+  return [
+    "Run one NormalForm script against the database and return its evidence envelope as JSON: the result, every statement it sent, and the budget it spent. Write one script per question.",
+    "",
+    "A script is TypeScript with no imports. Pass its text as script and its arguments as args:",
+    "",
+    script,
+    "",
+    "Its globals:",
+    ...surface().globalsIndex.map((l) => `- ${l}`),
+    "",
+    "mode is observe (the default: reads only) or propose (a change runs in a transaction that is rolled back, and the envelope gives its token). This server never applies a change: a person applies it from the CLI with nf run --mode apply --approve <token>.",
+    "Read ok, then result; when ok is false, error.next says what to do. Call guide first for the sources, the SQL of the fragments on each engine and the error codes, and guide with a topic, such as local or BUDGET_EXCEEDED, for any part in full.",
+  ].join("\n");
+}
+
+/**
+ * The server's MCP instructions, which a client shows its model. They carry the skill's rules for a client that
+ * cannot install one, in at most 2,000 characters, because clients cut longer instructions.
+ */
+export const INSTRUCTIONS = [
+  "NormalForm answers questions about databases. You write one TypeScript script per question, and the run tool runs it and returns an evidence envelope.",
+  "1. Call guide first. It lists the sources, what each engine supports, every script global and the error codes. Do not rely on a remembered API; guide with a topic, such as catalog.profile or a code, prints any part in full.",
+  "2. Use search to find tables, columns and field notes, and describe for the row types of tables.",
+  "3. Write one script per question and call run. Aggregate in SQL, and return the answer, not raw rows.",
+  "4. Read ok, then result, warnings and evidence. A warning that a result was cut at its row limit means the answer may be incomplete.",
+  "5. When ok is false, follow error.next. Never work around a refusal (REFUSED, READ_ONLY, DENIED, RESTRICTED) by rephrasing a statement, and never raise a budget to get past a limit: restructure the script instead.",
+  "6. Never apply a change. Propose it (mode propose, when the server allows it), then stop and give the person the change's token, its affected rows and its sample. Only a person applies it, with nf run --mode apply on the command line.",
+  "7. Report the answer with the run id, so that a person can check the evidence with nf runs show.",
+].join("\n");
 
 /** A description that ends with a full stop, so that the server's own sentence can follow it. */
 const sentence = (d: string) => (d.trim() && !/[.!?]$/.test(d.trim()) ? `${d.trim()}.` : d.trim());
@@ -150,7 +187,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   const isSource = (s: string) => Object.hasOwn(o.sources, s);
   /** The options of a run that reads a whole catalog: those of every run, with CATALOG_LIMITS. */
   const catalogRun = (): Omit<RunOptions, "script" | "sources"> => ({ ...common(), budget: { ...o.budget, ...CATALOG_LIMITS } });
-  const unknownSource = (s: string) => refuse(`there is no source ${s}. Sources: ${names.join(", ")}`);
+  const unknownSource = (s: string) => refuse("NO_SOURCE", `there is no source ${s}. Sources: ${names.join(", ")}`, `Pick one of these sources: ${names.join(", ")}.`);
   /** The sources of a script's run: the default one, and every other one too when its meta says sources: "many". */
   async function sourcesFor(script: string, first: string): Promise<{ sources: Record<string, SourceSpec>; defaultSource: string }> {
     let many = false;
@@ -162,7 +199,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     return { sources: pick(many ? [first, ...names.filter((n) => n !== first)] : [first]), defaultSource: first };
   }
 
-  const server = new McpServer({ name: "nf", version: o.version ?? "0.1.0" });
+  const server = new McpServer({ name: "nf", version: o.version ?? "0.1.0" }, { instructions: INSTRUCTIONS });
 
   server.registerTool(
     "search",
@@ -172,7 +209,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     },
     async ({ text: t }) => {
       const needle = t.trim().toLowerCase();
-      if (!needle) return refuse("search: give the text to look for in text");
+      if (!needle) return refuse("BAD_ARGS", "search: give the text to look for in text");
       const out = await run({ ...common(), script: SEARCH_SCRIPT, args: { text: t.trim() }, sources: o.sources, defaultSource: names[0]! });
       if (out.exit !== EXIT.ok) return envelopeResult(out);
       return text({
@@ -197,14 +234,14 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     async ({ source, tables, statement }) => {
       const name = source ?? names[0]!;
       if (!isSource(name)) return unknownSource(name);
-      if (statement !== undefined && tables !== undefined) return refuse("describe takes tables or a statement, not both");
+      if (statement !== undefined && tables !== undefined) return refuse("BAD_ARGS", "describe takes tables or a statement, not both");
       if (statement !== undefined) {
-        if (!statement.trim()) return refuse("describe: the statement is empty");
+        if (!statement.trim()) return refuse("BAD_ARGS", "describe: the statement is empty");
         const out = await run({ ...common(), script: DESCRIBE_STATEMENT_SCRIPT, args: { statement }, sources: pick([name]) });
         if (out.exit !== EXIT.ok) return envelopeResult(out);
         return text({ run: out.envelope.run.id, source: name, columns: out.envelope.result });
       }
-      if (tables !== undefined && !tables.length) return refuse("describe: tables is empty; leave it out for every table");
+      if (tables !== undefined && !tables.length) return refuse("BAD_ARGS", "describe: tables is empty; leave it out for every table");
       // The adapter the run connects is kept, because nf types names a row's keys by its rowKey, which the mapepire
       // adapter has and the contract does not.
       let adapter: Adapter | undefined;
@@ -225,7 +262,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   server.registerTool(
     "run",
     {
-      description: RUN_DESCRIPTION,
+      description: runDescription(),
       inputSchema: {
         script: z.string().describe("The script's text"),
         args: z.unknown().optional().describe("The script's arguments, checked against meta.args"),
@@ -235,14 +272,52 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     },
     async ({ script, args, mode, source }) => {
       const m = mode ?? "observe";
-      if (m === "apply") return refuse("run: this server never applies a change. Apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token that a propose run gave");
-      if (m !== "observe" && m !== "propose") return refuse(`run: mode ${m}: use observe or propose`);
-      if (m === "propose" && maxMode === "observe") return refuse("run: this server was started for observe mode only; start it with nf mcp --mode propose to propose changes");
-      if (!script.trim()) return refuse("run: the script is empty");
+      if (m === "apply")
+        return refuse("REFUSED", "run: this server never applies a change. Apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token that a propose run gave", "Stop and give the person the change's token, its affected rows and its sample from the propose run; only the person applies it.");
+      if (m !== "observe" && m !== "propose") return refuse("BAD_ARGS", `run: mode ${m}: use observe or propose`);
+      if (m === "propose" && maxMode === "observe")
+        return refuse("REFUSED", "run: this server was started for observe mode only; start it with nf mcp --mode propose to propose changes", "Stop and tell the person that proposing a change needs the server started with nf mcp --mode propose.");
+      if (!script.trim()) return refuse("BAD_ARGS", "run: the script is empty");
       const first = source ?? names[0]!;
       if (!isSource(first)) return unknownSource(first);
       const out = await run({ ...common(), script, args: args ?? {}, mode: m as Mode, ...(await sourcesFor(script, first)) });
       return envelopeResult(out);
+    },
+  );
+
+  // The same text as nf guide, for this server's sources, modes, limits, tools and saved scripts.
+  const guideInput = (): GuideInput => ({
+    configPath: o.configPath,
+    sources: names.map((name) => {
+      const spec = o.sources[name]!;
+      return {
+        entry: { name, from: o.configPath, type: "", engine: null, connect: spec.connect, allowWritableReader: spec.allowWritableReader === true, allowUnsafeIdentity: spec.allowUnsafeIdentity === true },
+        ...(spec.restricted ? { restricted: spec.restricted } : {}),
+      };
+    }),
+    modes: maxMode === "propose" ? ["observe", "propose"] : ["observe"],
+    limits: resolveLimits(o.budget, undefined),
+    notesDir: o.notesDir ?? null,
+    runsDir: o.runsDir,
+    tools,
+    scripts: scripts.map((s) => ({ name: s.name, description: s.description, params: s.params })),
+    mcp: true,
+  });
+  server.registerTool(
+    "guide",
+    {
+      description:
+        "Call this first. It returns, as Markdown, how to write and run a script, each source with what its engine supports and the SQL of the portable fragments there, what this server allows, every script global, and the error codes with what to do next. With a topic, such as script, local, catalog.profile, envelope, errors, examples or an error code such as BUDGET_EXCEEDED, it returns that part in full.",
+      inputSchema: { topic: z.string().optional().describe("One topic, such as script, local, catalog.profile, BUDGET_EXCEEDED or example revenue. Leave it out for the overview") },
+    },
+    async ({ topic }) => {
+      const words = topic?.trim() ? topic.trim().split(/\s+/) : [];
+      try {
+        return text(await guideText(guideInput(), words));
+      } catch (e) {
+        if (e instanceof UsageError) return refuse(e.code as Code, e.message);
+        throw e;
+      }
     },
   );
 

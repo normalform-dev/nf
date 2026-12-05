@@ -1,0 +1,940 @@
+{
+  "version": "0.1.0",
+  "globals": [
+    {
+      "name": "sql",
+      "kind": "const",
+      "signatures": [
+        "sql: SqlTag"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": [
+        {
+          "name": "sql.id",
+          "signatures": [
+            "sql.id(...names: string[]): Fragment"
+          ],
+          "summary": "A name, always quoted, so that a keyword such as user or order stays a name.",
+          "doc": "A name, always quoted, so that a keyword such as user or order stays a name. A plain name is first\nfolded the way the engine folds an unquoted name, so it keeps the meaning it has bare; any other\nname is quoted exactly as given.",
+          "examples": []
+        },
+        {
+          "name": "sql.limit",
+          "signatures": [
+            "sql.limit(n: number): Fragment"
+          ],
+          "summary": "The engine's row-limit clause.",
+          "doc": "The engine's row-limit clause.",
+          "examples": []
+        },
+        {
+          "name": "sql.bucket",
+          "signatures": [
+            "sql.bucket(unit: \"year\" | \"month\" | \"day\", expr: Fragment | Query<any>): Fragment"
+          ],
+          "summary": "A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'.",
+          "doc": "A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'.",
+          "examples": []
+        },
+        {
+          "name": "sql.decimal",
+          "signatures": [
+            "sql.decimal(expr: Fragment | Query<any>, scale: number): Fragment"
+          ],
+          "summary": "An exact decimal that arrives as a fixed-scale string on every engine.",
+          "doc": "An exact decimal that arrives as a fixed-scale string on every engine.",
+          "examples": []
+        }
+      ]
+    },
+    {
+      "name": "catalog",
+      "kind": "const",
+      "signatures": [
+        "catalog: Catalog"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": [
+        {
+          "name": "catalog.schemas",
+          "signatures": [
+            "catalog.schemas(): Query<CatalogSchema>"
+          ],
+          "summary": "",
+          "doc": "",
+          "examples": []
+        },
+        {
+          "name": "catalog.tables",
+          "signatures": [
+            "catalog.tables(schema?: string): Query<CatalogTable>"
+          ],
+          "summary": "",
+          "doc": "",
+          "examples": []
+        },
+        {
+          "name": "catalog.columns",
+          "signatures": [
+            "catalog.columns(table: string): Query<CatalogColumn>"
+          ],
+          "summary": "",
+          "doc": "",
+          "examples": []
+        },
+        {
+          "name": "catalog.keys",
+          "signatures": [
+            "catalog.keys(table: string): Query<CatalogKey>"
+          ],
+          "summary": "",
+          "doc": "",
+          "examples": []
+        },
+        {
+          "name": "catalog.notes",
+          "signatures": [
+            "catalog.notes(table: string): Query<CatalogNote>"
+          ],
+          "summary": "The accepted field notes about a table and its columns, the table's own first.",
+          "doc": "The accepted field notes about a table and its columns, the table's own first. A note that is proposed,\nrejected or stale is never returned, and a table the catalog does not know has none.",
+          "examples": []
+        },
+        {
+          "name": "catalog.search",
+          "signatures": [
+            "catalog.search(text: string): Query<CatalogSearchRow>"
+          ],
+          "summary": "Table names, column names and accepted field notes that contain `text`, compared without regard to case, on every source of the run, whichever source's catalog is asked.",
+          "doc": "Table names, column names and accepted field notes that contain `text`, compared without regard to case, on every\nsource of the run, whichever source's catalog is asked. It looks at the tables of each source's default schema.\nAt most 50 rows, tables first, then columns, then notes; `truncated` is set when there were more. It sends no\nstatement of its own, and its rows count against the rows budget. Blank text is refused with BAD_ARGS.",
+          "examples": []
+        },
+        {
+          "name": "catalog.sample",
+          "signatures": [
+            "catalog.sample<R = Row>(table: string, n?: number): Query<R>"
+          ],
+          "summary": "`SELECT *` from the table, n rows (10 when n is left out, at most 100), sent as a sql call with its own evidence entry, so the guard, the budgets and restricted columns apply to it.",
+          "doc": "`SELECT *` from the table, n rows (10 when n is left out, at most 100), sent as a sql call with its own evidence\nentry, so the guard, the budgets and restricted columns apply to it. The table is named as catalog.columns takes\nit; a table the catalog does not know is refused with BAD_ARGS.",
+          "examples": []
+        },
+        {
+          "name": "catalog.profile",
+          "signatures": [
+            "catalog.profile(table: string): Query<ProfileRow>"
+          ],
+          "summary": "One row per column of the table, each measured by one statement that the runtime builds: its rows, its share of nulls, its distinct values, its smallest and largest values and its five most common values.",
+          "doc": "One row per column of the table, each measured by one statement that the runtime builds: its rows, its share of\nnulls, its distinct values, its smallest and largest values and its five most common values. Every statement is\nan evidence entry and every row it returns counts against the rows budget. A restricted column gets only its\ncounts. The profile is kept for the rest of the run, so asking again sends nothing.",
+          "examples": []
+        }
+      ]
+    },
+    {
+      "name": "notes",
+      "kind": "const",
+      "signatures": [
+        "notes: Notes"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": [
+        {
+          "name": "notes.propose",
+          "signatures": [
+            "notes.propose(note: NoteProposal): Promise<{ id: string }>"
+          ],
+          "summary": "Propose a note.",
+          "doc": "Propose a note. Every mode allows it, because a note changes nothing until a person accepts it. The run ends\nwith BAD_ARGS when a ref is not an evidence entry of this run, ran on another source, failed or has not\nfinished, when the table, the column or the text is missing or unknown, or when the text is longer than 2000\ncharacters. Returns the note's id, which the envelope's notes also list.",
+          "examples": []
+        }
+      ]
+    },
+    {
+      "name": "source",
+      "kind": "function",
+      "signatures": [
+        "source(name: string): Source"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "sources",
+      "kind": "const",
+      "signatures": [
+        "sources: readonly Source[]"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "local",
+      "kind": "const",
+      "signatures": [
+        "local: Workspace"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": [
+        {
+          "name": "local.sql",
+          "signatures": [
+            "local.sql: SqlTag"
+          ],
+          "summary": "The same tag, fragments, budgets and evidence as any source's.",
+          "doc": "The same tag, fragments, budgets and evidence as any source's. It is read-only in every mode: only a single\nSELECT runs. Make a derived table with local.table(name, local.sql`...`).",
+          "examples": []
+        },
+        {
+          "name": "local.table",
+          "signatures": [
+            "local.table(name: string, from: Query<any> | readonly object[]): Promise<LoadedTable>"
+          ],
+          "summary": "Fill a new table.",
+          "doc": "Fill a new table. With a query that has not been awaited, the query runs on its own source and its rows go\nstraight to the workspace, never into the script; the load has no row limit but the rows budget left, and\nstops with the budget error rather than load a cut result. With rows the script holds, those rows are\nloaded; rows that are, unchanged, the result of a call that was cut at its limit are refused. Every loaded\nrow counts against the rows budget.\nThe name is letters, digits and _, and a name the workspace already has is refused.",
+          "examples": []
+        }
+      ]
+    },
+    {
+      "name": "propose",
+      "kind": "function",
+      "signatures": [
+        "propose(statement: Query<any>): Promise<Change>"
+      ],
+      "summary": "One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds RETURNING <table>.* itself, naming the table by its alias when the statement gives it one, so that the change reports only the target table's rows, even for an UPDATE ...",
+      "doc": "One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds\nRETURNING <table>.* itself, naming the table by its alias when the statement gives it one, so that the\nchange reports only the target table's rows, even for an UPDATE ... FROM or a DELETE ... USING. One\ntrailing semicolon is allowed; anything after it is refused. The token of an UPDATE or DELETE is bound\nto its rows, so it stops matching once they change.",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "apply",
+      "kind": "function",
+      "signatures": [
+        "apply(change: Change): Promise<Applied>"
+      ],
+      "summary": "Commit a proposed change in a run that holds its approved token.",
+      "doc": "Commit a proposed change in a run that holds its approved token. An approval applies a change once per\nrun: a second apply() of the same change is refused, even while the first is still running or after it failed.",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "parallel",
+      "kind": "function",
+      "signatures": [
+        "parallel<T extends readonly (() => unknown)[] | []>(thunks: T): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> | null : never }>"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "pipeline",
+      "kind": "function",
+      "signatures": [
+        "pipeline<I, A>(items: readonly I[], s1: Stage<I, I, A>): Promise<(A | null)[]>",
+        "pipeline<I, A, B>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>): Promise<(B | null)[]>",
+        "pipeline<I, A, B, C>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>, s3: Stage<B, I, C>): Promise<(C | null)[]>"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "phase",
+      "kind": "function",
+      "signatures": [
+        "phase(title: string): void"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "log",
+      "kind": "function",
+      "signatures": [
+        "log(message: string): void"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "budget",
+      "kind": "const",
+      "signatures": [
+        "budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter }"
+      ],
+      "summary": "",
+      "doc": "",
+      "examples": [],
+      "members": [
+        {
+          "name": "budget.statements",
+          "signatures": [
+            "budget.statements: Meter"
+          ],
+          "summary": "",
+          "doc": "",
+          "examples": []
+        },
+        {
+          "name": "budget.rows",
+          "signatures": [
+            "budget.rows: Meter"
+          ],
+          "summary": "",
+          "doc": "",
+          "examples": []
+        },
+        {
+          "name": "budget.seconds",
+          "signatures": [
+            "budget.seconds: SecondsMeter"
+          ],
+          "summary": "",
+          "doc": "",
+          "examples": []
+        }
+      ]
+    },
+    {
+      "name": "tools",
+      "kind": "const",
+      "signatures": [
+        "tools: { readonly [name: string]: (args?: Record<string, Bindable | readonly boolean[]>) => ToolCall }"
+      ],
+      "summary": "The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ...",
+      "doc": "The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ... }), or\ntools[\"my-tool\"]({ ... }) for a name with a hyphen. A tool takes its parameters as one object and returns rows\nlike a sql call. A parameter that the run's identity fills cannot be passed. Reading a tool the run does not\noffer throws, and the error lists the tools it does.",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "save",
+      "kind": "function",
+      "signatures": [
+        "save(name: string, rows: readonly object[]): Promise<Artifact>"
+      ],
+      "summary": "Write rows to a file in the run folder in place of returning them.",
+      "doc": "Write rows to a file in the run folder in place of returning them. A plain file name only. A refused\nsave (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.",
+      "examples": [],
+      "members": []
+    },
+    {
+      "name": "args",
+      "kind": "const",
+      "signatures": [
+        "args: { readonly [name: string]: any }"
+      ],
+      "summary": "The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines.",
+      "doc": "The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines.\nThe default function receives the same value. A saved script reads its values here.",
+      "examples": [],
+      "members": []
+    }
+  ],
+  "meta": [
+    {
+      "name": "name",
+      "required": true,
+      "type": "string",
+      "doc": "kebab-case"
+    },
+    {
+      "name": "description",
+      "required": true,
+      "type": "string",
+      "doc": ""
+    },
+    {
+      "name": "whenToUse",
+      "required": false,
+      "type": "string",
+      "doc": ""
+    },
+    {
+      "name": "phases",
+      "required": false,
+      "type": "readonly { title: string; detail?: string }[]",
+      "doc": ""
+    },
+    {
+      "name": "args",
+      "required": false,
+      "type": "JsonSchema",
+      "doc": "A JSON Schema the run's args are checked against before the script starts."
+    },
+    {
+      "name": "returns",
+      "required": false,
+      "type": "JsonSchema",
+      "doc": "A JSON Schema the return value is checked against."
+    },
+    {
+      "name": "sources",
+      "required": false,
+      "type": "\"one\" | \"many\"",
+      "doc": "\"many\" lets the run configure several sources. Default \"one\"."
+    },
+    {
+      "name": "budget",
+      "required": false,
+      "type": "{ statements?: number; rows?: number; seconds?: number; estimatedRows?: number; resultBytes?: number; artifactBytes?: number }",
+      "doc": "Lowers the run's limits. It can never raise them."
+    }
+  ],
+  "codes": [
+    {
+      "code": "REFUSED",
+      "exit": 4,
+      "owner": "script",
+      "meaning": "The run mode does not allow the call, or the run cannot do it: the source has no writer, the workspace was given a write, save() ran without a journal, notes.propose ran without a notes folder, or the script made a call after it had returned.",
+      "next": "Read the message for the cause, and do not send the call again in another form: a write goes through propose() in a run started with --mode propose.",
+      "endsRun": true
+    },
+    {
+      "code": "READ_ONLY",
+      "exit": 4,
+      "owner": "script",
+      "meaning": "The engine refused a write on the read path, the guard of observe mode refused a routine with side effects or a session statement before sending it, or the workspace refused a statement that is not a single SELECT.",
+      "next": "A write goes through propose() in a run started with --mode propose, which shows the change and writes nothing. Never rewrite the statement to get it past the guard.",
+      "endsRun": true
+    },
+    {
+      "code": "DENIED",
+      "exit": 4,
+      "owner": "operator",
+      "meaning": "The identity lacks the privilege, or the workspace refused to read a file.",
+      "next": "Stop and tell the person what the message says: the reading identity lacks a privilege, which only a person can grant.",
+      "endsRun": true
+    },
+    {
+      "code": "RESTRICTED",
+      "exit": 4,
+      "owner": "script",
+      "meaning": "A statement exposed to a restricted column returned a column that is not a plain reference to a table's column, or catalog.profile named a relation that exposes one, so nf passed none of its rows on.",
+      "next": "Return the restricted column's tokens as they are, or load the table with local.table and count or join on the tokens there. Never filter on the restricted column to learn its values.",
+      "endsRun": true
+    },
+    {
+      "code": "BUDGET_EXCEEDED",
+      "exit": 6,
+      "owner": "script",
+      "meaning": "A budget of the run is spent: its statements, rows, result bytes or artifact bytes.",
+      "next": "Spend less: aggregate in SQL, merge statements, and return totals or save() the rows. If the question needs more, run it again with a larger --budget.",
+      "endsRun": true
+    },
+    {
+      "code": "ESTIMATE_EXCEEDED",
+      "exit": 6,
+      "owner": "script",
+      "meaning": "The optimizer expects a statement to return more rows than the run allows per statement, so it was not run.",
+      "next": "Narrow the statement with a filter, or aggregate it in SQL, so that the optimizer expects fewer rows.",
+      "endsRun": true
+    },
+    {
+      "code": "TIME_EXCEEDED",
+      "exit": 6,
+      "owner": "script",
+      "meaning": "The run's time budget is spent.",
+      "next": "Make the statements fewer or cheaper. If the question needs more time, run it again with a larger --budget seconds=<n>.",
+      "endsRun": true
+    },
+    {
+      "code": "APPROVAL_REQUIRED",
+      "exit": 7,
+      "owner": "approval",
+      "meaning": "The change was not proposed in this run, its token is not approved, an apply() of the token already started in this run, or the ledger shows that an earlier run applied it or may have.",
+      "next": "Stop and tell the person what the message says: only the person approves a change's token, and nf applies each token at most once.",
+      "endsRun": true
+    },
+    {
+      "code": "CHANGE_DRIFTED",
+      "exit": 7,
+      "owner": "approval",
+      "meaning": "At apply, the change touched a different number of rows, or the rows held other values than when it was proposed, so it was rolled back.",
+      "next": "Stop and tell the person what the message says: the data changed after the proposal, so the change needs a new proposal and a new approval.",
+      "endsRun": true
+    },
+    {
+      "code": "REPLAY_MISS",
+      "exit": 3,
+      "owner": "script",
+      "meaning": "A replay met a call that its journal does not have.",
+      "next": "A replay answers only the calls the earlier run made, so replay the script unchanged, or use --resume instead of --replay so that the new calls are sent.",
+      "endsRun": true
+    },
+    {
+      "code": "SIGN_ON_FAILED",
+      "exit": 5,
+      "owner": "operator",
+      "meaning": "A source or its writer could not sign on, its url cannot be parsed, or a connector's connect threw.",
+      "next": "Stop and tell the person what the message says: the source's url, credentials or network need fixing in nf.yaml or its environment, which a script cannot do.",
+      "endsRun": true
+    },
+    {
+      "code": "UNKNOWN_COLUMN",
+      "exit": 3,
+      "owner": "script",
+      "meaning": "The statement names a column that does not exist. candidates lists real names.",
+      "next": "Pick the right name from candidates, or look it up with catalog.columns(table) or catalog.search(text), and fix the statement.",
+      "endsRun": false
+    },
+    {
+      "code": "UNKNOWN_TABLE",
+      "exit": 3,
+      "owner": "script",
+      "meaning": "The statement names a table that does not exist. candidates lists real names.",
+      "next": "Pick the right name from candidates, or look it up with catalog.tables() or catalog.search(text), and fix the statement.",
+      "endsRun": false
+    },
+    {
+      "code": "SYNTAX",
+      "exit": 3,
+      "owner": "script",
+      "meaning": "The database found a syntax error in the statement. When the engine says where, position gives the place, counted from 1 in Unicode code points.",
+      "next": "Fix the statement at the place position gives, in the dialect of the source's engine.",
+      "endsRun": false
+    },
+    {
+      "code": "TYPE",
+      "exit": 3,
+      "owner": "script",
+      "meaning": "The database found a type error in the statement, such as a comparison of a number with a string.",
+      "next": "Cast the value or the column so that the types match, or pass a parameter of the right type.",
+      "endsRun": false
+    },
+    {
+      "code": "TIMEOUT",
+      "exit": 3,
+      "owner": "script",
+      "meaning": "The statement reached its own deadline and was cancelled.",
+      "next": "Make the statement cheaper, for example by filtering on an indexed column or aggregating in SQL, and check its plan with .explain() before you run it again.",
+      "endsRun": false
+    },
+    {
+      "code": "OTHER",
+      "exit": 3,
+      "owner": "script",
+      "meaning": "Another database error, including a result with two columns of the same name.",
+      "next": "Read the message and the sqlstate, fix the statement, and run it again.",
+      "endsRun": false
+    },
+    {
+      "code": "SCRIPT_ERROR",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "The script threw an exception it did not catch. The message reads <name>: <message>.",
+      "next": "Fix the script at the line that at.line gives, using the exception's name and message.",
+      "endsRun": false
+    },
+    {
+      "code": "SCRIPT_UNKNOWN_COLUMN",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "The script read a column that the row does not have.",
+      "next": "Read a column that the message lists, or alias the column in the SQL to the name the script reads.",
+      "endsRun": false
+    },
+    {
+      "code": "SCRIPT_CPU_LIMIT",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "The script ran 2 s without awaiting a call, while it ran or while its module loaded.",
+      "next": "Move the heavy work into SQL, or into local.sql over a table loaded with local.table, instead of looping over rows in the script.",
+      "endsRun": false
+    },
+    {
+      "code": "SCRIPT_MEMORY_LIMIT",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "The script used more than 64 MB.",
+      "next": "Hold fewer rows in the script: aggregate in SQL, or load a large result with local.table and query it with local.sql.",
+      "endsRun": false
+    },
+    {
+      "code": "SCRIPT_STACK_LIMIT",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "The script's call stack grew too deep, usually through unbounded recursion.",
+      "next": "Replace the deep recursion with a loop.",
+      "endsRun": false
+    },
+    {
+      "code": "SCRIPT_BAD_STATEMENT",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "The script made a call that the bridge cannot send, such as one with .opts({ limit: -1 }), sql.id() with no name, or a named tool on a source other than its own.",
+      "next": "Fix the call as the message says.",
+      "endsRun": false
+    },
+    {
+      "code": "BAD_ARTIFACT_NAME",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "save() was given a name that is not a plain file name of letters, digits, _ and -.",
+      "next": "Name the artifact with letters, digits, _ and - only, with no path and no extension.",
+      "endsRun": false
+    },
+    {
+      "code": "RESULT_INVALID",
+      "exit": 1,
+      "owner": "script",
+      "meaning": "The return value has no JSON form, or does not match meta.returns.",
+      "next": "Return a value that matches meta.returns, or change meta.returns to describe what the script returns.",
+      "endsRun": false
+    },
+    {
+      "code": "INTERNAL",
+      "exit": 1,
+      "owner": "nf",
+      "meaning": "A fault in nf itself.",
+      "next": "This is a fault in nf, not in the script, so tell the person and give them the run id and the message.",
+      "endsRun": false
+    },
+    {
+      "code": "USAGE",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The command line is wrong: no command or an unknown one, an unknown option or one without its value, a bad value, or options that cannot be used together.",
+      "next": "Fix the command; nf guide lists the commands and their options.",
+      "endsRun": false
+    },
+    {
+      "code": "BAD_SCRIPT",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The script is not a module with a default function, or it threw or awaited while it loaded.",
+      "next": "Export meta and a default async function, and make no call at the top level of the module.",
+      "endsRun": false
+    },
+    {
+      "code": "SCRIPT_SYNTAX",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased.",
+      "next": "Fix the syntax at the place the message gives, and use only TypeScript that can be erased, such as type annotations, not enums or namespaces.",
+      "endsRun": false
+    },
+    {
+      "code": "BAD_META",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The script's meta is missing or invalid.",
+      "next": "Export a meta object with plain values, shaped as the message says.",
+      "endsRun": false
+    },
+    {
+      "code": "BAD_ARGS",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The arguments do not match meta.args or a saved script's @param lines, or a call's options or parameters are not ones it takes.",
+      "next": "Pass arguments that match meta.args, or fix the call's options or parameters as the message says.",
+      "endsRun": false
+    },
+    {
+      "code": "BAD_CONFIG",
+      "exit": 2,
+      "owner": "operator",
+      "meaning": "nf.yaml or a file it names is invalid.",
+      "next": "Stop and tell the person what the message says: nf.yaml needs fixing, which a script cannot do.",
+      "endsRun": false
+    },
+    {
+      "code": "NO_CONFIG",
+      "exit": 2,
+      "owner": "operator",
+      "meaning": "nf cannot find nf.yaml.",
+      "next": "Stop and tell the person what the message says: nf needs an nf.yaml in the current folder or a folder above it, up to the repository root, or one named with --config.",
+      "endsRun": false
+    },
+    {
+      "code": "NO_SOURCE",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "nf.yaml does not have the source asked for.",
+      "next": "Name a source that nf.yaml configures; nf sources lists them.",
+      "endsRun": false
+    },
+    {
+      "code": "TOO_MANY_SOURCES",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The script reads one source, and the run configures several.",
+      "next": "Pick one source with --source, or set meta.sources to \"many\" if the script reads several.",
+      "endsRun": false
+    },
+    {
+      "code": "BAD_RUN_ID",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The run id given to --resume, --replay, nf runs show or nf scripts save --from-run is malformed.",
+      "next": "Give a run id as nf runs lists it, such as run_3f2a9c1b04d7.",
+      "endsRun": false
+    },
+    {
+      "code": "NO_SUCH_RUN",
+      "exit": 2,
+      "owner": "script",
+      "meaning": "The run is not in the runs folder, or nf runs show found it without an envelope.",
+      "next": "Give a run id that nf runs lists, and check that --runs-dir names the same runs folder as the run that made it.",
+      "endsRun": false
+    },
+    {
+      "code": "ADAPTER_CONTRACT",
+      "exit": 2,
+      "owner": "operator",
+      "meaning": "A source's adapter states no contract version, states one that is not MAJOR.MINOR, or implements a major version other than 1.",
+      "next": "Stop and tell the person what the message says: the source's connector must implement version 1 of the adapter contract.",
+      "endsRun": false
+    },
+    {
+      "code": "NOT_SEEDED",
+      "exit": 2,
+      "owner": "operator",
+      "meaning": "nf adapter test found that the source's database does not hold the seeded shop, so it sent nothing that could write.",
+      "next": "Stop and tell the person what the message says: nf adapter test needs a database that holds the seeded shop.",
+      "endsRun": false
+    },
+    {
+      "code": "IDENTITY_UNSAFE",
+      "exit": 5,
+      "owner": "operator",
+      "meaning": "The reading identity can bypass read-only mode, such as a superuser, and the source does not set allowSpecialAuthorities.",
+      "next": "Stop and tell the person what the message says: the source needs a reading identity without those authorities.",
+      "endsRun": false
+    },
+    {
+      "code": "AUTH_REQUIRED",
+      "exit": 5,
+      "owner": "operator",
+      "meaning": "A named tool needs a verified token that the run does not have, or a token of the run's identity failed verification.",
+      "next": "Stop and tell the person what the message says: the run needs a valid token for the auth service the message names, passed with --auth or NF_AUTH_<SERVICE>.",
+      "endsRun": true
+    },
+    {
+      "code": "IDENTITY_MAY_WRITE",
+      "exit": 5,
+      "owner": "operator",
+      "meaning": "The reading identity holds a write privilege, and the source does not set allowWritableReader.",
+      "next": "Stop and tell the person what the message says: the source needs a reading identity that cannot write.",
+      "endsRun": false
+    }
+  ],
+  "exits": [
+    {
+      "exit": 0,
+      "meaning": "The script returned a result.",
+      "codes": []
+    },
+    {
+      "exit": 1,
+      "meaning": "The script failed: a bug, an unknown column, a CPU or memory limit, a return value that does not match meta.returns.",
+      "codes": [
+        "SCRIPT_ERROR",
+        "SCRIPT_UNKNOWN_COLUMN",
+        "SCRIPT_CPU_LIMIT",
+        "SCRIPT_MEMORY_LIMIT",
+        "SCRIPT_STACK_LIMIT",
+        "SCRIPT_BAD_STATEMENT",
+        "BAD_ARTIFACT_NAME",
+        "RESULT_INVALID",
+        "INTERNAL"
+      ]
+    },
+    {
+      "exit": 2,
+      "meaning": "Usage: a bad script, bad meta, bad arguments.",
+      "codes": [
+        "USAGE",
+        "BAD_SCRIPT",
+        "SCRIPT_SYNTAX",
+        "BAD_META",
+        "BAD_ARGS",
+        "BAD_CONFIG",
+        "NO_CONFIG",
+        "NO_SOURCE",
+        "TOO_MANY_SOURCES",
+        "BAD_RUN_ID",
+        "NO_SUCH_RUN",
+        "ADAPTER_CONTRACT",
+        "NOT_SEEDED"
+      ]
+    },
+    {
+      "exit": 3,
+      "meaning": "A call failed on the database, outside parallel and pipeline.",
+      "codes": [
+        "REPLAY_MISS",
+        "UNKNOWN_COLUMN",
+        "UNKNOWN_TABLE",
+        "SYNTAX",
+        "TYPE",
+        "TIMEOUT",
+        "OTHER"
+      ]
+    },
+    {
+      "exit": 4,
+      "meaning": "A statement or an action was refused: by the mode of the run, by the engine's read-only mode, by the identity, or because a statement exposed to a restricted column returns a column that is not a plain table column.",
+      "codes": [
+        "REFUSED",
+        "READ_ONLY",
+        "DENIED",
+        "RESTRICTED"
+      ]
+    },
+    {
+      "exit": 5,
+      "meaning": "Sign-on failed, or the identity may not be used for reading.",
+      "codes": [
+        "SIGN_ON_FAILED",
+        "IDENTITY_UNSAFE",
+        "AUTH_REQUIRED",
+        "IDENTITY_MAY_WRITE"
+      ]
+    },
+    {
+      "exit": 6,
+      "meaning": "A budget is spent.",
+      "codes": [
+        "BUDGET_EXCEEDED",
+        "ESTIMATE_EXCEEDED",
+        "TIME_EXCEEDED"
+      ]
+    },
+    {
+      "exit": 7,
+      "meaning": "An approval is missing, or a proposed change no longer matches.",
+      "codes": [
+        "APPROVAL_REQUIRED",
+        "CHANGE_DRIFTED"
+      ]
+    }
+  ],
+  "envelope": [
+    {
+      "field": "ok",
+      "required": true,
+      "description": "Whether the script returned"
+    },
+    {
+      "field": "script",
+      "required": true,
+      "description": "The script's name, its SHA-256 and the path of the copy kept in the run folder"
+    },
+    {
+      "field": "run",
+      "required": true,
+      "description": "The run id, mode, elapsed time, and the run it resumed or replayed"
+    },
+    {
+      "field": "sources",
+      "required": true,
+      "description": "Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms"
+    },
+    {
+      "field": "result",
+      "required": false,
+      "description": "What the script returned, checked against meta.returns. Present when ok is true."
+    },
+    {
+      "field": "error",
+      "required": false,
+      "description": "The error, with its code, message, call reference (`ref`) and script line (`at.line`). Present when ok is false"
+    },
+    {
+      "field": "error.ref",
+      "required": false,
+      "description": "The call that failed, when one did"
+    },
+    {
+      "field": "evidence",
+      "required": true,
+      "description": "One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it"
+    },
+    {
+      "field": "changes",
+      "required": true,
+      "description": "One entry per proposed change: its token, verb, table, affected rows and whether it was applied"
+    },
+    {
+      "field": "artifacts",
+      "required": true,
+      "description": "Files the script saved with `save()`"
+    },
+    {
+      "field": "notes",
+      "required": false,
+      "description": "The ids of the field notes the run proposed with notes.propose that are in the notes folder: each was either written to notes/<source>/<id>.json with status proposed, or already existed there as a proposed, accepted or rejected note and was kept, which a warning names. A note that could not be written is not listed, and a warning names it. Present only when the run returned and at least one note is listed; a run that fails writes no notes."
+    },
+    {
+      "field": "warnings",
+      "required": true,
+      "description": "Things the caller should know, such as a result cut at its row limit, a reading identity that may write, or a call that failed without ending the run"
+    },
+    {
+      "field": "budget",
+      "required": true,
+      "description": "Each limit and how much of it the run spent"
+    }
+  ],
+  "limits": [
+    {
+      "key": "statements",
+      "default": 200
+    },
+    {
+      "key": "rows",
+      "default": 100000
+    },
+    {
+      "key": "seconds",
+      "default": 120
+    },
+    {
+      "key": "estimatedRows",
+      "default": null
+    },
+    {
+      "key": "resultBytes",
+      "default": 1000000
+    },
+    {
+      "key": "artifactBytes",
+      "default": 100000000
+    }
+  ],
+  "globalsIndex": [
+    "sql: SqlTag",
+    "catalog: Catalog",
+    "notes: Notes",
+    "source(name: string): Source",
+    "sources: readonly Source[]",
+    "local: Workspace",
+    "propose(statement: Query<any>): Promise<Change> — One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds RETURNING <table>.* itself, naming the table by it…",
+    "apply(change: Change): Promise<Applied> — Commit a proposed change in a run that holds its approved token.",
+    "parallel<T extends readonly (() => unknown)[] | []>(thunks: T): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> | null : never }>",
+    "pipeline<I, A>(items: readonly I[], s1: Stage<I, I, A>): Promise<(A | null)[]>",
+    "phase(title: string): void",
+    "log(message: string): void",
+    "budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter }",
+    "tools: { readonly [name: string]: (args?: Record<string, Bindable | readonly boolean[]>) => ToolCall } — The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ...",
+    "save(name: string, rows: readonly object[]): Promise<Artifact> — Write rows to a file in the run folder in place of returning them.",
+    "args: { readonly [name: string]: any } — The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines."
+  ]
+}

@@ -69,10 +69,10 @@ export default async function () {
 `;
 
 describe("the tools of nf mcp", () => {
-  it("lists exactly search, describe and run without named tools or saved scripts", async () => {
+  it("lists exactly search, describe, run and guide without named tools or saved scripts", async () => {
     const c = await connect(base());
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run"]);
+    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide"]);
     const run = tools.find((t) => t.name === "run")!;
     expect(run.inputSchema.required).toEqual(["script"]);
     expect(Object.keys(run.inputSchema.properties!)).toEqual(["script", "args", "mode", "source"]);
@@ -92,7 +92,7 @@ describe("the tools of nf mcp", () => {
     const tb = loadToolbox([fixture], { NF_PGHOST: "127.0.0.1" });
     const c = await connect(base({ toolbox: tb }));
     const { tools } = await c.listTools();
-    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "revenue-by-region", "my_orders"]);
+    expect(tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide", "revenue-by-region", "my_orders"]);
     expect(tools.find((t) => t.name === "revenue-by-region")!.inputSchema).toMatchObject({
       properties: { region: { type: "string" }, year: { type: "integer", minimum: 2000, maximum: 2100 } }, required: ["region", "year"], additionalProperties: false,
     });
@@ -101,7 +101,7 @@ describe("the tools of nf mcp", () => {
     expect(orders.description).toMatch(/token of shop-auth/);
     // --toolset limits the named tools.
     const limited = await connect(base({ toolbox: tb, toolset: "customer" }));
-    expect((await limited.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run", "my_orders"]);
+    expect((await limited.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide", "my_orders"]);
   });
 
   it("refuses at start a named tool or saved script whose name is taken, naming both", async () => {
@@ -113,7 +113,7 @@ describe("the tools of nf mcp", () => {
   it("leaves out a saved script that cannot be read, with a warning", async () => {
     const lines: string[] = [];
     const c = await connect(base({ configPath: project({ broken: "/**\n * Broken\n * @param x nosuchtype\n */\nexport default 1;\n" }), progress: (l) => lines.push(l) }));
-    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run"]);
+    expect((await c.listTools()).tools.map((t) => t.name)).toEqual(["search", "describe", "run", "guide"]);
     expect(lines.join("\n")).toMatch(/the saved script broken is left out/);
   });
 });
