@@ -2,7 +2,7 @@
   "name": "harness-agents-sonnet-stopped-2026-12-05",
   "date": "2026-12-05",
   "status": "stopped and superseded",
-  "note": "The first measured run of Part 2 under the original design (headless claude -p, claude-sonnet-5-5 at effort medium, five arms). It was stopped by hand after 170 of 360 runs, all of them on BIRD questions, when the brief changed to the Claude Agent SDK and Claude Haiku 5.5 (see docs/V1-LOG.md). It was never scored by the criterion. The summary counts only the BIRD questions that every arm finished; runs that were cut off when it stopped have no record.",
+  "note": "The first measured run of Part 2 under the original design (headless claude -p, claude-sonnet-5-5 at effort medium, five arms). It was stopped by hand after 174 of 360 runs, all of them on BIRD questions, when the brief changed to the Claude Agent SDK and Claude Haiku 5.5 (see docs/V1-LOG.md). It was never scored by the criterion. The summary counts only the BIRD questions that every arm finished; runs that were cut off when it stopped have no record.",
   "model": "claude-sonnet-5-5",
   "effort": "medium",
   "complete_tasks": 34,
