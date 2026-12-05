@@ -11,17 +11,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Adapter, CatalogColumn, CatalogTable } from "../../spec/adapter.js";
 import { rowInterface, tablesDts } from "../../src/cli/typesgen.js";
 import { columnsDigest, type Note, noteId, notePath, writeNote } from "../../src/notes/index.js";
+import { type Code, CODES } from "../../src/runtime/errors.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const cli = join(root, "dist", "src", "cli", "main.js");
 const tmp = mkdtempSync(join(tmpdir(), "nf-cli-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-/** The codes the CLI may report outside a run's envelope, with their exit codes. */
-const CLI_CODES: Record<string, number> = {
-  USAGE: 2, BAD_ARGS: 2, BAD_SCRIPT: 2, SCRIPT_SYNTAX: 2, SCRIPT_ERROR: 2, BAD_META: 2, BAD_CONFIG: 2, NO_CONFIG: 2, NO_SOURCE: 2,
-  SIGN_ON_FAILED: 5, INTERNAL: 1,
-};
 
 describe("nf command line", () => {
   const config = join(tmp, "nf.yaml");
@@ -45,8 +41,9 @@ describe("nf command line", () => {
     const { exit, doc } = nf(...args);
     expect(doc.ok).toBe(false);
     expect(doc.error.code).toBe(code);
-    expect(CLI_CODES[code]).toBeDefined();
-    expect(exit).toBe(CLI_CODES[code]);
+    // The one table of codes in errors.ts, which the runtime takes its exit codes from.
+    expect(code in CODES).toBe(true);
+    expect(exit).toBe(CODES[code as Code]);
     return doc;
   }
 
