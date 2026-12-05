@@ -1189,8 +1189,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const applyChange = async (adapter: Adapter, ev: EvidenceEntry, key: string, t: number) => {
       const token = ev.token!;
       const p = pendingChanges.get(token);
-      if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run. Propose it first; its token must be approved`);
-      if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: start the run in apply mode with this token approved`);
+      if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run, so this run cannot commit it`);
+      if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: only a run that a person starts in apply mode, with this token approved, commits it`);
       // The token is claimed in the same synchronous step as the check, before the first await, so that
       // two apply() calls started at once cannot both pass it. A claim is never given back: an apply that
       // failed may have failed after its commit, so its token is not tried again in this run.
