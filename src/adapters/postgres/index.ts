@@ -14,7 +14,8 @@ import type {
 } from "../../../spec/adapter.js";
 import { DbError, SignOnError } from "../../runtime/errors.js";
 import { leadingKeywords, lex } from "../../runtime/lexer.js";
-import { classifyEffects, EFFECTS_FUNCTIONS_SQL, EFFECTS_VIEWS_SQL, namedView, type Effects, type FunctionRow, type ViewRow } from "./effects.js";
+import { cutName } from "../../runtime/guard.js";
+import { classifyEffects, EFFECTS_FUNCTIONS_SQL, EFFECTS_VIEWS_SQL, statementActsOutside, type Effects, type FunctionRow, type ViewRow } from "./effects.js";
 
 export interface PostgresConfig {
   /** The source name a script uses. */
@@ -400,24 +401,28 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   }
 
   /**
-   * Refuse, before it is sent, a statement that the read path cannot carry or that acts outside the transaction:
-   * a COPY to STDOUT or from STDIN, whose data stream the cursor cannot read (a COPY ... TO STDOUT once crashed the
-   * whole process inside the pg driver), and a statement that names a view found at sign-on to act outside the
-   * transaction (effects.ts). Other forms of COPY, such as TO PROGRAM, reach the server, which refuses them to the
-   * reading identity. The view check runs in every mode, because a read in propose or apply mode also runs here.
+   * Refuse, before it is sent, a statement that the adapter cannot carry or that acts outside the transaction: a
+   * COPY to STDOUT or from STDIN, whose data stream the cursor cannot read (a COPY ... TO STDOUT once crashed the
+   * whole process inside the pg driver), and a statement that names a view or calls a function found at sign-on to
+   * act outside the transaction (effects.ts). Other forms of COPY, such as TO PROGRAM, reach the server, which
+   * refuses them to the reading identity. The check runs in every mode and on both identities, because a read in
+   * propose or apply mode and a proposed write also run in a transaction that is rolled back.
    */
-  function refuseOnReadPath(text: string): void {
+  function refuseOutside(text: string): void {
     const tokens = lex(text, { quote: '"', dollarQuotes: true });
     if (leadingKeywords(tokens).some((k) => k[0] === "COPY") && tokens.some((t) => t.kind === "word" && !t.quoted && /^(stdout|stdin)$/i.test(t.text)))
       throw new DbError({ code: "OTHER", message: "COPY to STDOUT or from STDIN is not supported: its data does not arrive as rows. Read the rows with SELECT instead" });
-    const v = namedView(text, effects.views);
-    if (v)
-      throw new DbError({ code: "READ_ONLY", message: `${v.schema}.${v.name} is a view whose effect can outlive the read-only transaction (${effects.views.find((x) => x === v)!.why}), so nf refuses a statement that names it` });
+    const hit = statementActsOutside(tokens, effects, (name) => cutName({ identifiers: { maxBytes: identifierBytes } } as DialectCard, name));
+    if (hit)
+      throw new DbError({
+        code: "READ_ONLY",
+        message: `${hit.schema}.${hit.name} is a ${hit.kind} whose effect can outlive the transaction (${hit.why}), so nf refuses a statement that ${hit.kind === "view" ? "names" : "calls"} it`,
+      });
   }
 
   /** A read on the read path. With `origins`, each column's origin is filled after the cursor is closed, on the same client. */
   const read = async (text: string, params: unknown[], maxRows: number, timeoutMs: number, callId?: string, origins = false): Promise<ExecuteResult> => {
-    refuseOnReadPath(text);
+    refuseOutside(text);
     return onReader(timeoutMs, async (client) => {
       const cursor = client.query(new Cursor(text, params as unknown[], { types: TYPES, rowMode: "array" } as never));
       let got: { rows: unknown[][]; fields: Field[] };
@@ -441,6 +446,8 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   let who: Record<string, unknown>;
   /** The functions and views of this database that act outside the transaction (effects.ts), read at sign-on. */
   let effects: Effects = { functions: [], views: [] };
+  /** The server's identifier length in bytes, read at sign-on; PostgreSQL cuts a longer name to it. */
+  let identifierBytes = 63;
   try {
     [who] = (await reader.query(`
       SELECT current_user AS "user", r.rolsuper AS superuser, current_setting('server_version') AS version,
@@ -456,6 +463,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
                        OR has_table_privilege(c.oid, 'DELETE') OR has_table_privilege(c.oid, 'TRUNCATE'))) AS write_table
       FROM pg_roles r WHERE r.rolname = current_user`)).rows as Record<string, unknown>[] as [Record<string, unknown>];
     for (const r of (await reader.query("SELECT typarray, oid FROM pg_type WHERE typarray <> 0 AND typdelim = ','")).rows) elementOf.set(Number(r.typarray), Number(r.oid));
+    identifierBytes = Number(who.max_identifier_length) || 63;
     effects = classifyEffects(
       (await reader.query(EFFECTS_FUNCTIONS_SQL)).rows as FunctionRow[],
       (await reader.query(EFFECTS_VIEWS_SQL)).rows as ViewRow[],
@@ -497,16 +505,14 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     // Each statement runs alone in a read-only transaction that is rolled back, which undoes any setting
     // it changes, so no SET statement needs refusing. DO is listed because its body is a string that the
     // guard does not read, so a listed routine could run inside it.
-    // The functions found at sign-on are added by their bare names, which refuses a function of the same name in
-    // another schema too: refusing more is the safe side.
-    guard: { sideEffectRoutines: [...SIDE_EFFECT_ROUTINES, ...new Set(effects.functions.map((f) => f.name))], sessionStatements: ["DO"] },
+    guard: { sideEffectRoutines: SIDE_EFFECT_ROUTINES, sessionStatements: ["DO"] },
     exposing: { routines: EXPOSING_ROUTINES, relations: EXPOSING_RELATIONS, statements: EXPOSING_STATEMENTS },
     notes: [
       "Unquoted names fold to lower case; a quoted name must match the stored case.",
       "A WITH clause can hold INSERT, UPDATE or DELETE. Only the read-only transaction refuses it.",
       "One statement per call: the extended protocol refuses text with several statements.",
-      "In observe mode the bridge refuses a statement that calls a routine on guard.sideEffectRoutines, such as dblink or pg_advisory_lock, and a DO block. At sign-on the adapter adds the functions of this database that the reading identity may execute and that call a listed routine, run dynamic SQL or are written in an untrusted language or in C outside an extension, and it refuses in every mode a statement that names a view whose definition calls one. A routine reached in any other way, such as through a trigger or an operator, is not checked; the identity's privileges guard those.",
-      ...effects.functions.map((f) => `The function ${f.schema}.${f.name} is refused in observe mode: ${f.why}.`),
+      "In observe mode the bridge refuses a statement that calls a routine on guard.sideEffectRoutines, such as dblink or pg_advisory_lock, and a DO block. At sign-on the adapter also finds the functions the reading identity may execute that call a listed routine, read a view that does, run dynamic SQL, or are written in an untrusted language or in C outside an extension, and the views it may select whose definition calls or reads one; it refuses a statement that calls such a function or names such a view, in every mode. A routine reached in any other way, such as through a trigger or an operator, is not checked; the identity's privileges guard those.",
+      ...effects.functions.map((f) => `The function ${f.schema}.${f.name} is refused: ${f.why}.`),
       ...effects.views.map((v) => `The view ${v.schema}.${v.name} is refused: ${v.why}.`),
       "COPY to STDOUT or from STDIN is refused on the read path, because its data does not arrive as rows.",
       "numeric arrives as a string; bigint arrives as a string when it does not fit a JavaScript number.",
@@ -615,6 +621,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
               await client.query(`BEGIN; SET LOCAL statement_timeout = ${ms}`);
               const tx: Transaction = {
                 async execute(text, params) {
+                  refuseOutside(text);
                   const r = await client.query({ text, values: params, types: TYPES, rowMode: "array", queryMode: "extended" } as pg.QueryArrayConfig).catch(rethrow);
                   const shaped = shape(r.fields as Field[], r.rows);
                   // The runtime tokenizes a proposed change's samples by these origins, as it does a read's result.

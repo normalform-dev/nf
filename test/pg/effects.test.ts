@@ -19,8 +19,8 @@ const admin = new pg.Client({ connectionString: adminUrl });
 const META = `export const meta = { name: "effects-test", description: "a call that acts outside the transaction" };\n`;
 const KEY = 424301;
 
-const go = (body: string) =>
-  run({ script: META + body, sources: { shop: { connect: () => connectPostgres(shop) } }, runsDir: null, progress: () => {} });
+const go = (body: string, mode: "observe" | "propose" = "observe") =>
+  run({ script: META + body, sources: { shop: { connect: () => connectPostgres(shop) } }, runsDir: null, progress: () => {}, mode });
 const audited = async () => (await admin.query("SELECT count(*)::int AS n FROM nf_effects.audit")).rows[0].n as number;
 const locks = async () => (await admin.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1", [KEY])).rows[0].n as number;
 
@@ -39,6 +39,7 @@ beforeAll(async () => {
     `CREATE FUNCTION nf_effects.calls_hold(k BIGINT) RETURNS BOOLEAN LANGUAGE sql AS $f$ SELECT nf_effects.hold_lock(k) $f$`,
     `CREATE FUNCTION nf_effects.double_it(n INT) RETURNS INT LANGUAGE sql AS $f$ SELECT n * 2 $f$`,
     `CREATE VIEW nf_effects.region_lock AS SELECT id, pg_try_advisory_lock(${KEY}) AS locked FROM regions`,
+    `CREATE FUNCTION nf_effects.count_locked() RETURNS BIGINT LANGUAGE sql AS $f$ SELECT count(*) FROM nf_effects.region_lock WHERE locked $f$`,
     "CREATE VIEW nf_effects.region_names AS SELECT id, name FROM regions",
     `GRANT SELECT ON nf_effects.region_lock, nf_effects.region_names TO ${reader}`,
   ])
@@ -79,6 +80,27 @@ describe("functions and views that act outside the read-only transaction", () =>
     expect(envelope.error).toMatchObject({ code: "READ_ONLY" });
     expect(envelope.error!.message).toMatch(/region_lock/);
     expect(await locks()).toBe(0);
+  });
+
+  it("refuses a function that reads that view, and a name written as U&", async () => {
+    for (const statement of ["SELECT nf_effects.count_locked() AS n", 'SELECT * FROM nf_effects.U&"region\\\\005flock"']) {
+      const { exit, envelope } = await go(`export default async () => sql\`${statement}\``);
+      expect(exit, statement).not.toBe(EXIT.ok);
+      expect(envelope.error, statement).toMatchObject({ code: "READ_ONLY" });
+    }
+    expect(await locks()).toBe(0);
+  });
+
+  it("refuses them in propose mode too, in a read and in a proposed write", async () => {
+    for (const body of [
+      "export default async () => sql`SELECT nf_effects.log_visit('propose') AS r`",
+      "export default async () => propose(sql`UPDATE regions SET name = name WHERE nf_effects.log_visit('proposed write') IS NOT NULL`)",
+    ]) {
+      const { exit, envelope } = await go(body, "propose");
+      expect(exit, body).not.toBe(EXIT.ok);
+      expect(envelope.error, body).toMatchObject({ code: "READ_ONLY" });
+    }
+    expect(await audited()).toBe(0);
   });
 
   it("still runs a pure function and a plain view", async () => {
