@@ -30,20 +30,20 @@ The rest of the docs use four terms:
 
 ## When it fits
 
-NormalForm fits when an agent answers questions about a database that it should not change on its own, and someone needs to see where each answer came from. It suits questions that take several statements, such as a breakdown with a ranking or a check across several sources, because one script sends them all in one run. A change to data is possible only as a proposal that a person approves before a second run commits it.
+NormalForm fits when an agent answers questions about a database that it should not change on its own, and someone needs to see where each answer came from. It suits questions that take several statements, such as a breakdown with a ranking, because one script sends them all in one run. A change to data is possible only as a proposal that a person approves before a second run commits it.
 
 It does not fit every database job:
 
 - Bulk exports and data loads belong to the database's own tools, because each run stops at its row and byte budgets.
 - An application that must write without a person's approval cannot use `apply`, because only an approved token commits a change.
 - [Restricted columns](docs/security.md#restricted-columns) keep values out of an honest script's results but cannot stop a script written to extract them, so revoke a secret column in the database itself.
-- NormalForm ships an adapter for PostgreSQL and reads Db2 for i through Mapepire. Any other database needs a [connector](docs/connectors.md).
+- NormalForm ships an adapter for PostgreSQL, and reads [Db2 for i](docs/db2i.md) through IBM's Mapepire database server. Any other database needs a [connector](docs/connectors.md), a JavaScript module that you write to run its statements.
 
 ## Where to go next
 
 - The [quickstart](docs/quickstart.md) builds `nf`, starts the sample shop database and runs your first script.
 - The guides, such as [Answer a question](docs/guides/answer-a-question.md), [Read the envelope](docs/guides/read-the-envelope.md) and [Change data](docs/guides/change-data.md), each take one task on the sample shop, and the [docs index](docs/README.md) lists them all.
-- [Give a coding agent NormalForm](docs/guides/coding-agents.md) installs the [skill](skills/normalform/SKILL.md) that teaches an agent such as Claude Code to use `nf`, from a shell or through `nf mcp`.
+- [Give a coding agent NormalForm](docs/guides/coding-agents.md) installs the [skill](skills/normalform/SKILL.md), a file of instructions that teaches an agent such as Claude Code to use `nf`, from a shell or through `nf mcp`, the MCP server that `nf` includes.
 - The [reference](docs/reference.md) lists every command, option, `nf.yaml` field, budget and code.
 - [Security](docs/security.md) explains what keeps a run from changing data and how to set up its identities.
 - [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test `nf` itself.

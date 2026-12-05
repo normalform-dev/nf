@@ -6,13 +6,13 @@ This page covers the problems that a person fixes. An agent that meets one of th
 
 ### An MCP client shows no NormalForm tools
 
-The client lists no tools when `nf mcp` stops at start. Run the client's command by hand:
+This happens when `nf mcp` stops at start. Run the client's command by hand:
 
 ```bash
 node /path/to/nf/dist/src/cli/main.js mcp --config /path/to/nf.yaml
 ```
 
-A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise, fix the error it prints. Then list every variable that `nf.yaml` reads under the client's `env`, since the client passes on few of yours, and restart the client.
+A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise, fix the error it prints. Then list under the client's `env` each variable that `nf.yaml` reads as `${NAME}` with no default, since the client passes on few of yours, and restart the client.
 
 ### `no nf.yaml or nf.yml in this folder or its parents up to the repository root`
 
@@ -29,7 +29,7 @@ A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise
 | Message ends with | Fix |
 |---|---|
 | `connect ECONNREFUSED 127.0.0.1:54399` | Start the database, or fix `host` and `port` |
-| `password authentication failed for user "nf_reader"` | Set the password variable |
+| `password authentication failed for user "nf_reader"` | Set the variable that the source's `password` reads, such as `NF_READER_PASSWORD` |
 | `database "nosuchdb" does not exist` | Fix `database` |
 
 With a wrong password, `nf sources --check` exits 5 and prints:
@@ -54,11 +54,11 @@ $ nf run examples/scripts/revenue.ts --config examples/nf.yaml --args '{"year":2
   q1 · shop · revenue by region and month · 60 rows · 71 ms
 ```
 
-Check the slow statement's plan with `.explain()`, then filter on an indexed column or aggregate in SQL. A statement stops with `TIMEOUT` after `statementTimeoutMs` (30 seconds by default), and a run with `TIME_EXCEEDED` after its `seconds` budget (120).
+Check the slow statement's plan with `.explain()`, then filter on an indexed column or aggregate in SQL. A statement stops with `TIMEOUT` after its source's `statementTimeoutMs` in `nf.yaml` (30 seconds by default), and a run with `TIME_EXCEEDED` after its `seconds` budget (120).
 
 ## Error codes that a person fixes
 
-Each entry gives what the code means and what has to change, outside the script.
+Each entry gives what the code means and what has to change, outside the script. The source fields that some entries name, such as `allowWritableReader` and `allowSpecialAuthorities`, are described in the [nf.yaml reference](reference.md#nfyaml), and [Security](security.md) says when setting them is safe.
 
 <!-- nf:gen troubleshooting-codes -->
 <a id="denied"></a>

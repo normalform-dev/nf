@@ -8,8 +8,8 @@ Every run has limits on the statements it sends, the rows it reads, the time it 
 
 | Key | Default | What it counts |
 |---|---|---|
-| `statements` | 200 | Statements sent to a source or to the workspace, including catalog calls. A call that the journal answers costs nothing |
-| `rows` | 100000 | Rows read by calls, and rows copied into the workspace |
+| `statements` | 200 | Statements sent to a source or to the workspace, including catalog calls. A call that a resumed run answers from an earlier run's journal costs nothing |
+| `rows` | 100000 | Rows that calls return. A load into the workspace counts each row it copies once |
 | `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements still running |
 | `estimatedRows` | None | The largest optimizer estimate a `sql` call may have. A call whose estimate is larger is refused before it runs |
 | `resultBytes` | 1000000 | The size of the returned value as JSON |
@@ -103,7 +103,7 @@ The result holds January to June, says that the answer is not complete, and repo
   },
 ```
 
-The envelope's own `budget` field reports every limit and what the run spent. The script shows the pattern rather than the best query, because one statement grouped with `sql.bucket("month", ...)` would answer all twelve months.
+The script shows the pattern rather than the best query, because one statement grouped by month with `sql.bucket` would answer all twelve months.
 
 ## When a budget is spent
 
@@ -129,9 +129,9 @@ The error names the call and says what to do:
 
 Its `fixed.ts` sums the amounts in SQL, reads one row and returns `15023525.64` under the same limit.
 
-`ESTIMATE_EXCEEDED` means that the optimizer expects more rows than the `estimatedRows` limit allows, so the statement never runs. [unaggregated-join](../../examples/recover/ESTIMATE_EXCEEDED/unaggregated-join), run with `--budget estimatedRows=10000`, stops with the message `the optimizer expects 60000 rows; this run allows 10000 per statement. The statement was not run`.
+`ESTIMATE_EXCEEDED` means that the optimizer expects more rows than the `estimatedRows` limit allows, so the statement never runs. The `fails.ts` of [unaggregated-join](../../examples/recover/ESTIMATE_EXCEEDED/unaggregated-join), run with `--budget estimatedRows=10000`, stops with `the optimizer expects 60000 rows; this run allows 10000 per statement. The statement was not run`.
 
-`TIME_EXCEEDED` means that the run's time ran out. [subquery-per-row](../../examples/recover/TIME_EXCEEDED/subquery-per-row), run with `--budget seconds=1`, stops with `the time budget of 1 s is spent`, and its fix replaces a subquery per customer with one join.
+`TIME_EXCEEDED` means that the run's time ran out. The `fails.ts` of [subquery-per-row](../../examples/recover/TIME_EXCEEDED/subquery-per-row), run with `--budget seconds=1`, stops with `the time budget of 1 s is spent`, and its fix replaces a subquery per customer with one join.
 
 When a restructured script still needs more and its own `meta.budget` set the limit, raise `meta.budget`. Otherwise an agent should stop and tell the person which limit is too small, because the run's limits are the person's decision.
 
@@ -143,7 +143,7 @@ Each awaited `sql` call returns at most 1000 rows unless it sets `.opts({ limit 
 q1 (SELECT r.name AS region, c.id AS customer, {decimal SUM(l.am) returned 1000 rows and was cut at the default limit of 1000, so a result built from it may be incomplete. Aggregate in SQL, set .opts({ limit }), or load the query with local.table, which is not cut.
 ```
 
-Treat that warning as a wrong answer. Aggregate in SQL, or load the query into the workspace with `local.table`, as [Use several sources](multiple-sources.md) shows. When you need only the first rows, set the limit yourself and check `truncated`, as [examples/scripts/cut-at-limit.ts](../../examples/scripts/cut-at-limit.ts) does.
+Treat that warning as a wrong answer. Aggregate in SQL, or load the query into the workspace with `local.table`, as `above-median.ts` does and [Use several sources](multiple-sources.md) explains. When you need only the first rows, set the limit yourself and check `truncated`, as [examples/scripts/cut-at-limit.ts](../../examples/scripts/cut-at-limit.ts) does.
 
 ## Next steps
 

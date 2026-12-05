@@ -1,6 +1,6 @@
 # Use several sources
 
-This page answers one question that needs two databases: which 2025 orders does the shop have that its archive lacks, and what do they come to? By the end you will have a second source in `nf.yaml`, a script that loads rows from both sources into the run's workspace and joins them there, and a result that holds three totals rather than thousands of rows. It assumes that you have built `nf` and seeded the shop as the [quickstart](../quickstart.md) shows.
+This page answers one question that needs two databases: which 2025 orders does the shop have that its archive lacks, and what do they come to? By the end you will have a second source in a copy of `nf.yaml`, a script that loads rows from both sources into the run's workspace and joins them there, and a result that holds three totals rather than thousands of rows. It assumes that you have built `nf` and seeded the shop as the [quickstart](../quickstart.md) shows.
 
 ## How a run reads several sources
 
@@ -10,9 +10,29 @@ One statement cannot join tables that live in two databases, so every run also h
 
 ## Add the second source
 
-The examples use a source named `archive`, a copy of the shop that lacks the orders placed after 2025-12-24 and hides customer names. [Run an example](../../examples/scripts/README.md#run-an-example) in the examples README shows how to create its database, `shop_archive`, and how to copy `examples/nf.yaml` to `examples/archive.yaml`. The copy gets this second entry under `sources:`:
+The examples use a source named `archive`, a copy of the shop that lacks the orders placed after 2025-12-24. Create its database, `shop_archive`, in the compose container and delete the late orders as the container's admin role:
+
+```bash
+node scripts/test-db.mjs shop_archive
+podman compose exec postgres psql -U postgres -d shop_archive -c "DELETE FROM order_lines WHERE order_id IN (SELECT id FROM orders WHERE order_date >= '2025-12-25')" -c "DELETE FROM orders WHERE order_date >= '2025-12-25'" -c "ANALYZE"
+```
+
+The first command prints the seed's counts, and `psql` then prints `DELETE 603`, `DELETE 192` and `ANALYZE`. Use `docker compose` in place of `podman compose` if Docker runs the container.
+
+Then create `examples/archive.yaml`, a copy of `examples/nf.yaml` without its comments and with the `archive` entry added after the `shop` entry:
 
 ```yaml
+sources:
+  shop:
+    type: postgres
+    host: ${NF_PGHOST:-127.0.0.1}
+    port: ${NF_PGPORT:-54329}
+    database: ${NF_PGDATABASE:-shop}
+    user: nf_reader
+    password: ${NF_READER_PASSWORD:-nf-reader-dev}
+    writer:
+      user: nf_writer
+      password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
   archive:
     type: postgres
     host: 127.0.0.1
@@ -22,7 +42,10 @@ The examples use a source named `archive`, a copy of the shop that lacks the ord
     password: ${NF_READER_PASSWORD:-nf-reader-dev}
     restricted: [public.customers.name]
     statementTimeoutMs: 2000
+runsDir: ../.nf/runs
 ```
+
+`restricted` makes `nf` replace each value of `customers.name` with a token before a script sees it, as [Restricted columns](../security.md#restricted-columns) explains, and `statementTimeoutMs` stops any statement on the archive after two seconds. The entry could go in `examples/nf.yaml` itself, but the examples keep it in a second file so that `examples/nf.yaml` works without `shop_archive`.
 
 Check that `nf` can sign on to both sources:
 
@@ -160,23 +183,9 @@ npx nf run examples/recover/TOO_MANY_SOURCES/meta-sources-one/fails.ts --config 
   },
 ```
 
-## Use the workspace for results over the row limit
+## Loads count against the rows budget
 
-The workspace also helps with one source. Each awaited `sql` call returns at most 1000 rows unless it sets `.opts({ limit })`, while a load into the workspace has no row limit of its own. [examples/scripts/above-median.ts](../../examples/scripts/above-median.ts) loads every customer's 2025 spend, which is 1,983 rows, and compares each customer with the region's median in the workspace:
-
-```bash
-npx nf run examples/scripts/above-median.ts --config examples/nf.yaml
-```
-
-The load holds all 1,983 rows, and the result holds five rows, one per region:
-
-```text
-  q1 · shop · SELECT r.name AS region, c.id AS customer, {decimal SUM(l.am · 1983 rows · 34 ms
-  q2 · local.table spend from q1 · 1983 rows
-  q3 · local · WITH m AS (SELECT region, MEDIAN(spent) AS median FROM spend · 5 rows · 20 ms
-```
-
-Every row that a load copies still counts against the run's `rows` budget, which is 100,000 by default, so the workspace lifts the per-call limit but not the budget. With `--budget rows=10000`, the two-sources run above stops at its second load with `BUDGET_EXCEEDED` and exit 6, and the message says `the row budget of 10000 is spent: q3 had more rows than the 540 left`. [Budgets](budgets.md) explains what to do then.
+A load has no row limit of its own, but each row it copies counts once against the run's `rows` budget, which is 100,000 by default. The two-sources run spent 18,731 rows: 9,460 and 9,270 for the two loads, and 1 for the join. With `--budget rows=10000`, the same run stops at its second load with `BUDGET_EXCEEDED` and exit 6, and the message says `the row budget of 10000 is spent: q3 had more rows than the 540 left`. [Budgets](budgets.md) explains what to do then.
 
 ## Next steps
 

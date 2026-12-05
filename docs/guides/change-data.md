@@ -2,7 +2,15 @@
 
 A script changes data in two runs with a person's decision between them. The first run, in `propose` mode, tries the change and rolls it back, and reports how many rows it would touch and a token that stands for exactly that change. A person reads the report, and only if they approve does a second run, in `apply` mode with the token, commit the change. This page takes one change on the sample shop through both runs: marking customer 5's open orders from 2024 as shipped.
 
-It assumes that you have built `nf` and seeded the shop as the [quickstart](../quickstart.md) shows. The shop's source in `examples/nf.yaml` has a `writer`, the second identity that `nf` signs on as only to propose or apply a change. A source without one is read-only.
+It assumes that you have built `nf` and seeded the shop as the [quickstart](../quickstart.md) shows. A source can change data only when its entry in `nf.yaml` has a `writer`, the second identity that `nf` signs on as only to propose or apply a change. The shop's entry in `examples/nf.yaml` has this one:
+
+```yaml
+    writer:
+      user: nf_writer
+      password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
+```
+
+A source without a writer is read-only, and a proposal on it stops with `REFUSED`.
 
 > [!WARNING]
 > The apply run commits the change to the database. Run it only after a person has read the proposal and approved its token. An agent stops after the propose run and hands the token, the row count and the sample to that person.
@@ -32,7 +40,7 @@ export default async function (args: { customer: number }) {
 }
 ```
 
-`propose()` takes one `INSERT`, `UPDATE` or `DELETE` and returns the change: its `token`, the number of rows it `affected`, and a `sample` of up to three rows before and after it. `change.approved` is `true` only in a run started with that token in `--approve`, so the same script proposes in one run and applies in the next.
+`propose()` takes one `INSERT`, `UPDATE` or `DELETE` and returns the change: its `token`, the number of rows it `affected`, and a `sample` of up to three rows before and after it. The change runs on the source whose tag built the statement, so in a run with several sources, ``propose(source("archive").sql`...`)`` proposes on the archive. `change.approved` is `true` only in a run started with that token in `--approve`, so the same script proposes in one run and applies in the next.
 
 ## Run it in observe mode first
 
@@ -70,7 +78,7 @@ On stderr, `nf` reports that the writer ran the `UPDATE` and rolled it back:
   q1 · propose UPDATE orders · 1 rows · rolled back · chg_1f469f4c45d9be3c
 ```
 
-The envelope's `result` holds what the script returned for the person to read, which is the token, the row count and the order as the change would leave it:
+The envelope's `result` holds the token, the row count and the order as the change would leave it:
 
 ```json
   "result": {
@@ -102,11 +110,11 @@ The envelope also lists the change in `changes`, whatever the script returns:
   ],
 ```
 
-Nothing in the database has changed. The token is bound to the statement, its parameters, the number of rows it touches and, for this `UPDATE`, the rows themselves before and after it, so a token stands for one change to one state of the data. On a freshly seeded shop the token is the same as above, and it changes as soon as those rows do.
+Nothing in the database has changed. The token is bound to the statement, its parameters and the rows it touches, so it stands for one change to one state of the data: on a freshly seeded shop it is the same as above, and it changes as soon as those rows do.
 
 ## Review and approve
 
-The decision belongs to a person. They read the row count and the sample in `result`, and the exact statement and its parameters in the `evidence` entry of kind `propose`. If the change is right, they approve it by running the apply step themselves, or by passing the token to whoever runs it.
+A person reads the row count and the sample in `result`, and the statement and its parameters in the `evidence` entry of kind `propose`. Running the apply step with the token is the approval, so only the person, or someone they hand the token to, runs it.
 
 ## Apply the change
 
@@ -132,17 +140,17 @@ The envelope's `result` confirms the commit, and its `changes` entry now says `"
   },
 ```
 
-`apply` runs the change again in a transaction and commits it only when it touches the same rows as the proposal. If the rows changed between the two runs, it rolls back and stops with `CHANGE_DRIFTED`, and the person proposes again.
+`apply` runs the change again in a transaction and commits it only when it touches the same rows as the proposal. If the rows changed between the two runs, it rolls back and stops with `CHANGE_DRIFTED`, and the person proposes again. A token that does not match the proposal, such as a mistyped one, approves nothing: the run proposes again, exits 0 and commits nothing, so check that `changes` says `"applied": true`.
 
 ## Run apply a second time
 
-Run the apply command again with the same token. It changes nothing and exits with code 0, because order 14070 is no longer open:
+Run the apply command again with the same token. It exits with code 0 and changes nothing, because order 14070 is no longer open:
 
 ```text
   q1 · propose UPDATE orders · 0 rows · rolled back · chg_ed2460b67c72b04a
 ```
 
-The `UPDATE` now touches no rows, so its token is different, the run holds no approval for it, and the script returns the new proposal with `"affected": 0`. An approved token applies its change once. A script that calls `apply()` with a token that was not approved, or that an earlier run already applied, stops with `APPROVAL_REQUIRED` and exit code 7, and `nf` records each applied token in a [ledger](../reference.md#the-ledger-of-applied-tokens) in the runs folder so that no later run applies it again.
+The `UPDATE` now touches no rows, so its token is different and the script returns the new proposal with `"affected": 0`. An approved token applies its change once: `nf` records each applied token in a [ledger](../reference.md#the-ledger-of-applied-tokens), the file `ledger.jsonl` in the runs folder, and a later `apply()` of that token stops with `APPROVAL_REQUIRED` and exit code 7.
 
 ## Put the shop back
 
@@ -164,7 +172,13 @@ It prints the same counts as in the quickstart. The seed restores the rows but n
   },
 ```
 
-That refusal is the ledger at work. To repeat the page on the sample shop, delete the token's two lines from `.nf/runs/ledger.jsonl` at the top of the repository.
+That refusal is the ledger at work. To repeat the page on the sample shop, delete the token's two lines from the ledger, which for the examples is in `.nf/runs` at the top of the repository:
+
+```bash
+grep -v chg_1f469f4c45d9be3c .nf/runs/ledger.jsonl > .nf/runs/ledger.tmp; mv .nf/runs/ledger.tmp .nf/runs/ledger.jsonl
+```
+
+The next apply run commits the change again. Edit the ledger only for the sample shop, because without its lines nothing stops a token from being applied twice.
 
 ## Next steps
 

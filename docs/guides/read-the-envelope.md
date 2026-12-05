@@ -119,7 +119,7 @@ When a call fails on the database, the warning names its ref, its label and its 
   ],
 ```
 
-The run read as `nf_reader`, and `read_only` names both things that kept it from writing: an identity with no write privilege, and a read-only transaction around each statement. A run that proposes or applies a change also names the writer identity here, in `writer`.
+The run read as `nf_reader`, and `read_only` names both things that kept it from writing: an identity with no write privilege, and a read-only transaction around each statement. `level` is the source's [level](../quickstart.md#check-the-source), and `contract` is the version of the interface that its adapter implements. A run that proposes or applies a change also names the writer identity here, in `writer`.
 
 ## changes and artifacts
 

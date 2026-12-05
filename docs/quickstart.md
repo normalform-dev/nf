@@ -1,6 +1,6 @@
 # Quickstart
 
-By the end of this page you will have built `nf`, started a local PostgreSQL with a sample shop in it, and answered your first question with a script: what each region of the shop sold in 2025. You will build `nf` and start the database first, then read the configuration and check that `nf` can sign on to the database, and finally read the guide that `nf` prints for agents and run the script.
+By the end of this page you will have built `nf`, started a local PostgreSQL with a sample shop in it, and answered your first question with a script: what each region of the shop sold in 2025. You will build `nf` and start the database, check that `nf` can sign on to it, and then read the guide that `nf` prints for agents and run the script.
 
 ## What you need
 
@@ -66,7 +66,7 @@ sources:
 runsDir: ../.nf/runs
 ```
 
-Each `${NAME:-default}` takes its value from an environment variable, or from the default after `:-` when the variable is not set, so the file works with the container as it is. The `writer` block gives the source a second identity for changes, and `runsDir` tells `nf` to keep a folder for each run in `.nf/runs` at the top of the repository.
+Each `${NAME:-default}` takes its value from an environment variable, or from the default after `:-` when the variable is not set, so the file works with the container as it is. To use another database on the same server, such as a copy of the shop that `node scripts/test-db.mjs shop_mine` creates and seeds, set `NF_PGDATABASE=shop_mine` before you run `nf`. The `writer` block gives the source a second identity for changes, and `runsDir` tells `nf` to keep a folder for each run in `.nf/runs` at the top of the repository.
 
 ## Check the source
 
@@ -103,11 +103,11 @@ It prints one entry per source, with the full path of the file in `from`:
 }
 ```
 
-`"ok": true` means that `nf` signed on, and `"safe": true` with `"can_write": false` means that a run would accept `nf_reader` as a reading identity because it holds no write privilege. Level 3 means that the source can also propose and apply changes, because the file gives it a writer.
+`"ok": true` means that `nf` signed on, and `"safe": true` with `"can_write": false` means that `nf_reader` holds no write privilege, so a run accepts it. The level says what `nf` can do with the source: level 1 reads, level 2 also makes the database refuse writes, and level 3, which needs a writer, also proposes and applies changes. `"conformance": "declared"` means that the level is the adapter's own claim, which `nf adapter test` can prove.
 
 ## Read the guide
 
-`nf guide` prints everything a script writer needs for this configuration: how to run a script, each source with its dialect, what the run allows, every global a script can use, and every error code with what to do next. An agent should read it before it writes its first script:
+`nf guide` prints what a script writer needs for this configuration, from how to run a script to what each error code means. An agent reads it before it writes its first script:
 
 ```bash
 npx nf guide --config examples/nf.yaml
@@ -138,7 +138,7 @@ Write one script per question. A script is TypeScript with no imports: `meta`, t
 
 ## Run the first script
 
-The first script, [examples/scripts/revenue.ts](../examples/scripts/revenue.ts), answers what each region sold in each month of one year and who the five largest customers were. Its `meta` names it and declares the `year` argument, and its default function sends two statements in parallel and adds up each region's months:
+The first script, [examples/scripts/revenue.ts](../examples/scripts/revenue.ts), answers what each region sold in each month of one year and who the five largest customers were. Its `meta` names it and declares the `year` argument, and its default function sends two statements at once and adds up each region's months:
 
 ```ts
 // Question: What was the revenue of each region and month in one year, and who were the five largest customers?
@@ -190,13 +190,15 @@ export default async function (args: { year: number }) {
 }
 ```
 
+The script imports nothing, because `sql`, `parallel`, `phase` and every other name it calls are globals that `nf` provides, and `ScriptMeta`, the type of `meta`, only lets TypeScript check the file. `parallel` runs both statements at once and returns both sets of rows, `phase` and `.opts({ label })` name the step and each statement in the progress lines, and `byMonth.ref` names the statement in the run's evidence. The `// Uses:` comment lists the parts of the script API that the file uses, and `nf guide script` declares every one of them.
+
 Run it for 2025:
 
 ```bash
 npx nf run examples/scripts/revenue.ts --config examples/nf.yaml --args '{"year":2025}'
 ```
 
-On stderr, `nf` prints the phase the script enters and one line per statement, in the order the statements finish:
+On stderr, `nf` prints the phase and one line per statement, in the order the statements finish:
 
 ```text
 ▸ Aggregate
@@ -236,7 +238,7 @@ On stdout it prints the envelope, which starts like this. The run id, the path a
 
 ## Check it works
 
-The run worked if the envelope's `ok` is `true` and Central's revenue is `"1463915.10"`. Confirm the exit code right after the run:
+The run worked if `ok` is `true` and Central's revenue is `"1463915.10"`. Confirm the exit code right after the run:
 
 ```bash
 echo $?
@@ -246,7 +248,7 @@ It prints `0`. A run that fails prints an envelope with `"ok": false` and an `er
 
 ## Use your own database
 
-To point `nf` at your own PostgreSQL, first create a reading role and, if agents may propose changes, a writing role, as [Set up the identities](security.md#set-up-the-identities) explains. Then save an `nf.yaml` at the top of your project that names them, with the passwords taken from the environment, and replace `db.example.com`, `sales` and the role name with your own:
+To point `nf` at your own PostgreSQL, first create the roles that [Set up the identities](security.md#set-up-the-identities) describes. Then save an `nf.yaml` at the top of your project, replacing `db.example.com`, `sales` and the role name with your own:
 
 ```yaml
 sources:
@@ -260,7 +262,7 @@ sources:
     ssl: true
 ```
 
-`nf` looks for `nf.yaml` in the current folder and each parent folder up to the top of the git repository, so commands run inside the project need no `--config`, and `nf sources --check` tells you whether a run would accept the identity. The [nf.yaml reference](reference.md#nfyaml) lists every other field.
+`nf` looks for `nf.yaml` in the current folder and each parent up to the top of the git repository, so commands run inside the project need no `--config`. `nf sources --check` tells you whether a run would accept the identity. The [nf.yaml reference](reference.md#nfyaml) lists every other field.
 
 ## Next steps
 

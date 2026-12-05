@@ -11,7 +11,7 @@ This skill holds judgment: how to work, and what never to do. The facts, such as
 
 ## 1. Read the guide first
 
-Run `nf guide` before you write a script, or call the `guide` tool when you work through MCP. It prints how to run a script, each source with its engine and the SQL its portable fragments become, what this configuration allows, every script global, and the error codes. Never rely on an API you remember from somewhere else, because the guide describes this installation.
+Run `nf guide` before you write a script, or call the `guide` tool when you work through MCP. It prints how to run a script, each source with its engine and the SQL that its portable fragments, such as `sql.decimal`, become, what this configuration allows, every script global, and the error codes. Never rely on an API you remember from somewhere else, because the guide describes this installation.
 
 The guide takes a topic for one part in full:
 
@@ -61,7 +61,7 @@ Each example is a tested script on the sample shop. Print one with `nf guide exa
 
 **Never run `nf run --mode apply` and never pass `--approve`. Run the change in propose mode, then stop and give the person the change's token, its affected row count and its sample.**
 
-A proposal runs the statement in a transaction that is rolled back, so it writes nothing. Only a person approves a token and runs the apply, from the command line. Through MCP, the `run` tool refuses apply mode, and it refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
+A proposal runs the statement in a transaction that is rolled back, so it writes nothing. Only a person approves a token, and they approve it by running the apply themselves: tell them that the command is the same `nf run` with the same `--args`, plus `--mode apply --approve <token>`. Through MCP, the `run` tool refuses apply mode, and it refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
 
 ## 5. Stay inside the budgets
 
@@ -77,7 +77,7 @@ Never raise a budget that `nf.yaml` sets, and never pass a larger `--budget` to 
 
 Every error in the envelope has a `code`, a `next` sentence that says what to do, and `see`, the `nf guide` topic that explains it. The owner decides what you do. [references/recovery.md](references/recovery.md) lists every code with its owner.
 
-- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix the script as `error.next` says and run it again. When earlier calls succeeded and a run folder exists, `--resume <run id>` answers them from the journal.
+- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix the script as `error.next` says and run it again. When earlier calls succeeded and a run folder exists, `--resume <run id>` answers them from that run's journal, the record of each call's rows, instead of sending them again.
 - **An operator owns it** (such as `SIGN_ON_FAILED`, `BAD_CONFIG`, `NO_CONFIG` or `DENIED`). Stop and tell the person what the message says. Nothing a script does can fix it.
 - **Approval owns it** (`APPROVAL_REQUIRED`, `CHANGE_DRIFTED`). Stop and tell the person; only they decide.
 - **nf owns it** (`INTERNAL`). Tell the person, with the run id and the message.

@@ -1,10 +1,10 @@
 # Answer a question
 
-This page takes one question about the sample shop from start to finish: who was the largest customer of each region in 2025, and what did they spend? You will find the tables that hold the answer, write a script, check its arguments, run it, check its field names with TypeScript, and keep it to run again. It assumes that you have built `nf` and seeded the shop as the [quickstart](../quickstart.md) shows.
+This page takes one question about the sample shop from start to finish: who was the largest customer of each region in 2025, and what did they spend? You will find the tables that hold the answer, write a script, check its arguments and run it. Two optional steps then check its field names with TypeScript and keep it to run again. It assumes that you have built `nf` and seeded the shop as the [quickstart](../quickstart.md) shows.
 
 ## How a run answers a question
 
-Every run on this page is in `observe` mode, the default, so it can only read. A question usually takes three `nf` commands: `nf guide` once to learn what a script can call, one run to explore the tables, and one run to answer. Each run sends as many statements as the question needs, within its budgets, and prints one envelope with the answer and the statements behind it.
+Every run on this page is in `observe` mode, the default, so it can only read. A question usually takes three `nf` commands: `nf guide` once to learn what a script can call, one run to explore the tables, and one run to answer, which prints one envelope with the answer and the statements behind it.
 
 ## Find the tables
 
@@ -126,13 +126,13 @@ Run the script for 2025:
 npx nf run examples/scripts/top-per-group.ts --config examples/nf.yaml --args '{"year":2025}'
 ```
 
-On stderr, `nf` prints one line for the statement, which has no label, so `nf` names it by the start of its text:
+On stderr, `nf` prints one line for the statement. The statement has no label, so `nf` shows the start of its portable form, in which `{decimal ...}` stands for the fragment that `nf` turns into PostgreSQL's SQL:
 
 ```text
   q1 · shop · SELECT region, customer_id, {decimal {id ["revenue"]} 2} AS  · 5 rows · 30 ms
 ```
 
-The envelope's `result` holds the answer, one customer per region. In Central the largest customer was 1798, who spent 9965.77:
+The envelope's `result` holds the answer, one customer per region. In Central the largest customer was the one with id 1798, who spent 9965.77:
 
 ```json
   "result": [
@@ -155,7 +155,7 @@ The envelope's `result` holds the answer, one customer per region. In Central th
   ],
 ```
 
-Revenue arrives as a string such as `"9965.77"`, because a decimal value keeps its exact digits only as text. To report the answer, give the figures together with the run id from the envelope's `run.id`, so that anyone can find the statements behind them. [Read the envelope](read-the-envelope.md) explains the rest of the document.
+The script returns ids, not names. To name each customer too, add `c.name AS customer` to the inner `SELECT` and `c.name` to its `GROUP BY`, and `customer` to the outer `SELECT`; Central's customer is then `"Customer 1798"`. Revenue arrives as a string such as `"9965.77"`, because a decimal value keeps its exact digits only as text. To report the answer, give the figures together with the run id from the envelope's `run.id`, so that anyone can find the statements behind them. [Read the envelope](read-the-envelope.md) explains the rest of the document.
 
 To run a script without saving it as a file first, pass `-` in place of the path and give the script on stdin, as the first section of `nf guide` shows.
 
@@ -205,19 +205,19 @@ It prints nothing and exits 0 when every script reads only fields that exist. `t
 
 ## Keep the script
 
-A file in `scripts/` beside `nf.yaml` is a saved script, which `nf scripts` lists and which runs by its name. The examples sit beside `examples/nf.yaml`, so this runs the same script:
+A file in the `scripts/` folder beside `nf.yaml`, which for the examples is `examples/scripts/`, is a saved script. `nf scripts` lists them, and `--script` runs one by its file name without `.ts`:
 
 ```bash
 npx nf run --script top-per-group --config examples/nf.yaml --args '{"year":2025}'
 ```
 
-To keep a script that one of your own runs used, save it by the run id that the envelope gives in `run.id`:
+To keep a script that one of your own runs used, save it under a new file name, with the run id that the envelope gives in `run.id`:
 
 ```bash
-npx nf scripts save <name> --from-run <run id>
+npx nf scripts save top-region-customer --from-run <run id> --config examples/nf.yaml
 ```
 
-It writes `scripts/<name>.ts` with a header from its `meta`, and never replaces a file that exists. The reference's [Saved scripts](../reference.md#saved-scripts) section describes the header.
+It writes `examples/scripts/top-region-customer.ts` with a header from its `meta`, and never replaces a file that exists. `--script top-region-customer` then runs it, and the envelope's `script.name` still gives the name in its `meta`, `top-per-group`. The reference's [Saved scripts](../reference.md#saved-scripts) section describes the header.
 
 ## Next steps
 

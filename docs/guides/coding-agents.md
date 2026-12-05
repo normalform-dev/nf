@@ -11,7 +11,7 @@ We'll do this in three steps: install the skill, choose how the agent runs `nf`,
 
 ## How the agent learns NormalForm
 
-The agent learns from two places. The **skill** holds judgment that does not change between versions: read the guide first, answer in three runs, never apply a change, stay inside the budgets, and stop at errors that a person fixes. **`nf guide`** holds the facts for the installed version and your configuration, such as each source's dialect, the limits in effect and every global a script can use. Because the skill sends the agent to the guide for facts, a copy of the skill stays right when `nf` changes.
+The agent learns from two places. The **skill**, a folder of instructions that the agent loads, holds judgment that does not change between versions, such as reading the guide first, never applying a change and stopping at errors that a person fixes. **`nf guide`** holds the facts for the installed version and your configuration, such as each source's dialect and the limits in effect, so a copy of the skill stays right when `nf` changes.
 
 ## Install the skill
 
@@ -29,7 +29,7 @@ mkdir -p .claude/skills
 cp -R /path/to/nf/skills/normalform .claude/skills/normalform
 ```
 
-A link follows the nf repository as it changes, while a copy keeps the version you copied, and its links to the example files work only inside the nf repository. The agent loads the skill when a request matches its description, such as a question about the data.
+A link follows the nf repository as it changes, while a copy keeps the version you copied. The agent loads the skill when a request matches its description, such as a question about the data.
 
 ## Choose the shell or the MCP server
 
@@ -41,21 +41,23 @@ The agent can run `nf` in its shell, or call the tools of `nf mcp`. Both run scr
 | Changes | Every mode, so only the skill keeps the agent from running `--mode apply` | Observe only, or propose when you start the server with `--mode propose`. The server refuses apply mode |
 | Where it works | An agent with a shell tool | Any MCP client, including Claude Desktop, which cannot install a skill but gets the skill's rules from the server's instructions |
 
-Choose the shell when the agent already has one and you want it to use `nf catalog`, `nf runs show` and the other commands. Choose `nf mcp` when the client has no shell, or when you want the server, not only the skill, to refuse a change.
+Choose `nf mcp` when the client has no shell, or when you want the server, not only the skill, to refuse a change.
 
 ### Use the shell
 
-The agent runs `nf` as a command, so `nf` must be on its PATH. Link the built entry point into a folder on your PATH, such as `~/bin`:
+The agent runs `nf` as a command, so `nf` must be on its PATH. Link the built entry point into a folder such as `~/bin`, and add that folder to your PATH in your shell profile if it is missing:
 
 ```bash
+mkdir -p ~/bin
 ln -s /path/to/nf/dist/src/cli/main.js ~/bin/nf
+export PATH="$HOME/bin:$PATH"
 ```
 
-`nf --version` now prints the version in any folder. In the project, the agent's commands find `nf.yaml` by looking in the current folder and each parent up to the repository root, so a project with `nf.yaml` at its top needs no `--config`.
+`nf --version` now prints `{"version": "0.1.0"}` in any folder. Commands find `nf.yaml` by looking in the current folder and each parent up to the repository root, so a project with `nf.yaml` at its top needs no `--config`. If your project has none, save one there as [Use your own database](../quickstart.md#use-your-own-database) shows, or set `NF_CONFIG` to the file's path before you start the agent. The skill tells the agent to ask you for the file rather than write one.
 
 ### Use the MCP server
 
-Register `nf mcp` in the project's `.mcp.json`, with absolute paths, and list every variable that `nf.yaml` reads under `env`:
+Register `nf mcp` in the project's `.mcp.json`, with absolute paths. The client passes few of your environment variables to the server, so list under `env` each variable that `nf.yaml` reads as `${NAME}` with no `:-default`, such as the reader's password:
 
 ```json
 {
@@ -63,13 +65,13 @@ Register `nf mcp` in the project's `.mcp.json`, with absolute paths, and list ev
     "nf": {
       "command": "node",
       "args": ["/path/to/nf/dist/src/cli/main.js", "mcp", "--config", "/path/to/nf.yaml"],
-      "env": { "NF_READER_PASSWORD": "nf-reader-dev" }
+      "env": { "NF_READER_PASSWORD": "<reader-password>" }
     }
   }
 }
 ```
 
-Always pass `--config`. Unlike the other commands, `nf mcp` reads `nf.yaml` only in the folder the client starts it in, and never in that folder's parents. Add `"--mode", "propose"` to `args` to let the agent propose changes. When the client starts the server, the client lists its tools, and the server's instructions tell the agent to call `guide` first. [Use nf from an MCP client](../mcp.md) covers other clients and every tool.
+Every variable in `examples/nf.yaml` has a default, so the sample shop needs no `env`. Always pass `--config`. Unlike the other commands, `nf mcp` never looks for `nf.yaml` in parent folders. Add `"--mode", "propose"` to `args` to let the agent propose changes. [Use nf from an MCP client](../mcp.md) covers other clients and every tool.
 
 ## Check what the agent sees
 
@@ -93,13 +95,14 @@ Write one script per question. A script is TypeScript with no imports: `meta`, t
 A coding agent's skill for NormalForm is at /path/to/nf/skills/normalform. Link or copy it to ~/.claude/skills/normalform, or to .claude/skills/normalform in a project.
 ```
 
-Between those come the sources, the limits, the globals and the error codes. `nf guide <topic>` prints one part in full, such as `nf guide local`, `nf guide BUDGET_EXCEEDED` or `nf guide example revenue`, and the MCP `guide` tool returns the same text.
+`nf guide <topic>` prints one part in full, such as `nf guide example revenue`, and the MCP `guide` tool returns the same text.
 
 Then ask the agent a question, such as "What was the revenue of each region in 2025?". It should read the guide, explore with a catalog call or a small query, answer with one script, and report the answer with a run id. `nf runs` lists the runs it made, and `nf runs show <run id>` prints any of their envelopes.
 
+When you ask for a change, the agent proposes it and stops with the change's token, row count and sample. If you approve, run the apply yourself with `--mode apply --approve <token>` and the same arguments, as [Change data](change-data.md#apply-the-change) shows.
+
 ## Next steps
 
-- [Use nf from an MCP client](../mcp.md) adds `nf mcp` to Claude Desktop and other clients.
 - [Troubleshooting](../troubleshooting.md) covers a client that shows no tools and the errors an agent stops at.
 - [The skill](../../skills/normalform/SKILL.md) is short; read it to know what the agent will and will not do.
 - [nf guide](../reference.md#nf-guide) in the reference describes every section and topic of the guide.
