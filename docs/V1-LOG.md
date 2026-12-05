@@ -135,3 +135,23 @@ These rules hold throughout: the repositories stay private, nothing is published
 - *A gold query that fails after the model answered keeps the arm's counters in its record*, because the summary's means of statements and refusals take every record with tokens, and one record without them turned those means into `NaN`.
 
 **Deferred.** Unit tests for the connection loader in `fetch.mjs`, and a look at BEAVER's low scores, for example whether moving its gold queries from MySQL to PostgreSQL made some gold answers wrong.
+
+### Phase 1: the conformance kit (PR #11), and the phase 1 gate
+
+**What changed.** `src/conformance/` holds `runConformance({ connect, seed?, level?, allowWritableReader? })`, which runs 25 cases grouped into levels 1 to 3 against any adapter whose database holds the seeded shop. Its report gives the level reached and each case as pass, fail or skipped, and every failure names the card field or adapter function behind it. `nf adapter test <source>` prints that report, writes it to `.nf/conformance/<source>.json` beside `nf.yaml`, and exits 0 only when the level reached equals the card's level. A module connector's `level` in the envelope reads `proven` when such a report matches its package and version, and `declared` otherwise. `nf catalog` and `nf types` now run the same contract check as a run, and the host refuses an `.opts()` phase or label of the wrong type with `BAD_ARGS`.
+
+**The phase 1 gate is met.** The fake adapter, in a new shop mode on `node:sqlite`, and the PostgreSQL adapter both pass all 25 cases at level 3, and the packed SQLite example connector, loaded through `type: module` from a project outside the repository, passes at level 1. Suite cases cancel one statement by its call id while another keeps running, refuse a routine from the PostgreSQL card's list in `observe`, and test the ledger decision. With the benchmark's results file from PR #13, every item of the gate holds, and the roadmap marks phase 1 done. I ran the checks again on `main` after both merges: the type check is clean, 371 unit tests and 111 PostgreSQL tests pass.
+
+**Decisions.**
+
+- *The oracle is a set of constants in `src/conformance/oracle.ts`*, and a unit test compares them with `examples/seed.mjs`. Importing the seed at run time was rejected, because it is not in `dist`, so an installed `nf` could not load it.
+- *The slow statement is a portable three-table cross join* rather than an engine's sleep function such as `pg_sleep`, so that the same case works on every engine.
+- *The suite refuses a database that is not the seeded shop before it writes anything.* The review found that the first version reset two orders through the writer before any case ran, so a mistyped source pointing at a real database with a writer would have had two rows overwritten. The suite now reads table counts and the rows it uses first and stops with a new `NOT_SEEDED` error (exit 2) when they do not match; it resets only rows that carry its own markers, and it skips level 3 once a level 1 case fails. A confirmation flag was rejected, because a check that needs no answer is safer than one a person can wave through.
+- *Level 2 requires the engine to refuse writes with `READ_ONLY`.* A `DENIED` answer shows only that the test account lacks a privilege, which the contract calls the floor of read-only, so a card whose `readOnly` is `identity` now stops at level 1. A connector author tests level 2 with a reading account that may write and sets `allowWritableReader`.
+- *A missing error position passes with a remark*, because the contract makes `position` optional, and a cancelled statement must reject with `TIMEOUT`. The reviewer noted that the contract does not name the code for an explicit cancel; I kept `TIMEOUT`, because both adapters use it, and the contract should say so in its next minor version.
+- *`nf adapter test` exits 1 when the level falls short*, rather than with a new exit code, and a connector named by a path is always `declared`, because it has no version a report could be tied to.
+- *A single vitest global setup builds `dist` once per test session*, because three test files each built it and raced.
+
+**Deferred.** A `--level` flag for `nf adapter test`; slow statements and read keys that each engine can configure, which Db2's upper-case names will need; proof for connectors named by a path.
+
+**Housekeeping.** I removed the worktrees and local branches of every merged phase 1 part. The benchmark's loaded data (4.1 GB, git-ignored) moved from the run's worktree to `bench/data` in the main checkout, so the phase 3 run can reuse it with `node bench/pg.mjs start`.

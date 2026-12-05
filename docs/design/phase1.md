@@ -41,7 +41,7 @@ Hosts keep a ledger, so a second run cannot apply the same approved token again.
 
 ## The conformance kit
 
-- `src/conformance/` exports `runConformance({ connect, seed?, level? })`. It returns a report with the level the adapter reached, each case with pass or fail, and for each failure the card field or adapter function behind it.
+- `src/conformance/` exports `runConformance({ connect, seed?, level?, allowWritableReader? })`. It returns a report with the level the adapter reached, each case with pass or fail, and for each failure the card field or adapter function behind it.
 - The suite runs against the seeded shop database (`examples/seed.mjs` generates its rows). The kit carries the oracle values, such as Central's 2025 revenue of 1,463,915.10, so it needs only a connection.
 - The cases are grouped by level. A case at a level the card does not claim is skipped and does not count against the adapter.
 - `nf adapter test <source>` runs the suite against a source in `nf.yaml`, prints the report as JSON, and writes it to `.nf/conformance/<source>.json`. The envelope reports a connector's level as `proven` when that file exists, matches the connector's package name and version, and shows the level the card states; otherwise it reports `declared`.

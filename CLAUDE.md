@@ -10,6 +10,9 @@ An agent writes one TypeScript script per question; `nf` runs it in a QuickJS sa
 | `src/runtime/` | Sandbox, bridge (`run.ts`), budgets, journal, errors and exit codes (`errors.ts`) |
 | `src/adapters/postgres/` | The PostgreSQL adapter, level 3 |
 | `src/cli/` | The `nf` command and `nf.yaml` loading |
+| `src/conformance/` | The conformance kit, `runConformance()`, and its oracle; `nf adapter test` runs it |
+| `packages/adapter-kit/`, `examples/connectors/` | The kit a custom connector is built with, and an example connector over SQLite |
+| `bench/` | The benchmark harness; its README says how to load the data and run it |
 | `test/unit/` | Tests that need nothing running; `fake.ts` is a scriptable adapter |
 | `test/pg/` | Integration tests against a real PostgreSQL |
 

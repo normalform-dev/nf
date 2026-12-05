@@ -1,7 +1,7 @@
 // The nf command line, second set: the help text states the defaults in the order the code applies them, an
 // unknown command or a leading option is a usage error before any config is looked for, a missing NF_CONFIG
 // file never falls back to ./nf.yaml, --compact holds for every document, and nf.yaml's url and ssl are checked.
-// This file builds the CLI into its own folder, so that it does not race cli.test.ts, which builds into dist.
+// This file builds the CLI into its own folder rather than using the dist that test/unit/build.ts builds once per session.
 import { execFileSync, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
