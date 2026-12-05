@@ -2,25 +2,11 @@
 // module only reads it. A run folder holds script.ts from the start of the run and result.json, the envelope,
 // from its end, so a run that is still going, or whose process died, has no envelope yet.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { exitOf, UsageError } from "../runtime/errors.js";
 import type { Envelope } from "../runtime/run.js";
 
 const RUN_ID = /^run_[0-9a-f]{8,32}$/;
-
-/** The runs folder: --runs-dir, then $NF_RUNS_DIR, then runsDir in nf.yaml, then ~/.nf/runs. */
-export function runsDirOf(
-  flag: string | undefined,
-  configRunsDir: string | undefined,
-): string {
-  return resolve(
-    flag ??
-      process.env.NF_RUNS_DIR ??
-      configRunsDir ??
-      join(homedir(), ".nf", "runs"),
-  );
-}
 
 export interface RunSummary {
   id: string;
@@ -73,14 +59,22 @@ export function listRuns(runsDir: string): RunSummary[] {
     .map(({ ms: _ms, ...r }) => r);
 }
 
-/** The envelope of one run, as its result.json holds it. */
-export function showRun(runsDir: string, id: string | undefined): unknown {
+/** The envelope of one run, as its result.json holds it. missingNext is the advice when the folder lacks the run. */
+export function showRun(
+  runsDir: string,
+  id: string | undefined,
+  missingNext?: string,
+): unknown {
   if (!id) throw new UsageError("nf runs show takes a run id");
   if (!RUN_ID.test(id))
     throw new UsageError(`${JSON.stringify(id)} is not a run id`, "BAD_RUN_ID");
   const dir = join(runsDir, id);
   if (!existsSync(dir))
-    throw new UsageError(`run ${id} is not in ${runsDir}`, "NO_SUCH_RUN");
+    throw new UsageError(
+      `run ${id} is not in ${runsDir}`,
+      "NO_SUCH_RUN",
+      missingNext,
+    );
   const file = join(dir, "result.json");
   if (!existsSync(file))
     throw new UsageError(

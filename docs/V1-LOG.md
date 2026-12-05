@@ -667,3 +667,48 @@ Adam asked for a type checker on src/ and for the code to follow one consistent 
 After these commits `npm run lint` reports no error, warning or note. It fails only on errors, so a later warning would not stop CI.
 
 **The type check** now covers scripts/**/*.ts through the root tsconfig, and `npm run typecheck` also runs packages/adapter-kit/tsconfig.json, which compiles the kit with its own rootDir and declaration output. Both were checked before only because tests import them. Neither revealed an error, and dist/ is unchanged because tsconfig.build.json sets its own include. The .mjs files stay unchecked.
+
+### nf's data in .nf/ (PR #N, issue #66)
+
+Adam scoped issue #66 as making `.nf/` the default for all of nf's data, with overrides and a `.gitignore` that commits some of it; the notes change to working memory is #65 and is not part of this entry. Every location `nf` writes for a project now defaults to the `.nf/` folder beside `nf.yaml`, and `src/cli/folders.ts` resolves the runs, notes and saved scripts folders for every command.
+
+**Defaults that moved:**
+
+| What | Before | Now |
+|---|---|---|
+| Run folders and the ledger of applied tokens | `~/.nf/runs` | `.nf/runs/` beside `nf.yaml`; still `~/.nf/runs` when there is no `nf.yaml`, including a configuration made of Toolbox files alone |
+| Field notes | `notes/<source>/` beside `nf.yaml` | `.nf/notes/<source>/` |
+| Saved scripts | `scripts/` beside `nf.yaml` | `.nf/scripts/` |
+| `nf types --scripts` | `scripts/` beside `nf.yaml` | the saved scripts folder in effect |
+
+Generated types (`.nf/types`), conformance reports (`.nf/conformance/<source>.json`) and the token key (`.nf/token.key`) were already in `.nf/` and stay there.
+
+**Overrides.** Each of the three folders takes its option, then its variable, then its `nf.yaml` field, then the default, the order runs already had: `--runs-dir`, `NF_RUNS_DIR`, `runsDir`; `--notes-dir`, `NF_NOTES_DIR`, `notes` (the field keeps its name); and `--scripts-dir`, `NF_SCRIPTS_DIR`, `scriptsDir`. The options are long-only and live in `src/cli/options.ts`, so help, the reference's tables and `nf guide` show them. `--runs-dir` is taken by `run`, `runs`, `runs show`, `scripts save`, `mcp` and now `guide`; `--notes-dir` by `run`, `types`, the four `notes` forms, `mcp` and `guide`; `--scripts-dir` by `run`, `scripts`, `scripts save`, `mcp` and `guide`. An option or variable is relative to the current folder and a field is relative to `nf.yaml`, as `--runs-dir` and `runsDir` already were. `loadConfig` no longer fills in a notes folder, so that an unset field can be told from a set one, and it now refuses with `BAD_CONFIG` a `runsDir`, `notes` or `scriptsDir` that is not a non-empty string. An empty variable counts as unset.
+
+**The `.gitignore`.** When `nf` writes into `.nf/` and `.nf/.gitignore` is missing, it writes:
+
+```
+/runs/
+/types/
+/conformance/
+/token.key
+```
+
+under a three-line comment that says why. These are the paths that are generated or local: the journals hold rows read from the databases, the types and reports can be generated again, and the key is the project's one secret. Notes and saved scripts are not listed, so they are committed with the project, which follows the selective-commit comment on the issue. Each path is anchored with a leading slash, so that the notes folder of a source named `runs` or `types` is not ignored. Writing a note (`writeProposed`) and saving a script now also create the file when their folder sits in a `.nf`, as runs, types, reports and the key already did. `nf` still never changes an existing `.nf/.gitignore`, so a project whose file holds the `*` of earlier versions keeps it; the reference says to delete the file and let `nf` write the new one, or to edit it. A unit test runs `git check-ignore` in a temporary repository, with no global or system git configuration, and finds the run folder, ledger, token key, types and report ignored and the `.gitignore`, a saved script and two note files not ignored.
+
+**Compatibility.**
+
+- When none of the option, variable and field is set and `notes/` or `scripts/` exists beside `nf.yaml`, `nf` uses that folder and warns once per command that the default moved, with the move to make and the field that pins the old folder. When the old and new folders both exist, the old one wins and the warning says that both exist. `nf run` puts the warning in the envelope's `warnings` and nowhere else; `nf mcp` writes it to stderr once at start; every other command writes it to stderr. `nf` never moves or deletes a file.
+- Runs in `~/.nf/runs` stay there. When the runs folder is the new default and `~/.nf/runs` exists, the `next` of `NO_SUCH_RUN` from `nf runs show`, `--resume`, `--replay` and `nf scripts save --from-run` says to pass `--runs-dir ~/.nf/runs` (with the real path), and `nf runs` says it on stderr when it lists no runs. `readRun`, `showRun` and `saveScriptFromRun` take that advice as an argument; `run()` takes it as `missingRunNext`, and takes the caller's warnings as `warnings`.
+
+**Decisions the issue left open:**
+
+- *Saved scripts move to `.nf/scripts/` too.* The issue body leaned towards keeping `scripts/`, but Adam's scope says every location, and the selective `.gitignore` keeps them committed, which was the reason to leave them out.
+- *The token key stays in `.nf/token.key`, ignored by the new `.gitignore`*, rather than moving to `~/.nf/` or a keychain as the issue comment suggested, because the task kept it where it is.
+- *Proposed and rejected notes are committed with accepted ones.* A note's status is a field of its file, not part of its path, so a `.gitignore` cannot tell them apart, and a proposal in a pull request is how a team reviews it.
+- *A configuration made of Toolbox files alone has no notes folder* unless `--notes-dir` or `NF_NOTES_DIR` names one, as before, so its runs still refuse `notes.propose` (the `REFUSED/note-without-notes-folder` recovery example stays true) and `nf notes` stops with `USAGE`. Its saved scripts default to `.nf/scripts/` beside the first Toolbox file, and its runs to `~/.nf/runs`.
+- *The compatibility rule fires on any `scripts/` folder beside `nf.yaml`*, even one that holds build scripts and no saved scripts, as the task states it; the warning names the field that silences it.
+- *`nf guide` names the saved scripts folder* in the section that lists the saved scripts, or, when there are none, in a "Saved scripts: none yet" line beside the notes and runs lines. The brief list of saved scripts, which the default guide uses on `examples/nf.yaml`, does not name the folder, because a third absolute path pushed that output past its 12,000-byte limit in a deep checkout.
+- *The examples pin `scriptsDir: scripts`* in `examples/nf.yaml`, because `examples/scripts/` is their saved scripts folder, and keep `runsDir: ../.nf/runs`; their notes now go to `examples/.nf/notes/`. The fresh-agent evaluation writes `notes: notes` and `scriptsDir: scripts` into each task's `nf.yaml`, because its harness and predicates read those folders. The benchmark passes its folders to `run()` directly and needed no change.
+- *Two descriptions in `spec/envelope.schema.json` changed text only*: `notes` names `<source>/<id>.json` in the notes folder, and `warnings` lists the new warning. No field changed.
+- `docs/ROADMAP.md` has no line for #66 in phase 5 on `main`, so this entry adds none.

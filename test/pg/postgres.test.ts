@@ -27,6 +27,7 @@ import {
 } from "../../src/adapters/postgres/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { EXIT } from "../../src/runtime/errors.js";
+import { NF_GITIGNORE } from "../../src/runtime/nf-dir.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;
@@ -483,7 +484,7 @@ describe("nf types", () => {
       JSON.parse(readFileSync(join(types, "tsconfig.json"), "utf8")).include,
     ).toContain("../../scripts/**/*.ts");
     expect(readFileSync(join(dir, ".nf", ".gitignore"), "utf8")).toBe(
-      "# Created by nf automatically.\n*\n",
+      NF_GITIGNORE,
     );
     let out = "";
     try {

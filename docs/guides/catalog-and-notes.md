@@ -126,7 +126,7 @@ The last progress line names the note, and the envelope's `notes` lists its id:
   note note_e41ee648253252dc · orders.status · proposed
 ```
 
-`nf` writes the note to `examples/notes/shop/note_e41ee648253252dc.json`, because the notes folder sits beside `nf.yaml`. In your own project, commit the `notes/` folder beside `nf.yaml`, so that notes are reviewed like code. The run can propose notes in `observe` mode, because a proposed note changes nothing until a person accepts it.
+`nf` writes the note to `examples/.nf/notes/shop/note_e41ee648253252dc.json`, because the notes folder is `.nf/notes/` beside `nf.yaml` unless `--notes-dir`, `NF_NOTES_DIR` or the `notes` field of `nf.yaml` names another. In your own project, commit `.nf/notes/`, so that notes are reviewed like code: the `.nf/.gitignore` that `nf` writes ignores the runs, types, conformance reports and token key in `.nf/`, but not the notes. The run can propose notes in `observe` mode, because a proposed note changes nothing until a person accepts it.
 
 Every ref in `evidence` must name a call of the same run, on the same source as the note, that finished before the proposal. A ref that breaks this rule ends the run with `BAD_ARGS`, even when the script catches the exception, with a message such as `notes.propose: q9 is not an evidence entry of this run`.
 

@@ -15,12 +15,17 @@ import { listSavedScripts } from "../scripts/index.js";
 import { listTools, type Toolbox } from "../toolbox/index.js";
 import { type Config, loadConfig } from "./config.js";
 import {
+  folderWarnings,
+  notesFolderOf,
+  projectFolder,
+  runsFolder,
+} from "./folders.js";
+import {
   commandHelp,
   firstSentence,
   TOP_COMMANDS,
   topHelp,
 } from "./options.js";
-import { runsDirOf } from "./runs.js";
 import {
   configSources,
   type ListedSource,
@@ -72,6 +77,8 @@ export interface GuideInput {
   notesDir: string | null;
   /** Where run folders are kept, or null when runs keep none. */
   runsDir: string | null;
+  /** The saved scripts folder, printed when given. */
+  scriptsDir?: string | null;
   tools: {
     name: string;
     description: string;
@@ -298,6 +305,11 @@ function allowsSection(input: GuideInput): string {
     out.push(
       "- Runs folder: none, so runs keep no journal, `--resume` and `--replay` have nothing to read, and `save()` is refused.",
     );
+  // With saved scripts, their own section names the folder, except in the brief form that must fit the default.
+  if (input.scriptsDir && !input.scripts.length)
+    out.push(
+      `- Saved scripts: none yet. \`nf scripts save <name> --from-run <run id>\` saves a run's script in ${input.scriptsDir}.`,
+    );
   return out.join("\n");
 }
 
@@ -346,9 +358,11 @@ function toolsSection(input: GuideInput, brief = false): string {
     out.push(
       "## Saved scripts",
       "",
-      input.mcp
-        ? "Each is also a tool of this server."
-        : "Run one with `nf run --script <name> --args '{...}'`.",
+      `${input.scriptsDir ? `They are in ${input.scriptsDir}. ` : ""}${
+        input.mcp
+          ? "Each is also a tool of this server."
+          : "Run one with `nf run --script <name> --args '{...}'`."
+      }`,
       "",
     );
     for (const s of input.scripts) {
@@ -871,7 +885,13 @@ export async function guideText(
 export async function inputOfConfig(
   cfg: Config,
   names: string[] | undefined,
-  opts: { offline?: boolean } = {},
+  opts: {
+    offline?: boolean;
+    /** The folders the command line names: --runs-dir, --notes-dir and --scripts-dir. */
+    folders?: { runs?: string; notes?: string; scripts?: string };
+    /** Where a folder's warning goes, such as a notes/ folder kept from before #66. */
+    warn?: (line: string) => void;
+  } = {},
 ): Promise<GuideInput> {
   const entries = [...configSources(cfg), ...toolboxSources(cfg)];
   const chosen = names ?? entries.map((e) => e.name);
@@ -881,7 +901,10 @@ export async function inputOfConfig(
         `source ${n} is not in ${cfg.path}. Sources: ${entries.map((e) => e.name).join(", ")}`,
         "NO_SOURCE",
       );
-  const scripts = (await listSavedScripts(cfg.path)).flatMap((s) =>
+  const notesDir = notesFolderOf(opts.folders?.notes, cfg);
+  const scriptsDir = projectFolder("scripts", opts.folders?.scripts, cfg);
+  for (const w of folderWarnings(notesDir, scriptsDir)) opts.warn?.(w);
+  const scripts = (await listSavedScripts(scriptsDir.path)).flatMap((s) =>
     "error" in s
       ? []
       : [{ name: s.name, description: s.description, params: s.params }],
@@ -906,8 +929,9 @@ export async function inputOfConfig(
     }),
     modes: ["observe", "propose", "apply"],
     limits: resolveLimits(cfg.budget as Partial<Limits> | undefined, undefined),
-    notesDir: cfg.notesDir ?? null,
-    runsDir: runsDirOf(undefined, cfg.runsDir),
+    notesDir: notesDir?.path ?? null,
+    runsDir: runsFolder(opts.folders?.runs, cfg).path,
+    scriptsDir: scriptsDir.path,
     tools: cfg.toolbox ? listTools(cfg.toolbox as Toolbox) : [],
     scripts,
     ...(opts.offline ? { offline: true } : {}),
@@ -922,6 +946,8 @@ export async function guideCommand(o: {
   source?: string;
   config?: string;
   toolsFiles: string[];
+  folders?: { runs?: string; notes?: string; scripts?: string };
+  warn?: (line: string) => void;
 }): Promise<string> {
   if (o.topic.length) {
     if (o.all) throw new UsageError("give a topic or --all, not both");
@@ -947,7 +973,11 @@ export async function guideCommand(o: {
     .map((s) => s.trim())
     .filter(Boolean);
   const input: GuideInput = cfg
-    ? await inputOfConfig(cfg, names, { offline: o.offline })
+    ? await inputOfConfig(cfg, names, {
+        offline: o.offline,
+        ...(o.folders ? { folders: o.folders } : {}),
+        ...(o.warn ? { warn: o.warn } : {}),
+      })
     : {
         configPath: null,
         sources: [],

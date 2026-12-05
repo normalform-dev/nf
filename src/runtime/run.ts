@@ -126,6 +126,10 @@ export interface RunOptions {
   budget?: Partial<Limits>;
   /** Where run folders are kept. null: keep no journal (no resume, no save). */
   runsDir: string | null;
+  /** The advice of NO_SUCH_RUN when --resume or --replay names a run that is not in runsDir. */
+  missingRunNext?: string;
+  /** Warnings the caller found before the run, such as a notes folder kept from before #66, for the envelope. */
+  warnings?: string[];
   /** Answer unchanged calls from this earlier run's journal. */
   resume?: string;
   /** Send nothing: answer every call from this earlier run's journal. */
@@ -137,7 +141,7 @@ export interface RunOptions {
   /** Progress lines for a person watching. */
   progress?: (line: string) => void;
   /**
-   * The project's field notes folder (notes/ beside nf.yaml). catalog.notes reads it and notes.propose writes to
+   * The project's field notes folder (by default .nf/notes beside nf.yaml). catalog.notes reads it and notes.propose writes to
    * it. Without one, catalog.notes finds no notes and notes.propose is refused.
    */
   notesDir?: string | null;
@@ -650,7 +654,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const proposedNotes = new Map<string, Note>();
   const replayedNoteIds = new Set<string>();
   const noteIds: string[] = [];
-  const warnings: string[] = [];
+  const warnings: string[] = [...(opts.warnings ?? [])];
   /**
    * A raise site's own advice for a failed call, by its ref. It is kept here, on the host, because the evidence
    * entry's error is also what the journal and the sandbox get; the envelope adds next and see only in finish.
@@ -821,8 +825,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       );
     if ((opts.resume || opts.replay) && !opts.runsDir)
       throw new UsageError("--resume and --replay need a runs folder");
-    if (opts.replay) earlier = readRun(opts.runsDir!, opts.replay);
-    if (opts.resume) earlier = readRun(opts.runsDir!, opts.resume);
+    if (opts.replay)
+      earlier = readRun(opts.runsDir!, opts.replay, opts.missingRunNext);
+    if (opts.resume)
+      earlier = readRun(opts.runsDir!, opts.resume, opts.missingRunNext);
     const sourceNames = opts.replay
       ? earlier!.sources.map((s) => s.name)
       : names;

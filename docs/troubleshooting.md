@@ -56,6 +56,16 @@ $ nf run examples/scripts/revenue.ts --config examples/nf.yaml --args '{"year":2
 
 Check the slow statement's plan with `.explain()`, then filter on an indexed column or aggregate in SQL. A statement stops with `TIMEOUT` after its source's `statementTimeoutMs` in `nf.yaml` (30 seconds by default), and a run with `TIME_EXCEEDED` after its `seconds` budget (120).
 
+### `the default folder of field notes is now .nf/notes/ beside nf.yaml, but ... exists`
+
+`nf` keeps field notes, saved scripts and runs in the `.nf/` folder beside `nf.yaml` by default. Your project still has a `notes/` or `scripts/` folder beside `nf.yaml` from before, so `nf` keeps using it and says so on stderr, or in the envelope's `warnings` for `nf run`. Either move the folder into `.nf/` (for example `mv notes .nf/notes`), or keep it by adding `notes: notes` or `scriptsDir: scripts` to `nf.yaml`. Either way the warning stops. When the warning says that both folders exist, move the files of the old folder into the new one and delete the old one, because `nf` reads only the old one until then.
+
+If `.nf/.gitignore` holds only `*`, git ignores the moved notes and scripts too. Delete that file and let `nf` write the new one, which ignores only runs, types, conformance reports and the token key, as [Where nf keeps its data](reference.md#where-nf-keeps-its-data) shows.
+
+### `run ... is not in .../.nf/runs`
+
+Runs made before `nf` kept them beside `nf.yaml` are still in `~/.nf/runs`. Pass `--runs-dir ~/.nf/runs` to `nf runs show`, `--resume`, `--replay` or `nf scripts save --from-run` to read one of them.
+
 ## Error codes that a person fixes
 
 Each entry gives what the code means and what has to change, outside the script. The source fields that some entries name, such as `allowWritableReader` and `allowSpecialAuthorities`, are described in the [nf.yaml reference](reference.md#nfyaml), and [Security](security.md) says when setting them is safe.

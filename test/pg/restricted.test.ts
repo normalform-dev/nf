@@ -24,6 +24,7 @@ import { seed } from "../../examples/seed.mjs";
 import { connectPostgres } from "../../src/adapters/postgres/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { EXIT } from "../../src/runtime/errors.js";
+import { NF_GITIGNORE } from "../../src/runtime/nf-dir.js";
 import { TOKEN } from "../../src/runtime/restricted.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
 import { loadToolbox } from "../../src/toolbox/load.js";
@@ -727,9 +728,7 @@ describe("nf run", () => {
     const first = names();
     expect(statSync(join(nfDir, "token.key")).mode & 0o777).toBe(0o600);
     expect(statSync(nfDir).mode & 0o777).toBe(0o700);
-    expect(readFileSync(gitignore, "utf8")).toBe(
-      "# Created by nf automatically.\n*\n",
-    );
+    expect(readFileSync(gitignore, "utf8")).toBe(NF_GITIGNORE);
     expect(readdirSync(deep)).toEqual(["names.ts"]);
     // An existing .nf/.gitignore is left as the team wrote it.
     writeFileSync(gitignore, "!conformance/\n");
@@ -738,8 +737,6 @@ describe("nf run", () => {
     // A project whose .nf/ and key predate the file gets it on the next run.
     rmSync(gitignore);
     expect(names()).toEqual(first);
-    expect(readFileSync(gitignore, "utf8")).toBe(
-      "# Created by nf automatically.\n*\n",
-    );
+    expect(readFileSync(gitignore, "utf8")).toBe(NF_GITIGNORE);
   });
 });

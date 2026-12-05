@@ -64,9 +64,11 @@ sources:
       user: nf_writer
       password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
 runsDir: ../.nf/runs
+# The example scripts are this project's saved scripts, kept beside this file rather than in .nf/scripts.
+scriptsDir: scripts
 ```
 
-Each `${NAME:-default}` takes its value from an environment variable, or from the default after `:-` when the variable is not set, so the file works with the container as it is. To use another database on the same server, such as a copy of the shop that `node scripts/test-db.mjs shop_mine` creates and seeds, set `NF_PGDATABASE=shop_mine` before you run `nf`. The `writer` block gives the source a second identity for changes, and `runsDir` tells `nf` to keep a folder for each run in `.nf/runs` at the top of the repository.
+Each `${NAME:-default}` takes its value from an environment variable, or from the default after `:-` when the variable is not set, so the file works with the container as it is. To use another database on the same server, such as a copy of the shop that `node scripts/test-db.mjs shop_mine` creates and seeds, set `NF_PGDATABASE=shop_mine` before you run `nf`. The `writer` block gives the source a second identity for changes, `runsDir` tells `nf` to keep a folder for each run in `.nf/runs` at the top of the repository, and `scriptsDir` makes the example scripts in `examples/scripts/` the project's saved scripts. Without these two fields, `nf` would keep runs and saved scripts in the `.nf/` folder beside `nf.yaml`, together with field notes and everything else it writes for the project, as [Where nf keeps its data](reference.md#where-nf-keeps-its-data) describes.
 
 ## Check the source
 

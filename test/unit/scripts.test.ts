@@ -195,7 +195,7 @@ describe("saved scripts", () => {
       'export const meta = { name: "plain", description: "No header", args: { type: "object", properties: { n: { type: "integer" } } } };\nexport default async function () { return 1; }\n',
     );
     writeFileSync(join(scripts, "not a name.ts"), "");
-    const list = await listSavedScripts(config);
+    const list = await listSavedScripts(scripts);
     expect(list.map((s) => s.name)).toEqual(["broken", "orders", "plain"]);
     expect(list[0]).toMatchObject({
       name: "broken",
@@ -235,7 +235,7 @@ describe("saved scripts", () => {
     );
     // A folder named like a script cannot be read, as an unreadable file cannot, and fails with Node's EISDIR.
     mkdirSync(join(scripts, "folder.ts"));
-    const list = await listSavedScripts(config);
+    const list = await listSavedScripts(scripts);
     for (const f of ["syntax.ts", "throws.ts", "loops.ts"])
       rmSync(join(scripts, f));
     rmSync(join(scripts, "folder.ts"), { recursive: true });
@@ -274,7 +274,7 @@ describe("saved scripts", () => {
   });
 
   it("run with their args checked against the @param lines, which end the run with BAD_ARGS in its envelope", async () => {
-    const good = await runSavedScript(config, "orders", {
+    const good = await runSavedScript(scripts, "orders", {
       sources,
       runsDir: null,
       args: { region: "East", limit: 5 },
@@ -289,7 +289,7 @@ describe("saved scripts", () => {
       { region: "East", limit: "5" },
       { region: "East", limit: 5, extra: true },
     ]) {
-      const bad = await runSavedScript(config, "orders", {
+      const bad = await runSavedScript(scripts, "orders", {
         sources,
         runsDir: null,
         args,
@@ -301,10 +301,10 @@ describe("saved scripts", () => {
       });
     }
     await expect(
-      runSavedScript(config, "missing", { sources, runsDir: null }),
+      runSavedScript(scripts, "missing", { sources, runsDir: null }),
     ).rejects.toMatchObject({ code: "USAGE" });
     await expect(
-      runSavedScript(config, "../orders", { sources, runsDir: null }),
+      runSavedScript(scripts, "../orders", { sources, runsDir: null }),
     ).rejects.toMatchObject({ code: "USAGE" });
   });
 
@@ -321,7 +321,7 @@ export default async function () { return [args.year, args.region ?? null]; }
       args: { year: 2025 },
     });
     const id = first.envelope.run.id;
-    const saved = await saveScriptFromRun(config, runsDir, "by-year", id);
+    const saved = await saveScriptFromRun(scripts, runsDir, "by-year", id);
     expect(saved).toEqual({
       name: "by-year",
       path: join(scripts, "by-year.ts"),
@@ -330,7 +330,7 @@ export default async function () { return [args.year, args.region ?? null]; }
     expect(text).toBe(
       `/**\n * Revenue of one year\n * @param year integer The year\n * @param region? string\n */\n${script}`,
     );
-    expect((await readSavedScript(config, "by-year")).params).toEqual([
+    expect((await readSavedScript(scripts, "by-year")).params).toEqual([
       {
         name: "year",
         type: "integer",
@@ -341,7 +341,7 @@ export default async function () { return [args.year, args.region ?? null]; }
     ]);
     expect(
       (
-        await runSavedScript(config, "by-year", {
+        await runSavedScript(scripts, "by-year", {
           sources,
           runsDir: null,
           args: { year: 2024, region: "East" },
@@ -349,46 +349,50 @@ export default async function () { return [args.year, args.region ?? null]; }
       ).envelope.result,
     ).toEqual([2024, "East"]);
     await expect(
-      saveScriptFromRun(config, runsDir, "by-year", id),
+      saveScriptFromRun(scripts, runsDir, "by-year", id),
     ).rejects.toMatchObject({
       code: "USAGE",
       message: expect.stringMatching(/already exists/),
     });
     await expect(
-      saveScriptFromRun(config, runsDir, "other", "run_ffffffffffff"),
+      saveScriptFromRun(scripts, runsDir, "other", "run_ffffffffffff"),
     ).rejects.toMatchObject({ code: "NO_SUCH_RUN" });
     await expect(
-      saveScriptFromRun(config, runsDir, "other", "x"),
+      saveScriptFromRun(scripts, runsDir, "other", "x"),
     ).rejects.toMatchObject({ code: "BAD_RUN_ID" });
     await expect(
-      saveScriptFromRun(config, runsDir, "a/b", id),
+      saveScriptFromRun(scripts, runsDir, "a/b", id),
     ).rejects.toMatchObject({ code: "USAGE" });
     expect(existsSync(join(scripts, "other.ts"))).toBe(false);
   });
 
   it("keep their header when a run of one is saved again", async () => {
     const runsDir = join(tmp, "runs-resave");
-    const first = await runSavedScript(config, "orders", {
+    const first = await runSavedScript(scripts, "orders", {
       sources,
       runsDir,
       args: { region: "East", limit: 5 },
     });
     expect(first.envelope.ok, JSON.stringify(first.envelope.error)).toBe(true);
     const saved = await saveScriptFromRun(
-      config,
+      scripts,
       runsDir,
       "orders-again",
       first.envelope.run.id,
     );
     expect(readFileSync(saved.path, "utf8")).toBe(SAVED);
-    const again = await readSavedScript(config, "orders-again");
+    const again = await readSavedScript(scripts, "orders-again");
     expect(again.params).toEqual(
-      (await readSavedScript(config, "orders")).params,
+      (await readSavedScript(scripts, "orders")).params,
     );
     expect(again.inputSchema).toMatchObject({ required: ["region", "limit"] });
     expect(
-      (await runSavedScript(config, "orders-again", { sources, runsDir: null }))
-        .envelope.error,
+      (
+        await runSavedScript(scripts, "orders-again", {
+          sources,
+          runsDir: null,
+        })
+      ).envelope.error,
     ).toMatchObject({ code: "BAD_ARGS" });
     rmSync(saved.path);
   });

@@ -52,7 +52,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "run",
     usage: "nf run <script.ts | -> [options]\nnf run --script <name> [options]",
     summary:
-      "Runs a script and prints its envelope. Use `-` to read the script from stdin. With `--script <name>` it runs the [saved script](#saved-scripts) `scripts/<name>.ts` beside `nf.yaml` instead, with its arguments checked against its `@param` lines as well as `meta.args`",
+      "Runs a script and prints its envelope. Use `-` to read the script from stdin. With `--script <name>` it runs the [saved script](#saved-scripts) `<name>.ts` in the [saved scripts folder](#where-nf-keeps-its-data) instead, with its arguments checked against its `@param` lines as well as `meta.args`",
     prints: "The [envelope](#the-envelope)",
     example: "nf run - --args '{\"year\": 2025}' <<'EOF'",
   },
@@ -102,7 +102,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "runs",
     usage: "nf runs",
     summary:
-      "Lists the runs in the runs folder, newest first. It needs no `nf.yaml` when `--runs-dir` or `NF_RUNS_DIR` names the folder, or when there is no `nf.yaml` to read. See [Listing runs](#listing-runs)",
+      "Lists the runs in the runs folder, newest first. It needs no `nf.yaml` when `--runs-dir` or `NF_RUNS_DIR` names the folder, or when there is no `nf.yaml` to read, in which case the folder is `~/.nf/runs`. See [Listing runs](#listing-runs)",
     prints:
       '`{"runsDir": <path>, "runs": [{id, time, mode, exit, firstLine}, ...]}`',
     example: "nf runs",
@@ -119,7 +119,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "scripts",
     usage: "nf scripts",
     summary:
-      "Lists the [saved scripts](#saved-scripts) in `scripts/` beside `nf.yaml`, each with its description, parameters and the JSON Schema of its arguments. A script that cannot be read is listed with its `error`, which holds `code`, `message`, `next` and `see`, instead of stopping the list. A failure that is not one of nf's own errors, such as a file that cannot be opened, has the code `INTERNAL`",
+      "Lists the [saved scripts](#saved-scripts) in the [saved scripts folder](#where-nf-keeps-its-data), each with its description, parameters and the JSON Schema of its arguments. A script that cannot be read is listed with its `error`, which holds `code`, `message`, `next` and `see`, instead of stopping the list. A failure that is not one of nf's own errors, such as a file that cannot be opened, has the code `INTERNAL`",
     prints:
       '`{"dir": <path>, "scripts": [{name, path, description, params, inputSchema}, ...]}`',
     example: "nf scripts",
@@ -128,7 +128,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "scripts save",
     usage: "nf scripts save <name> --from-run <run id>",
     summary:
-      "Saves the script of an earlier run as `scripts/<name>.ts`, with a header written from its `meta` unless the script already starts with one. It never replaces a file that exists",
+      "Saves the script of an earlier run as `<name>.ts` in the [saved scripts folder](#where-nf-keeps-its-data), with a header written from its `meta` unless the script already starts with one. It never replaces a file that exists",
     prints: '`{"ok": true, "name": <name>, "path": <path>}`',
     example: "nf scripts save revenue-by-region --from-run run_4f1c9a2b7d3e",
   },
@@ -316,10 +316,34 @@ export const OPTIONS = [
     name: "runs-dir",
     type: "string",
     arg: "<dir>",
-    commands: ["run", "runs", "runs show", "scripts save", "mcp"],
-    default: "`$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `~/.nf/runs`",
+    commands: ["run", "runs", "runs show", "scripts save", "mcp", "guide"],
+    default:
+      "`$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `.nf/runs` beside `nf.yaml`, or `~/.nf/runs` when there is no `nf.yaml`",
     env: "NF_RUNS_DIR",
-    meaning: "Where run folders are kept. `--runs-dir` wins over all three",
+    meaning:
+      "Where run folders and the ledger of applied tokens are kept. `--runs-dir` wins over all three. A value given here or in `NF_RUNS_DIR` is relative to the current folder",
+  },
+  {
+    name: "notes-dir",
+    type: "string",
+    arg: "<dir>",
+    commands: ["run", "types", ...NOTES, "mcp", "guide"],
+    default:
+      "`$NF_NOTES_DIR`, then `notes` in `nf.yaml`, then `.nf/notes` beside `nf.yaml`",
+    env: "NF_NOTES_DIR",
+    meaning:
+      "The [field notes](#field-notes) folder. `--notes-dir` wins over all three. A value given here or in `NF_NOTES_DIR` is relative to the current folder",
+  },
+  {
+    name: "scripts-dir",
+    type: "string",
+    arg: "<dir>",
+    commands: ["run", "scripts", "scripts save", "mcp", "guide"],
+    default:
+      "`$NF_SCRIPTS_DIR`, then `scriptsDir` in `nf.yaml`, then `.nf/scripts` beside `nf.yaml`",
+    env: "NF_SCRIPTS_DIR",
+    meaning:
+      "The [saved scripts](#saved-scripts) folder. `--scripts-dir` wins over all three. A value given here or in `NF_SCRIPTS_DIR` is relative to the current folder",
   },
   {
     name: "no-journal",
@@ -343,7 +367,7 @@ export const OPTIONS = [
     arg: "<name>",
     commands: ["run"],
     meaning:
-      "Runs the [saved script](#saved-scripts) `scripts/<name>.ts` beside `nf.yaml` in place of a script file. Giving both a script file and `--script` stops with `USAGE`, and so does a name that is not a saved script",
+      "Runs the [saved script](#saved-scripts) `<name>.ts` in the saved scripts folder in place of a script file. Giving both a script file and `--script` stops with `USAGE`, and so does a name that is not a saved script",
   },
   {
     name: "sql-commenter",
@@ -398,7 +422,7 @@ export const OPTIONS = [
     arg: "<dir>",
     commands: ["types"],
     default:
-      "`scripts` in the folder that holds `nf.yaml`, the folder that `nf scripts` reads",
+      "The saved scripts folder that `nf scripts` reads: `$NF_SCRIPTS_DIR`, then `scriptsDir` in `nf.yaml`, then `.nf/scripts` beside `nf.yaml`",
     meaning:
       "The folder of scripts that the generated `tsconfig.json` checks. A value you give is relative to the current folder",
   },
