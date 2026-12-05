@@ -26,6 +26,8 @@ export interface InvokeOptions {
   budget?: RunOptions["budget"];
   mode?: Mode;
   progress?: RunOptions["progress"];
+  tokenKeyFile?: RunOptions["tokenKeyFile"];
+  traceTags?: RunOptions["traceTags"];
 }
 
 /**
@@ -54,5 +56,7 @@ export default async function (args) {
     ...(opts.budget ? { budget: opts.budget } : {}),
     ...(opts.mode ? { mode: opts.mode } : {}),
     ...(opts.progress ? { progress: opts.progress } : {}),
+    ...(opts.tokenKeyFile ? { tokenKeyFile: opts.tokenKeyFile } : {}),
+    ...(opts.traceTags ? { traceTags: opts.traceTags } : {}),
   });
 }

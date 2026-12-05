@@ -246,6 +246,7 @@ If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code. Its [field notes](docs/reference.md#field-notes) section explains how a script proposes a note about a table or column, and how a person accepts it with `nf notes` so that later runs see it.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
+- [docs/mcp.md](docs/mcp.md) adds `nf` to an MCP client such as Claude Code or Claude Desktop with `nf mcp`, so that an agent can search the catalog, read row types and run scripts as tools.
 - [docs/toolbox.md](docs/toolbox.md) runs the tools of an existing MCP Toolbox `tools.yaml` from a script, with parameters filled from a signed-in user's token.
 - [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example, and how `nf adapter test` checks that a connector reaches the level its card states.
 - To keep a script that answered a question well, save it with `nf scripts save <name> --from-run <run id>`, which you can find with `nf runs`, and run it again later with `nf run --script <name> --args '{...}'`. The reference's [Saved scripts](docs/reference.md#saved-scripts) section describes the file and its `@param` lines.

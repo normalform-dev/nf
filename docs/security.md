@@ -93,6 +93,16 @@ Keep token files readable only by you, and pass them by file rather than on the 
 
 A tool's statement is checked when the file loads: `nf` refuses one that writes, such as an `INSERT` or a data-modifying `WITH`. That check reads the statement's text, so the reading identity and the engine's read-only session remain what stops a write, as for any `sql` call. A Toolbox template parameter, which Toolbox pastes into the statement's text, is accepted only as the name of a table that the catalog has, or of a column of a table the call reads, and `nf` quotes it.
 
+## The MCP server
+
+`nf mcp` gives an MCP client the same reach as a person who runs `nf run` with the same configuration: its `run` tool runs any script the client sends, against every source the configuration names, so the reading identity's grants remain what limits what an agent can read. Each call is one run, with the guard, the budgets, the restricted columns and a run folder like any other, so `nf runs` shows what the agent did. The run of `describe` without a statement keeps only the `seconds` budget, because it reads the whole catalog one table at a time; it and `search` run the server's own scripts, which read only the catalog and the accepted field notes, so an agent cannot use them to read rows.
+
+The server never applies a change. Its `run` tool offers `observe`, and `propose` only when you start it with `--mode propose`; a propose run rolls its change back. Applying a change needs a person's approval of its token, and an agent that could call `apply` with a token it had just proposed would approve its own change, so `apply` stays on the command line as `nf run --mode apply --approve <token>`, run by the person who approved the token.
+
+The server takes the tokens of MCP Toolbox auth services from the variables `NF_AUTH_<SERVICE>` in its environment, which the client's configuration sets, and verifies each one when it starts. A token that fails a check stops the server with `AUTH_REQUIRED`, and the message on stderr names the service and the check, never the token. Every call then acts for the same identity, so run one server per signed-in user. The client's configuration file holds the token and the database passwords, so keep it readable only by you, and the tokens expire as they would anywhere else: a call after expiry fails with `AUTH_REQUIRED` until the server is restarted with a new token. The client can never pass a value for a parameter that a token claim fills, because that parameter is not in the tool's input schema and the schema refuses unknown arguments.
+
+The server writes nothing but protocol messages to stdout, and its progress lines and errors to stderr, which most clients keep in a log.
+
 ## Connectors
 
 A connector named in a `type: module` source runs inside the `nf` process, outside the sandbox, with the same access to files, network and environment variables as `nf` itself. Installing one is like installing a database driver, so install only connectors you trust, and pin their versions.

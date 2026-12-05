@@ -5,7 +5,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
 import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
-import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
+import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { loadToolbox } from "../toolbox/load.js";
@@ -16,6 +16,7 @@ import { tablesDts, tsconfig } from "./typesgen.js";
 import { listSavedScripts, loadSavedScript, saveScriptFromRun, scriptsDir } from "../scripts/index.js";
 import { listRuns, runsDirOf, showRun } from "./runs.js";
 import { listSources } from "./sources.js";
+import { serveStdio } from "../mcp/index.js";
 
 const VERSION = "0.1.0";
 const HELP = `nf ${VERSION}: one script per question, one evidence envelope per run.
@@ -42,6 +43,11 @@ Usage:
   nf notes accept <id> --by <name>   Accept a note, so that later runs see it
   nf notes reject <id>               Reject a note, so that no run sees it
   nf notes check                     Check every note's staleness, and mark the stale ones
+  nf mcp [--mode observe|propose]    Serve the sources to an MCP client on stdio, with the tools search, describe
+                                     and run, and one tool per named tool and saved script. Takes --config,
+                                     --tools-file, --toolset, --budget, --runs-dir, --no-journal, --sql-commenter and
+                                     --quiet; tokens come from NF_AUTH_<SERVICE>, not --auth. --mode is the highest mode
+                                     the run tool allows (default observe); apply stays on the CLI
 
 Options of run:
   --config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)
@@ -72,7 +78,7 @@ const COMPACT = process.argv.slice(2).includes("--compact");
 const out = (doc: unknown) => process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
 const err = (line: string) => process.stderr.write(line + "\n");
 
-const COMMANDS = ["run", "check", "catalog", "types", "adapter", "sources", "runs", "scripts", "notes"];
+const COMMANDS = ["run", "check", "catalog", "types", "adapter", "sources", "runs", "scripts", "notes", "mcp"];
 const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${COMMANDS.join(", ")}`);
 
 function readScript(file: string | undefined): { text: string; path: string } {
@@ -101,6 +107,9 @@ function parseJsonArg(v: string | undefined): unknown {
     throw new UsageError(`--args is not JSON: ${(e as Error).message}`, "BAD_ARGS");
   }
 }
+
+/** The options nf mcp takes. It refuses the others, such as --source and --auth, rather than ignore them. */
+const MCP_OPTIONS = new Set(["config", "mode", "budget", "runs-dir", "no-journal", "quiet", "compact", "sql-commenter", "tools-file", "toolset"]);
 
 const BUDGET_KEYS = ["statements", "rows", "seconds", "estimatedRows", "resultBytes", "artifactBytes"];
 
@@ -223,8 +232,16 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
 
+  // nf mcp refuses an option it does not use before a config is looked for, as an unknown option is refused.
+  if (cmd === "mcp") {
+    const unused = Object.keys(values).filter((k) => !MCP_OPTIONS.has(k));
+    if (unused.includes("auth")) throw new UsageError("nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>");
+    if (unused.includes("source")) throw new UsageError("nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument");
+    if (unused.length) throw new UsageError(`nf mcp takes no --${unused[0]}. It takes --${[...MCP_OPTIONS].join(", --")}`);
+  }
+
   const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [] });
-  const names = values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
+  const names =values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
 
   if (cmd === "sources") {
     if (positionals.length) throw new UsageError("nf sources takes no argument");
@@ -286,6 +303,40 @@ async function main(argv: string[]): Promise<number> {
     });
     out(outcome.envelope);
     return outcome.exit;
+  }
+
+  if (cmd === "mcp") {
+    if (positionals.length) throw new UsageError("nf mcp takes no argument");
+    const maxMode = values.mode ?? "observe";
+    if (maxMode !== "observe" && maxMode !== "propose")
+      throw new UsageError(`--mode ${maxMode}: nf mcp serves observe or propose; apply a change from the CLI with nf run --mode apply --approve <token>`);
+    if (values.toolset !== undefined && !cfg.toolbox) throw new UsageError("--toolset needs an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file");
+    // An unknown toolset is refused here, before the server starts.
+    if (values.toolset !== undefined) toolsetTools(cfg.toolbox!, values.toolset);
+    const runsDir = values["no-journal"] ? null : runsDirOf(values["runs-dir"], cfg.runsDir);
+    if (runsDir) {
+      try {
+        mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+      } catch (e) {
+        throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
+      }
+    }
+    // Every source of the configuration: a call picks the ones it uses.
+    await serveStdio({
+      sources: sourceSpecs(cfg, Object.keys(cfg.sources)),
+      configPath: cfg.path,
+      ...(cfg.toolbox ? { toolbox: cfg.toolbox } : {}),
+      ...(values.toolset !== undefined ? { toolset: values.toolset } : {}),
+      maxMode,
+      runsDir,
+      budget: parseBudget(values.budget, cfg.budget),
+      notesDir: cfg.notesDir,
+      tokenKeyFile: join(dirname(cfg.path), ".nf", "token.key"),
+      traceTags: values["sql-commenter"] === true || cfg.traceTags === true,
+      progress: values.quiet ? () => {} : err,
+      version: VERSION,
+    });
+    return EXIT.ok;
   }
 
   if (cmd === "notes") {
@@ -399,7 +450,10 @@ main(process.argv.slice(2)).then(
     if (e instanceof UsageError) [code, exit] = [e.code, exitOf(e.code)];
     else if (e instanceof SignOnError) [code, exit] = [e.code, EXIT.signOn];
     else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
-    out({ ok: false, error: { code, message: (e as Error).message } });
+    else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.script];
+    // stdout of nf mcp carries only the protocol, so its failures go to stderr.
+    if (process.argv[2] === "mcp") err(`nf mcp: ${code}: ${(e as Error).message}`);
+    else out({ ok: false, error: { code, message: (e as Error).message } });
     process.exit(exit);
   },
 );
