@@ -42,8 +42,10 @@ const ARMS = ["C", "G"];
 // The criterion, fixed before the first question.
 export const MIN_CUT = 0.3;
 export const ALPHA = 0.1;
-// The settings of the full benchmark's measure phase, which arm C is compared under.
-const SETTINGS = { model: "claude-sonnet-5-5", effort: "medium", max_turns: 20, seed: 1 };
+// The full benchmark's measure-phase settings, except the model: Adam asked for Claude Haiku 5.5 in every evaluation
+// that needs a model. Both arms are asked afresh and paired, so the comparison holds, but its figures are not
+// comparable with the committed benchmark's, which ran on Claude Sonnet 5.5.
+const SETTINGS = { model: "claude-haiku-5-5", effort: "medium", max_turns: 20, seed: 1 };
 /** The seed of the sample of held-out questions, apart from the split's seed. */
 const SAMPLE_SEED = 20261205;
 const WARMUP_FILE = join(ROOT, "bench", "results", "full-2026-12-05-warmup.json");
@@ -55,7 +57,7 @@ const { values: opt } = parseArgs({
     estimate: { type: "string" },
     run: { type: "string" },
     report: { type: "boolean", default: false },
-    sample: { type: "string", default: "150" },
+    sample: { type: "string", default: "all" },
     concurrency: { type: "string", default: "4" },
     "max-spend": { type: "string" },
     resume: { type: "boolean", default: false },
@@ -63,7 +65,8 @@ const { values: opt } = parseArgs({
   },
 });
 const say = (line) => process.stderr.write(line + "\n");
-const sampleSize = Number(opt.sample);
+// The sample was for a Sonnet budget; on Haiku every held-out question costs little, so the default asks them all.
+const sampleSize = opt.sample === "all" ? Infinity : Number(opt.sample);
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 
 /** BIRD's usable questions, the held-out ones (not the warm-up's) and a sample of them stratified by database. */
@@ -75,6 +78,7 @@ function questions() {
   const warm = new Set(JSON.parse(readFileSync(WARMUP_FILE, "utf8")).warmup_ids);
   const leaked = measure.filter((q) => warm.has(q.id));
   if (leaked.length) throw new Error(`${leaked.length} held-out questions are warm-up questions of ${WARMUP_FILE}, such as ${leaked[0].id}`);
+  if (sampleSize >= measure.length) return { measure, picked: measure };
   // Each database gets round(n * share) questions, with the remainders going to the largest fractions.
   const byDb = new Map();
   for (const q of measure) byDb.set(q.db_id, [...(byDb.get(q.db_id) ?? []), q]);
@@ -294,7 +298,9 @@ function report() {
   const out = {
     name: `tokens-guide-${opt.date}`,
     criterion: `G passes when its mean input tokens per question, averaged over the two runs, are at least ${MIN_CUT * 100}% below arm C's on the paired questions, and in neither run does a one-sided exact McNemar test find arm C more accurate (C has more correct answers and p <= ${ALPHA}).`,
-    settings: SETTINGS, sample_seed: SAMPLE_SEED, guide_file: "eval/tokens/guide-bird.md",
+    settings: SETTINGS,
+    model_note: "Both arms ran on Claude Haiku 5.5, as Adam asked for every evaluation that needs a model. Both were asked afresh and paired, so the comparison holds, but no figure here is comparable with the committed benchmark's, which ran on Claude Sonnet 5.5.",
+    questions: Number.isFinite(sampleSize) ? { sampled: sampleSize, sample_seed: SAMPLE_SEED } : "every held-out BIRD question of the full benchmark (seed 1)", guide_file: "eval/tokens/guide-bird.md",
     prefix: existsSync(join(DATA, "prefix.json")) ? JSON.parse(readFileSync(join(DATA, "prefix.json"), "utf8")) : null,
     runs: perRun, noise_floor: noise,
     verdict: { mean_input_cut: meanCut, tokens_pass: tokensPass, accuracy_pass: accuracyPass, pass: tokensPass && accuracyPass },
@@ -313,9 +319,8 @@ if (opt.prefix) {
   writeFileSync(join(DATA, "prefix.json"), JSON.stringify(out, null, 2) + "\n");
   console.log(JSON.stringify(out, null, 2));
 } else if (opt.estimate) {
-  // The estimate asks questions outside the sample, so that the runs' questions are asked fresh by both arms.
-  const sampled = new Set(picked.map((q) => q.id));
-  const rest = measure.filter((q) => !sampled.has(q.id));
+  // The estimate's records stay in their own file and never reach the results.
+  const rest = [...measure];
   const random = rng(SAMPLE_SEED + 1);
   const qs = Array.from({ length: Number(opt.estimate) }, () => rest.splice(Math.floor(random() * rest.length), 1)[0]);
   const rs = await ask("estimate", qs, { maxSpend: Number(opt["max-spend"] ?? 2) });
