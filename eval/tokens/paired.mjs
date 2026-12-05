@@ -306,6 +306,10 @@ function report() {
     settings: SETTINGS,
     model_note: "Both arms ran on Claude Haiku 5.5, as Adam asked for every evaluation that needs a model. Both were asked afresh and paired, so the comparison holds, but no figure here is comparable with the committed benchmark's, which ran on Claude Sonnet 5.5.",
     questions: Number.isFinite(sampleSize) ? { sampled: sampleSize, sample_seed: SAMPLE_SEED } : "every held-out BIRD question of the full benchmark (seed 1)", guide_file: "eval/tokens/guide-bird.md",
+    caveats: [
+      "Arm G has no guide tool, so the guide's pointers to topics (\"guide with topic ...\") lead nowhere, and its index of globals cuts long signatures with an ellipsis. That is the treatment as defined: the guide's text in place of the script API, with arm C's tools unchanged. In the four estimate conversations of arm G that were read, the agent never tried to open a topic.",
+      "The guide is the default one (at most 12 KB), made once by make-guide.mjs from the build at the commit guide-bird.json names, with the input the MCP server's guide tool would build for a server set up as arm C runs a script. Its example query and its 1,000-row default name the shop and nf's own default, not BIRD or arm C's 10,000 rows.",
+    ],
     prefix: existsSync(join(DATA, "prefix.json")) ? JSON.parse(readFileSync(join(DATA, "prefix.json"), "utf8")) : null,
     runs: perRun, noise_floor: noise,
     verdict: { mean_input_cut: meanCut, tokens_pass: tokensPass, accuracy_pass: accuracyPass, pass: tokensPass && accuracyPass },

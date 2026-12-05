@@ -589,3 +589,32 @@ Part 2 was built twice. The first design ran headless `claude -p` with Claude So
 ### Harness eval: a one-page results report
 
 Adam asked for a human-readable one-pager of the harness eval's runs that is quick to regenerate after each run and whose latest version lives in the repository, not on an artifact page. `eval/harness/report.mjs` writes [eval/harness/RESULTS.md](../eval/harness/RESULTS.md) from the newest `harness-agents-<date>.json` and `harness-security-<date>.json` in `eval/results/`, newest by the date recorded inside each file, so estimates, stopped runs and other variants, whose names are longer, are never picked. The page gives Part 2's verdict and per-arm table and notes retried, clock-stopped and write-attempting runs, then Part 1's table and each server's failed cases; the discussion stays in docs/design/harness-eval.md. Both runners call the report when they finish. Markdown was chosen over an HTML page because GitHub renders it in the repository without a site to host.
+
+### Evals: `nf guide` in place of the script API in arm C's prompt, paired on BIRD
+
+The guide does not meet the criterion fixed in [docs/design/evals.md](design/evals.md#where-the-tokens-go). With the guide in place of the full script API, arm C read 10.5% fewer input tokens per question, against the 30% the criterion asks for, while its accuracy held: a one-sided McNemar test did not find unchanged arm C more accurate in either run (p = 0.93 and 0.63). The results are in [eval/results/tokens-guide-2026-12-05.json](../eval/results/tokens-guide-2026-12-05.json), and the harness is `eval/tokens/paired.mjs`.
+
+Both arms ran on Claude Haiku 5.5 at effort `medium`, as Adam asked for every evaluation that needs a model. Because both were asked afresh and paired, the comparison holds, but none of these figures is comparable with the committed benchmark's, which ran on Claude Sonnet 5.5. Each run asked all 349 held-out BIRD questions of the full benchmark (seed 1) of both arms, with the 183 accepted field notes of the 5 December warm-up, on a PostgreSQL server of this session's own.
+
+| Per question | Arm C, run 1 | Arm G, run 1 | Arm C, run 2 | Arm G, run 2 |
+|---|---|---|---|---|
+| Correct | 232 (66.5%) | 244 (69.9%) | 245 (70.2%) | 247 (70.8%) |
+| Turns | 4.20 | 4.27 | 4.20 | 4.34 |
+| Input tokens | 61,463 | 54,984 | 62,008 | 55,519 |
+| Input tokens per turn | 14,632 | 12,879 | 14,752 | 12,798 |
+| Cache reads | 52,056 | 44,955 | 52,527 | 45,500 |
+| Cache writes | 9,397 | 10,018 | 9,471 | 10,009 |
+| Cost | $0.00252 | $0.00253 | $0.00253 | $0.00255 |
+
+The fixed prompt, which every turn sends again, shrank from 8,506 tokens to 6,265, or by 26%, because the guide is 10.8 KB against the script API's 18 KB. The rest of each turn is the conversation, which the guide does not change, so the cut per question is less than half of the cut to the prompt. The cut saves no money either, because the tokens it removes are cache reads at a tenth of the input price, while cache writes rose slightly and arm G took a few more turns. The run-to-run noise is large next to the accuracy difference: arm C answered 77 questions differently between its two runs and arm G 79, and arm C's accuracy moved by 3.7 points from run to run.
+
+**Decisions:**
+
+- *The default guide, as the MCP server's guide tool would write it for arm C's runs.* `eval/tokens/make-guide.mjs` calls the build's `guideText()` once, signed on to the `bird` database as `bench_reader`, with observe mode only, arm C's lifted row and result limits, a notes folder and no runs folder, and the text is committed verbatim as `guide-bird.md` with its commit and hash in `guide-bird.json`. The CLI's `nf guide` was the alternative, but it offers propose and apply, a runs folder and a shell command that arm C cannot use, and it cannot express arm C's limits.
+- *Nothing else of arm C changed.* Arm G has arm C's tools and no guide tool, so the guide's pointers to topics lead nowhere, and its index of globals cuts long signatures with an ellipsis. In the four arm G conversations of the estimate that were read, the agent never tried to open a topic. This is the treatment as defined, and it is the first caveat in the results file.
+- *Every held-out question rather than a sample of 150*, because Haiku made the full set affordable and more pairs give the McNemar test more power.
+- *Node 24.* The build imports `registerHooks` from `node:module`, which this machine's default Node 23.3 lacks, so the guide, the estimate and both runs ran on Node 24.15.0, which each run file records.
+
+**Spend.** $3.59 on the key in all, against the approved $15. The Haiku estimate spent $0.06 on twelve questions of each arm and projected $3.17 for the two runs; the two runs spent $3.53.
+
+**For you to decide:** whether to test a shorter prompt in another way. Arm G's own conversation, not its prompt, is now most of its input, so a guide alone cannot reach a 30% cut on BIRD; a guide tool that serves topics on demand, or a smaller default, would be separate experiments with their own criteria.
