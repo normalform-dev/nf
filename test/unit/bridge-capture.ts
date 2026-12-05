@@ -47,7 +47,7 @@ const validator = (def: string) => {
 
 /** The answer definition of each kind of call. */
 const ANSWER: Record<string, string> = {
-  sql: "rowsAnswer", catalog: "rowsAnswer", describe: "describeAnswer", explain: "explainAnswer", propose: "proposeAnswer", apply: "applyAnswer",
+  sql: "rowsAnswer", catalog: "rowsAnswer", describe: "describeAnswer", explain: "explainAnswer", propose: "proposeAnswer", apply: "applyAnswer", load: "loadAnswer",
 };
 const isError = (a: unknown) => a !== null && typeof a === "object" && "error" in a;
 

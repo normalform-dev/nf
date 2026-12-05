@@ -10,6 +10,7 @@ import { Ledger, type LedgerLine } from "./ledger.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
 import { render, type Rendered } from "./render.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
+import { WORKSPACE, Workspace } from "./workspace.js";
 
 export type Mode = "observe" | "propose" | "apply";
 
@@ -89,6 +90,10 @@ export interface EvidenceEntry {
   affected?: number;
   token?: string;
   committed?: boolean;
+  /** For a load: the workspace table it filled. */
+  table?: string;
+  /** For a load: the ref of the statement whose rows filled the table, or of the call whose rows the script passed. */
+  from?: string;
   elapsed_ms?: number;
   cached?: boolean;
   ran_at?: string;
@@ -311,6 +316,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const ledger = opts.runsDir ? new Ledger(opts.runsDir) : null;
   let earlier: EarlierRun | undefined;
   const adapters = new Map<string, Adapter>();
+  /** The workspace, `local`. It opens on the first call that needs it, and the run closes it with the sources. */
+  const workspace = new Workspace();
   const cards = new Map<string, DialectCard>();
   const envSources: Envelope["sources"] = [];
   const evidence: EvidenceEntry[] = [];
@@ -388,6 +395,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     if (opts.resume && opts.replay) throw new UsageError("--resume and --replay cannot be used together");
     if (mode !== "observe" && mode !== "propose" && mode !== "apply") throw new UsageError(`mode ${JSON.stringify(mode)}: observe, propose or apply`);
     const names = Object.keys(opts.sources);
+    if (names.includes(WORKSPACE)) throw new UsageError(`a source may not be named ${WORKSPACE}: that name is the run's workspace`, "BAD_CONFIG");
     if ((opts.resume || opts.replay) && !opts.runsDir) throw new UsageError("--resume and --replay need a runs folder");
     if (opts.replay) earlier = readRun(opts.runsDir!, opts.replay);
     if (opts.resume) earlier = readRun(opts.runsDir!, opts.resume);
@@ -408,7 +416,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       folder = new RunFolder(opts.runsDir, runId);
       folder.write("script.ts", opts.script);
     }
-    if (earlier && opts.resume) for (const e of earlier.entries) if (!e.error && CACHEABLE.has(e.kind)) cache.set(e.key, e);
+    // A workspace statement is never answered from the journal, because its answer depends on the tables the
+    // resumed run loads, which may differ from the earlier run's.
+    if (earlier && opts.resume) for (const e of earlier.entries) if (!e.error && CACHEABLE.has(e.kind) && e.source !== WORKSPACE) cache.set(e.key, e);
     if (earlier && opts.replay) for (const e of earlier.entries) replayed.set(e.key, e);
 
     if (opts.replay) {
@@ -485,7 +495,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       ref: ev.ref, label: ev.label, columns: res.columns, rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached,
     });
 
-    const call = async (c: Record<string, unknown>): Promise<unknown> => {
+    /** Open the workspace on its first use and register it like a source, so that the bridge answers local.sql through it. */
+    let openingWorkspace: Promise<void> | undefined;
+    const openWorkspace = () =>
+      (openingWorkspace ??= workspace.open().then((a) => {
+        adapters.set(WORKSPACE, a);
+        cards.set(WORKSPACE, a.card);
+        semaphores.set(WORKSPACE, new Semaphore(concurrency));
+      }));
+
+    /** `internal.load`: the statement fills a workspace table, so it has no row limit but the rows budget left. */
+    const call = async (c: Record<string, unknown>, internal: { load?: boolean } = {}): Promise<unknown> => {
       const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown; limit?: number };
       const kind = String(c.kind);
       const sourceName = String(c.source);
@@ -503,7 +523,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (options.label !== undefined && typeof options.label !== "string")
           throw new UsageError(`.opts({ label }): the label is a string, not ${JSON.stringify(options.label) ?? typeof options.label}`, "BAD_ARGS");
         if (!KINDS.has(kind)) throw new UsageError(`unknown call ${JSON.stringify(kind)}`, "SCRIPT_BAD_STATEMENT");
-        if (!cards.has(sourceName)) throw new UsageError(`source ${sourceName} is not configured`, "SCRIPT_BAD_STATEMENT");
+        if (sourceName === WORKSPACE) {
+          // The workspace has no writer, and a replay sends nothing, so it never opens there.
+          if (kind === "propose" || kind === "apply") stop("REFUSED", "the workspace has no writer: propose and apply work on a source, not on local");
+          if (!opts.replay) await openWorkspace();
+        } else if (!cards.has(sourceName)) throw new UsageError(`source ${sourceName} is not configured`, "SCRIPT_BAD_STATEMENT");
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
         // The guard: the mode of the run decides which actions exist at all.
         if (kind === "propose" && mode === "observe") stop("REFUSED", "this run is in observe mode: propose needs a run started in propose or apply mode");
@@ -529,7 +553,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             if (r.canonical !== r.text) ev.portable = r.canonical;
           } else ev.portable = r.canonical;
           ev.params = r.params;
-          keyParts = [sourceName, kind, r.canonical, r.params, kind === "sql" ? (options.limit ?? null) : null];
+          keyParts = [sourceName, kind, r.canonical, r.params, kind === "sql" ? (internal.load ? "load" : (options.limit ?? null)) : null];
         }
         ev.label ||= kind === "catalog" ? ev.statement! : kind === "apply" ? `apply ${ev.token}` : (r?.canonical ?? "").replace(/\s+/g, " ").slice(0, 60);
         key = keyOf(keyParts);
@@ -537,7 +561,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // The guard of observe mode: a statement that calls a routine with side effects, or that is a
         // session statement, from the card's lists is refused before it is sent. A replay sends nothing and
         // gets the refusal from the journal, where the original run recorded it.
-        if (kind === "sql" && mode === "observe" && !opts.replay) {
+        // On the workspace the guard runs in every mode, because propose and apply never apply to it.
+        if (kind === "sql" && (mode === "observe" || sourceName === WORKSPACE) && !opts.replay) {
           const refusal = guardRefusal(cards.get(sourceName)!, r!.text);
           if (refusal) throw new GuardError(refusalMessage(refusal));
         }
@@ -580,7 +605,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "apply") return await applyChange(adapter!, ev, key, t);
 
         // sql and catalog: these run on the source and spend the budget
-        const limit = kind === "sql" ? (options.limit ?? defaultLimit) : Infinity;
+        // A load has no row limit of its own: it may read every row the budget has left, and stops with the
+        // budget error when its statement has more, so that a workspace table never holds a cut result.
+        const limit = kind === "sql" ? (internal.load ? Number.MAX_SAFE_INTEGER : (options.limit ?? defaultLimit)) : Infinity;
         if (kind === "sql" && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
         const hit = cache.get(key);
         if (hit) {
@@ -907,7 +934,84 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         return { error: { ...err, stop: true } };
       }
     };
+    /**
+     * local.table(name, from): fill a workspace table. With a query the script has not awaited, the query runs on
+     * its own source through the sql path above, with its guard, budgets, journal and evidence, and its rows stay
+     * here: the script gets only the table's name, row count and columns. With rows the script holds, those rows
+     * are loaded and charged to the rows meter. Either way a second evidence entry, of kind load, names the table
+     * and the ref whose rows filled it.
+     */
+    const load = async (c: Record<string, unknown>): Promise<unknown> => {
+      const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown };
+      const t = performance.now();
+      let ev: EvidenceEntry | undefined;
+      let name: string | undefined;
+      const entry = () => {
+        const e: EvidenceEntry = { ref: `q${evidence.length + 1}`, phase: typeof options.phase === "string" ? options.phase : null, label: typeof options.label === "string" ? options.label : "", kind: "load", source: WORKSPACE };
+        evidence.push(e);
+        return e;
+      };
+      try {
+        if (options.phase !== undefined && options.phase !== null && typeof options.phase !== "string")
+          throw new UsageError(`.opts({ phase }): the phase is a string, not ${JSON.stringify(options.phase) ?? typeof options.phase}`, "BAD_ARGS");
+        if (options.label !== undefined && typeof options.label !== "string")
+          throw new UsageError(`.opts({ label }): the label is a string, not ${JSON.stringify(options.label) ?? typeof options.label}`, "BAD_ARGS");
+        if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
+        // Claimed before the first await, so that two loads started at once cannot both take the name.
+        name = workspace.claim(c.name);
+        let rows: Record<string, unknown>[];
+        let columns: Column[] | undefined;
+        let from: string | undefined;
+        if (Array.isArray(c.parts)) {
+          const answer = (await call({ kind: "sql", source: c.source, parts: c.parts, options: c.options ?? {} }, { load: true })) as
+            | { error: unknown }
+            | { ref: string; rows: Record<string, unknown>[]; columns: Column[]; truncated: boolean };
+          if ("error" in answer) {
+            workspace.release(name);
+            return answer;
+          }
+          if (answer.truncated) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${answer.ref} had more rows than were left, and a workspace table never holds a cut result`);
+          ({ rows, columns, ref: from } = answer);
+        } else {
+          if (!Array.isArray(c.rows)) throw new UsageError("local.table: pass a query that has not been awaited, such as sql`SELECT ...`, or an array of rows", "BAD_ARGS");
+          if (c.truncated === true)
+            throw new UsageError(`local.table: the rows of ${typeof c.ref === "string" ? c.ref : "this call"} were cut at the call's limit, and a workspace table never holds a cut result. Pass the query itself, without awaiting it, so that every row is loaded`, "BAD_ARGS");
+          if (c.rows.some((r) => r === null || typeof r !== "object" || Array.isArray(r))) throw new UsageError("local.table: every row must be an object", "BAD_ARGS");
+          rows = c.rows as Record<string, unknown>[];
+          columns = Array.isArray(c.columns) ? (c.columns as Column[]) : undefined;
+          from = typeof c.ref === "string" && evidence.some((e) => e.ref === c.ref) ? c.ref : undefined;
+          // Every row copied into the workspace is charged to the rows meter. A replay charges nothing, as for any call.
+          if (!opts.replay) {
+            for (;;) {
+              if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+              const free = limits.rows - spent.rows;
+              if (rows.length > free) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: local.table ${name} has ${rows.length} rows and ${Math.max(0, free)} are left`);
+              if (free - reservedRows >= rows.length) break;
+              await new Promise<void>((resolve) => rowWaiters.push(resolve));
+            }
+            spent.rows += rows.length;
+          }
+        }
+        ev = entry();
+        ev.table = name;
+        if (from) ev.from = from;
+        ev.label ||= `local.table ${name}`;
+        // TODO(restricted columns): route the rows through the restricted-columns part's tokenizer here, the one
+        // place loaded rows pass before insertion, once it is on main; a restricted column becomes VARCHAR.
+        const planned = workspace.plan(columns, rows);
+        if (!opts.replay) await workspace.fill(name, planned);
+        Object.assign(ev, { rows: rows.length, columns: planned.columns.length, elapsed_ms: Math.round(performance.now() - t) });
+        group(ev.phase);
+        progress(`  ${ev.ref} · local.table ${name}${from ? ` from ${from}` : ""} · ${rows.length} rows`);
+        return { table: name, rows: rows.length, columns: planned.columns, ref: ev.ref };
+      } catch (e) {
+        if (name !== undefined) workspace.release(name);
+        return failed(e, ev ?? entry(), undefined, undefined, t, "");
+      }
+    };
+
     const hostCall = async (op: string, payload: unknown): Promise<unknown> => {
+      if (op === "call" && (payload as { kind?: unknown } | null)?.kind === "load") return load(payload as Record<string, unknown>);
       if (op === "call") return call(payload as Record<string, unknown>);
       if (op === "save") return save(payload as { name: string; rows: unknown[] });
       return { error: { code: "INTERNAL", message: `unknown host call ${op}`, stop: true } };

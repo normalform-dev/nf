@@ -51,6 +51,7 @@
     return Object.freeze({
       __parts: call.parts,
       __source: call.source,
+      __options: options,
       opts: (o) => query(call, { ...options, ...o }),
       describe: () => send({ ...call, kind: "describe" }, options).then((r) => r.columns),
       explain: () => send({ ...call, kind: "explain" }, options).then((r) => r.explain),
@@ -141,6 +142,21 @@
     sql: first?.sql,
     catalog: first?.catalog,
     sources: all,
+    /**
+     * The run's workspace. local.sql is the same tag as any source's and is read-only. local.table(name, q) with a
+     * query that has not been awaited copies its rows into a new table on the host, so they never enter the
+     * sandbox; local.table(name, rows) loads rows the script holds.
+     */
+    local: Object.freeze({
+      sql: makeSql("local"),
+      table: (name, from) => {
+        if (isQuery(from)) return send({ kind: "load", name, source: from.__source, parts: from.__parts }, from.__options);
+        if (!Array.isArray(from)) throw new TypeError("local.table: pass a query that has not been awaited, such as sql`SELECT ...`, or an array of rows");
+        // Rows a call returned carry their provenance: their columns and types, their ref, and whether they were cut.
+        const prov = from.ref === undefined ? {} : { ref: from.ref, columns: from.columns, truncated: from.truncated };
+        return send({ kind: "load", name, rows: from, ...prov });
+      },
+    }),
     source: (name) => {
       const s = all.find((x) => x.name === name);
       if (!s) throw new RangeError(`source ${name} is not configured for this run. Configured: ${all.map((x) => x.name).join(", ")}`);

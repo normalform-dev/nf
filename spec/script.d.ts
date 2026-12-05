@@ -5,8 +5,8 @@
 // It runs in a sandbox with no network, no files and no clock. Its only way out is a call that
 // crosses the bridge, where the run's mode, its budgets and its evidence are kept.
 //
-// This file declares what the 0.1 runtime implements. The workspace (`local`) and named tools
-// (`tools`) are part of the design and arrive in later phases (see ROADMAP.md).
+// This file declares what the 0.1 runtime implements. Named tools (`tools`) are part of the design and
+// arrive in a later phase (see ROADMAP.md).
 
 type JsonSchema = { readonly [key: string]: unknown };
 type Bindable = string | number | boolean | null | readonly (string | number)[];
@@ -161,6 +161,39 @@ interface Change {
 }
 interface Applied { token: string; affected: number; committed: true }
 
+/** A table that local.table filled. The rows stay in the workspace; only this description reaches the script. */
+interface LoadedTable {
+  table: string;
+  rows: number;
+  /**
+   * The table's columns. A decimal with a scale is DECIMAL(38, scale), an integer BIGINT, a date DATE, a timestamp
+   * TIMESTAMP, and every other column VARCHAR, which the script casts in SQL when it needs another type.
+   */
+  columns: Column[];
+  /** The load's evidence entry, of kind "load", which names the table and the ref of the call whose rows filled it. */
+  ref: string;
+}
+
+/**
+ * The run's workspace: an in-memory SQL engine (DuckDB) of the run's own. It opens on the first `local` call and is
+ * gone when the run ends. It reads nothing outside itself: no files, no URLs, no extensions.
+ */
+interface Workspace {
+  /**
+   * The same tag, fragments, budgets and evidence as any source's. It is read-only in every mode: only a single
+   * SELECT runs. Make a derived table with local.table(name, local.sql`...`).
+   */
+  readonly sql: SqlTag;
+  /**
+   * Fill a new table. With a query that has not been awaited, the query runs on its own source and its rows go
+   * straight to the workspace, never into the script; the load has no row limit but the rows budget left, and
+   * stops with the budget error rather than load a cut result. With rows the script holds, those rows are
+   * loaded; rows that were cut at a call's limit are refused. Every loaded row counts against the rows budget.
+   * The name is letters, digits and _, and a name the workspace already has is refused.
+   */
+  table(name: string, from: Query<any> | readonly object[]): Promise<LoadedTable>;
+}
+
 interface Meter { readonly total: number; spent(): number; remaining(): number }
 /**
  * The time budget. A script has no clock, so it can read the total only: spent() and remaining() throw,
@@ -176,6 +209,8 @@ declare const catalog: Catalog;
 // Other sources
 declare function source(name: string): Source;
 declare const sources: readonly Source[];
+// The workspace, where rows from several sources are joined without entering the script
+declare const local: Workspace;
 // Writes: a change is proposed (run, reported, rolled back) and committed only in a run that holds its approved token
 /**
  * One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds

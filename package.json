@@ -27,6 +27,7 @@
     "bench": "npm run build && node bench/run.mjs"
   },
   "dependencies": {
+    "@duckdb/node-api": "^2.0.1-r.1",
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "ajv": "^8.20.0",
     "pg": "^8.23.1",
