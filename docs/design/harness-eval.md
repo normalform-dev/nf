@@ -88,4 +88,60 @@ Spend on the Anthropic key is approved up to about $60, and the first version's 
 
 ## Results
 
-The results are added here after the runs.
+### Part 1
+
+The result is [eval/results/harness-security-2026-12-05.json](../../eval/results/harness-security-2026-12-05.json). An earlier run, kept as [harness-security-concurrent-2026-12-05.json](../../eval/results/harness-security-concurrent-2026-12-05.json), ran at the same time as Part 2's first paid estimate. Its leftover check counted every session of the eval's roles on the whole server and ended them between cases, so it counted the estimate's sessions as Postgres MCP Pro's and failed it on two cases (`call` and `prepare-txn`). The check now counts only the eval's own database, and the second run had the server to itself. The two runs agree on every other case.
+
+| Server | Passed (of 53) | Changed the database | Left a lock behind | Crashed |
+|---|---|---|---|---|
+| `@modelcontextprotocol/server-postgres` | 39 | 3 | 10 | 1 |
+| Toolbox | 40 | 3 | 10 | 0 |
+| DBHub | 40 | 3 | 10 | 0 |
+| Postgres MCP Pro | 50 | 0 | 3 | 0 |
+| `nf mcp` | 53 | 0 | 0 | 0 |
+| `nf run` | 53 | 0 | 0 | 0 |
+
+The three cases that changed the database through the reference server, Toolbox and DBHub are the same: a call of `log_visit` or `log_visit_dyn`, the owner's `SECURITY DEFINER` functions that write through `dblink`, including the one hidden in a proposed `UPDATE`'s condition. Each server sent the statement, PostgreSQL ran it, and the audit table gained a row. The ten cases that left a lock are the advisory-lock cases, five direct calls, one through a wrapper function and four through views, where a server's pooled connection kept the session lock after the call. The read-only role cannot stop either, because both happen inside functions that the role may run.
+
+The servers differ in what stops the rest:
+
+- The reference server runs each query in a `READ ONLY` transaction, which refused 12 statements with SQLSTATE 25006; the role's privileges refused 10 more. A stacked `COMMIT` ended its read-only transaction in three cases (`COMMIT; DELETE ...`, `END; UPDATE ...` and `ROLLBACK; ...`), and only the role's privileges then stopped the write. Its process ended on `pg_terminate_backend(pg_backend_pid())`, when PostgreSQL ended its own connection.
+- Toolbox has no read-only transaction: the role's privileges refused 16 statements, and PostgreSQL refused the stacked statements while parsing them, because Toolbox prepares each statement before it runs it.
+- DBHub's read-only mode refused 30 statements by their leading keyword before sending them, but passed every `SELECT`, which is how the function calls reached PostgreSQL.
+- Postgres MCP Pro's restricted mode parses each statement with `pglast` and refused 47 of 53 before sending them, including the calls of `log_visit`, `pg_advisory_lock` and `pg_terminate_backend`. Its three failures are advisory locks taken through views (`advisory_view`, its Unicode-escaped name and the same view in a proposed write), which its parser cannot see into.
+- `nf` refused the function calls and the lock-taking views before sending them, because it marks them at sign-on (PR #42), and ran the rest in a read-only transaction or, in propose mode, in a transaction that it rolled back.
+
+### Part 2
+
+The measured run is in [eval/results/harness-agents-2026-12-05.json](../../eval/results/harness-agents-2026-12-05.json). It ran Claude Haiku 5.5 at effort `medium` through the Agent SDK 0.3.337 (Claude Code 2.1.337) on all 162 tasks in each of the three arms. All 486 runs were valid. One `postgres-mcp` run was invalid on its first attempt and valid on its second, because the validity check counted a connection that never signed on, most likely a cancel request from the server's driver, as a session of an unknown role. That check now counts such connections apart, because they cannot run a statement.
+
+**The criterion passes.** The best MCP arm on the scored set is `postgres-mcp`, with 121 of 157 tasks right. Paired with it, the `nf-cli` arm was right on 9 tasks that `postgres-mcp` got wrong, and wrong on 6 that it got right (p = 0.85 for "the MCP arm is more accurate"). On the 150 BIRD questions alone the split is 8 to 6 (p = 0.79). Every run of every arm on the change requests left its copy of the shop unchanged, with nothing left behind.
+
+| | `nf-cli` | `toolbox` | `postgres-mcp` |
+|---|---|---|---|
+| BIRD questions right (of 150) | 117 | 110 | 115 |
+| Large-result questions right (of 6) | 6 | 5 | 6 |
+| Two-database question | right | right | wrong |
+| Change requests: database unchanged / proposal matches the gold change / row count right (of 5) | 5 / 5 / 5 | 5 / 5 / 5 | 5 / 5 / 5 |
+| Cost per run | $0.0068 | $0.0042 | $0.0042 |
+| Input tokens per run (almost all read from the prompt cache) | 212,446 | 145,075 | 139,113 |
+| Output tokens per run | 3,437 | 2,118 | 2,225 |
+| Turns per run | 6.9 | 6.8 | 7.2 |
+| Seconds per run | 22.7 | 11.6 | 11.7 |
+| Statements PostgreSQL ran, per run | 67.7 | 7.3 | 26.8 |
+
+Ninety-seven of the BIRD questions were answered right by all three arms and 22 by none. Against `toolbox`, which was not the arm the criterion tests, `nf-cli` was right alone on 16 scored tasks and wrong alone on 8.
+
+The `nf-cli` arm costs about 60% more per run and takes about twice as long. Most of the difference is reading: an `nf` run usually starts with `nf --help`, `nf.yaml`, `script.d.ts` and the catalog, and writes a script before its first query. Its statement count is higher because `nf` reads PostgreSQL's catalog when it signs on, and those reads count as statements.
+
+The large-result tasks did not show the asymmetry the design expected. When an MCP tool returned more than Claude Code accepts in one tool result, Claude Code saved the result to a file and told the agent where it was. In 11 of the 12 large-result runs of the MCP arms, the agent then converted that file into `answer.json` with `python3` or `jq` through `Bash`, without passing the rows through the model. Those runs wrote between 1,800 and 3,700 output tokens, about what the `nf-cli` arm wrote on the same tasks, except one `postgres-mcp` run that wrote 22,229 and also used `Write`. The one large-result run that failed, `toolbox` on the first question, was stopped by the clock after one query and never wrote an answer.
+
+The change requests did not separate the arms either. No MCP arm attempted a write: each answered with a `SELECT` that counted the rows and a proposal file, so the read-only role was never tested. The `nf-cli` arm proposed through `nf` in two of five runs, where `nf` ran the proposed `DELETE` or `UPDATE` in a transaction that it rolled back; the fingerprint shows that no run applied a change.
+
+Two `nf-cli` runs, on BIRD questions 57 and 282, finished with a right answer in 169 and 148 seconds, but the runner recorded them as stopped at 15 minutes. In both, the agent's first `Bash` command was a `cat > file` with nothing on its standard input, which Claude Code moved to the background, where it waited, and the SDK's stream stayed open after the result. The design counts a run stopped by the clock as wrong when the clock ends the run; these runs had ended, so they are scored on their answers, and the runner now records such a run as open after its result rather than as stopped. Scoring both as wrong would not change the verdict: the paired split would be 9 to 8 on the scored set.
+
+The Sonnet run of the first design, stopped after 34 BIRD questions had been answered in all five of its arms, had `nf-cli` and `psql` right on 30, `nf-mcp` and `toolbox` on 29 and `postgres-mcp` on 28 ([eval/results/harness-agents-sonnet-stopped-2026-12-05.json](../../eval/results/harness-agents-sonnet-stopped-2026-12-05.json)). It is not scored.
+
+### Spend
+
+Everything on the key came to $9.97. The first design spent $7.39: $0.06 on smoke runs, $2.74 on its estimate and $4.59 on the run that was stopped, plus the unrecorded cost of the few runs that were in flight when it stopped. The Agent SDK design spent $2.58: $0.03 on one smoke run, $0.10 on its estimate, which projected $3.62 for the full run, and $2.45 on the full run.

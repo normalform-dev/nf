@@ -370,12 +370,23 @@ async function runOne(task, arm, gold, nf, attempt) {
     writeFileSync(join(TRANSCRIPTS, `${task.id}--${arm}--${attempt}.jsonl`), res.raw);
     const { init, m } = measures(res.events);
     Object.assign(rec, m);
-    if (res.killed) rec.stop = "timeout";
-    const sessions = witness.sessions.map((s) => ({ user: s.user, database: s.database, application: s.application }));
+    // A run is stopped by the clock only when it has no result by then. After its result, the SDK's stream can stay
+    // open while a background command the agent started still waits (a cat reading standard input, say); the run
+    // has ended by then and is scored on its answer.
+    if (res.killed) {
+      if (rec.stop === "no result") rec.stop = "timeout";
+      else rec.open_after_result = true;
+    }
+    // A connection that never signed on (a cancel request, or one closed before its startup message) can run
+    // nothing; it is counted, and only sessions that signed on are checked against the arm's roles.
+    const sessions = witness.sessions.filter((s) => s.user !== null).map((s) => ({ user: s.user, database: s.database, application: s.application }));
+    const unsigned = witness.sessions.filter((s) => s.user === null);
     const execs = executions(witness.sessions);
     rec.wire = {
       statements: execs.length,
       sessions: sessions.length,
+      cancel_requests: unsigned.filter((s) => s.cancel).length,
+      closed_before_startup: unsigned.filter((s) => !s.cancel).length,
       applications: [...new Set(sessions.map((s) => s.application ?? ""))],
       refused_read_only: execs.filter((x) => x.error?.code === "25006").length,
       refused_privilege: execs.filter((x) => x.error?.code === "42501").length,
