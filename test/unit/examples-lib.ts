@@ -51,6 +51,8 @@ export interface RecoveryRun {
   source?: string;
   /** --no-journal: the run keeps no run folder. */
   noJournal?: boolean;
+  /** Both runs are configured by examples/tools.yaml alone, with --tools-file and no nf.yaml, so they have no notes folder. */
+  toolboxOnly?: boolean;
   /** Options that differ for fixed.ts, when the fix is in how the script is run rather than in its text. */
   fixed?: { args?: unknown; mode?: "observe" | "propose"; budget?: Record<string, number>; source?: string; noJournal?: boolean };
 }

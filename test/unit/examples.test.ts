@@ -55,7 +55,7 @@ const REFUSED_CAUSES: Record<string, { pair: string } | { exempt: string }> = {
   "nothing may follow its semicolon": { pair: "two-statements" },
   "remove the statement's RETURNING clause": { pair: "returning-given" },
   "keeps no run folder": { pair: "save-without-run-folder" },
-  "this run has no notes folder": { exempt: "nf run and nf mcp always give a run the notes folder of nf.yaml, so only a program that calls run() without one meets it" },
+  "this run has no notes folder": { pair: "note-without-notes-folder" },
   "a call it did not await": { exempt: "the script has already returned, so this refusal never ends a run" },
 };
 
@@ -183,7 +183,7 @@ describe("the recovery pairs in examples/recover", () => {
       }
       const r = JSON.parse(text(join(p.dir, "run.json"))) as RecoveryRun;
       expect(r.cause, `${p.code}/${p.cause}: run.json cause is one sentence`).toMatch(/^[A-Za-z].+\.$/);
-      for (const k of Object.keys(r)) expect(["cause", "args", "mode", "budget", "source", "noJournal", "fixed"], `${p.code}/${p.cause}: run.json ${k}`).toContain(k);
+      for (const k of Object.keys(r)) expect(["cause", "args", "mode", "budget", "source", "noJournal", "toolboxOnly", "fixed"], `${p.code}/${p.cause}: run.json ${k}`).toContain(k);
       for (const k of Object.keys(r.fixed ?? {})) expect(["args", "mode", "budget", "source", "noJournal"], `${p.code}/${p.cause}: run.json fixed.${k}`).toContain(k);
       if (r.mode) expect(["observe", "propose"]).toContain(r.mode);
     }

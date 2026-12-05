@@ -11,7 +11,7 @@
 // of examples/tools.yaml). examples/nf.yaml stays as it is.
 //   NF_PGHOST, NF_PGPORT, NF_PGDATABASE   default 127.0.0.1:54329 and shop
 import { execFile, execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -36,6 +36,8 @@ const adminUrl = (name: string) => `postgres://postgres:nf-admin-dev@${host}:${p
 const manifest = JSON.parse(readFileSync(join(scriptsDir, "manifest.json"), "utf8")) as Manifest;
 const tmp = mkdtempSync(join(tmpdir(), "nf-examples-"));
 const config = join(tmp, "nf.yaml");
+/** A folder without nf.yaml, for the runs that take examples/tools.yaml as their whole configuration. */
+const toolboxDir = join(tmp, "toolbox-only");
 const run = promisify(execFile);
 
 const source = (database: string, extra: string) => `
@@ -47,6 +49,7 @@ const source = (database: string, extra: string) => `
     password: \${NF_READER_PASSWORD:-nf-reader-dev}${extra}`;
 
 beforeAll(async () => {
+  mkdirSync(toolboxDir);
   await seed(adminUrl(db));
   execFileSync(process.execPath, [join(root, "scripts", "test-db.mjs"), archiveDb], { stdio: "ignore" });
   const archive = new pg.Client({ connectionString: adminUrl(archiveDb) });
@@ -78,11 +81,18 @@ afterAll(async () => {
   rmSync(tmp, { recursive: true, force: true });
 }, 60_000);
 
-/** Run nf with these arguments in the temporary project, and parse the one JSON document it prints. */
-async function nf(args: string[]): Promise<{ exit: number; doc: Record<string, unknown> }> {
-  const env = { ...process.env, NF_PGDATABASE: db };
+/**
+ * Run nf with these arguments in the temporary project, and parse the one JSON document it prints. With
+ * toolboxOnly, nf runs in a folder without nf.yaml and takes examples/tools.yaml as its whole configuration.
+ */
+async function nf(args: string[], toolboxOnly = false): Promise<{ exit: number; doc: Record<string, unknown> }> {
+  const { NF_CONFIG: _, ...inherited } = process.env;
+  const env = { ...inherited, NF_PGDATABASE: db };
+  const where = toolboxOnly
+    ? { args: [...args, "--tools-file", join(root, "examples", "tools.yaml"), "--runs-dir", join(tmp, "runs")], cwd: toolboxDir }
+    : { args: [...args, "--config", config], cwd: tmp };
   try {
-    const { stdout } = await run(process.execPath, [cli, ...args, "--config", config], { cwd: tmp, env, maxBuffer: 64 * 1024 * 1024 });
+    const { stdout } = await run(process.execPath, [cli, ...where.args], { cwd: where.cwd, env, maxBuffer: 64 * 1024 * 1024 });
     return { exit: 0, doc: JSON.parse(stdout) };
   } catch (e) {
     const x = e as { code?: number; stdout?: string; stderr?: string };
@@ -184,10 +194,10 @@ describe("the recovery pairs", () => {
       if (!existsSync(join(dir, "run.json"))) continue;
       it(`${code}/${cause}: fails.ts ends with ${code}, and fixed.ts returns ok`, async () => {
         const r = JSON.parse(readFileSync(join(dir, "run.json"), "utf8")) as RecoveryRun;
-        const fails = await nf(["run", join(dir, "fails.ts"), ...runOptions(r)]);
+        const fails = await nf(["run", join(dir, "fails.ts"), ...runOptions(r)], r.toolboxOnly);
         expect((fails.doc.error as { code?: string } | undefined)?.code, JSON.stringify(fails.doc.error)).toBe(code);
         expect(fails.exit).toBe(CODES[code as keyof typeof CODES]);
-        const fixed = await nf(["run", join(dir, "fixed.ts"), ...runOptions({ ...r, ...r.fixed })]);
+        const fixed = await nf(["run", join(dir, "fixed.ts"), ...runOptions({ ...r, ...r.fixed })], r.toolboxOnly);
         expect(fixed.doc.error, `${code}/${cause}/fixed.ts`).toBeUndefined();
         expect(fixed.exit).toBe(0);
         expect(fixed.doc.ok).toBe(true);
@@ -211,8 +221,9 @@ describe("the row types of the archive", () => {
     expect(dts).toMatch(/\/\*\* character varying\(\d+\) -> restricted: arrives as a keyed token, not null \*\/\n {2}name: string;/);
     expect(dts).toMatch(/ \* Note: The archive holds orders from \S+ to 2025-12-24; newer orders are only in the shop\.\n {3}\*\/\n {2}order_date: /);
 
-    // The SDK's client gives the child only the variables it is given, so the database's name is passed to it.
-    const transport = new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--config", config, "--quiet"], env: { NF_PGDATABASE: db }, cwd: tmp });
+    // The SDK's client gives the child only the variables it is given, so the database's coordinates are passed to it.
+    const env = { ...Object.fromEntries(["NF_PGHOST", "NF_PGPORT", "NF_READER_PASSWORD"].filter((k) => process.env[k]).map((k) => [k, process.env[k]!])), NF_PGDATABASE: db };
+    const transport = new StdioClientTransport({ command: process.execPath, args: [cli, "mcp", "--config", config, "--quiet"], env, cwd: tmp });
     const client = new Client({ name: "examples", version: "0" });
     await client.connect(transport);
     try {
