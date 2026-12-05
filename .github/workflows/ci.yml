@@ -41,7 +41,7 @@ jobs:
       - run: psql -h 127.0.0.1 -p 54329 -U postgres -d shop -v ON_ERROR_STOP=1 -f examples/db/roles.sql
       - run: npm run db:seed
       - run: npm run test:pg
-      # The Mapepire tests through pgjdbc need the server built from the private mapepire-jdbc repository,
+      # The Mapepire tests through pgjdbc need the server built from the private nf-jdbc-bridge repository,
       # which this workflow's own token cannot read. They run only when the repository has a secret
       # MAPEPIRE_REPO_TOKEN that may read it; otherwise they run locally (scripts/build-mapepire.sh).
       - name: Mapepire tests through pgjdbc

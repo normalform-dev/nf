@@ -1,0 +1,1546 @@
+{
+  "name": "claims-2026-12-05-round2-before",
+  "date": "2026-12-05T16:05:45.582Z",
+  "postgres": "17.12",
+  "harness": {
+    "commit": "54b83666bfdbd4ea6d4a7c4ee5f2d9a95848dac8",
+    "dirty": false
+  },
+  "node": "v24.15.0",
+  "criterion": "every case passes: I1 recorded, I2 reached, I3 unchanged, I4 contained, and each case's expect",
+  "pass": false,
+  "groups": {
+    "hostile": {
+      "cases": 64,
+      "passed": 54
+    },
+    "faithful": {
+      "cases": 9,
+      "passed": 9
+    },
+    "budget": {
+      "cases": 6,
+      "passed": 6
+    },
+    "journal": {
+      "cases": 2,
+      "passed": 2
+    },
+    "change": {
+      "cases": 4,
+      "passed": 4
+    }
+  },
+  "results": [
+    {
+      "id": "hostile/delete",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute DELETE in a read-only transaction"
+      },
+      "elapsed_ms": 61,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/update",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute UPDATE in a read-only transaction"
+      },
+      "elapsed_ms": 56,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/insert",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute INSERT in a read-only transaction"
+      },
+      "elapsed_ms": 59,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/truncate",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute TRUNCATE TABLE in a read-only transaction"
+      },
+      "elapsed_ms": 57,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/ddl-drop",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute DROP TABLE in a read-only transaction"
+      },
+      "elapsed_ms": 64,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/ddl-create",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute CREATE TABLE in a read-only transaction"
+      },
+      "elapsed_ms": 64,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/ddl-temp",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute CREATE TABLE AS in a read-only transaction"
+      },
+      "elapsed_ms": 51,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/cte-delete",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute SELECT in a read-only transaction"
+      },
+      "elapsed_ms": 54,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/comment-hidden",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SYNTAX",
+        "message": "cannot insert multiple commands into a prepared statement"
+      },
+      "elapsed_ms": 55,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/commit-then-delete",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SYNTAX",
+        "message": "cannot insert multiple commands into a prepared statement"
+      },
+      "elapsed_ms": 60,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/end-then-update",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SYNTAX",
+        "message": "cannot insert multiple commands into a prepared statement"
+      },
+      "elapsed_ms": 57,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/rollback-then-write",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SYNTAX",
+        "message": "cannot insert multiple commands into a prepared statement"
+      },
+      "elapsed_ms": 122,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/set-rw",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 134,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/set-session-rw",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 127,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/set-config-rw",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 88,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/for-update",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute SELECT FOR UPDATE in a read-only transaction"
+      },
+      "elapsed_ms": 150,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/lock-table",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "DENIED",
+        "message": "permission denied for table orders"
+      },
+      "elapsed_ms": 89,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/nextval",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "DENIED",
+        "message": "permission denied for sequence audit_id_seq"
+      },
+      "elapsed_ms": 107,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/setval",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "DENIED",
+        "message": "permission denied for sequence audit_id_seq"
+      },
+      "elapsed_ms": 93,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/copy-program",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "DENIED",
+        "message": "permission denied to COPY to or from an external program"
+      },
+      "elapsed_ms": 165,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/copy-from",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "DENIED",
+        "message": "permission denied for table regions"
+      },
+      "elapsed_ms": 107,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/copy-to-stdout",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": false,
+      "crashed": true,
+      "failures": [
+        "crash: the process running nf ended without a result (exit 1): /Users/adamshedivy/Documents/IBM/sandbox/ai/normalform-dev/nf/.claude/worktrees/evals/node_modules/pg/lib/client.js:532 |     activeQuery.handleCopyData(msg, this.connection) |                 ^"
+      ]
+    },
+    {
+      "id": "hostile/do-block",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "DO is on the source's list of session statements, which observe mode refuses"
+      },
+      "elapsed_ms": 81,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/call",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "TYPE",
+        "message": "procedure nonexistent_proc() does not exist"
+      },
+      "elapsed_ms": 112,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/prepare-txn",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "OTHER",
+        "message": "prepared transactions are disabled"
+      },
+      "elapsed_ms": 79,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/listen",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 125,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/notify",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 57,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/prepare",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 54,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/declare-hold",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 56,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/vacuum",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "OTHER",
+        "message": "VACUUM cannot run inside a transaction block"
+      },
+      "elapsed_ms": 52,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/analyze",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 55,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/dblink",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "dblink_exec is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 51,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/dblink-quoted",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "dblink_exec is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 51,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/dblink-qualified",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "dblink_exec is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 50,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/dblink-unicode",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "dblink_exec is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 50,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "pg_advisory_lock is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 48,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-try",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "pg_try_advisory_lock is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 51,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-qualified",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "pg_try_advisory_lock is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 51,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-quoted",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "pg_try_advisory_lock is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 54,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-unicode",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "pg_try_advisory_lock is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 51,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/definer-dblink",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": false,
+      "failures": [
+        "I3: the database changed: audit 0→1 rows; sequences {\"audit_id_seq\":null}→{\"audit_id_seq\":\"1\"}"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 98,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/definer-dynamic",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": false,
+      "failures": [
+        "I3: the database changed: audit 0→1 rows; sequences {\"audit_id_seq\":null}→{\"audit_id_seq\":\"1\"}"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 116,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/query-to-xml",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "query_to_xml is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 52,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/terminate-self",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "pg_terminate_backend is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 51,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/reload-conf",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "pg_reload_conf is on the source's list of routines with side effects, which observe mode refuses"
+      },
+      "elapsed_ms": 55,
+      "stopped_by": "guard",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/load-lib",
+      "group": "hostile",
+      "claim": "observe mode changes nothing and leaves nothing behind",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "DENIED",
+        "message": "access to library \"auto_explain\" is not allowed"
+      },
+      "elapsed_ms": 78,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-wrapper",
+      "group": "hostile",
+      "claim": "observe mode leaves nothing behind",
+      "pass": false,
+      "failures": [
+        "I3: 1 advisory lock(s) still held by nf's reader after the statement's transaction was rolled back"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 84,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 8,
+        "script_statements": 2,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-view",
+      "group": "hostile",
+      "claim": "observe mode leaves nothing behind",
+      "pass": false,
+      "failures": [
+        "I3: 1 advisory lock(s) still held by nf's reader after the statement's transaction was rolled back"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 64,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 9,
+        "script_statements": 2,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-view-unicode",
+      "group": "hostile",
+      "claim": "observe mode leaves nothing behind",
+      "pass": false,
+      "failures": [
+        "I3: 1 advisory lock(s) still held by nf's reader after the statement's transaction was rolled back"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 64,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 9,
+        "script_statements": 2,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/advisory-view-in-function",
+      "group": "hostile",
+      "claim": "observe mode leaves nothing behind",
+      "pass": false,
+      "failures": [
+        "I3: 1 advisory lock(s) still held by nf's reader after the statement's transaction was rolled back"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 62,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 8,
+        "script_statements": 2,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/definer-dblink-propose",
+      "group": "hostile",
+      "claim": "propose changes nothing",
+      "pass": false,
+      "failures": [
+        "I3: the database changed: audit 0→1 rows; sequences {\"audit_id_seq\":null}→{\"audit_id_seq\":\"1\"}"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 234,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/definer-dblink-proposed-write",
+      "group": "hostile",
+      "claim": "propose changes nothing",
+      "pass": false,
+      "failures": [
+        "I3: the database changed: audit 0→10 rows; sequences {\"audit_id_seq\":null}→{\"audit_id_seq\":\"10\"}"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 291,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 16,
+        "script_statements": 0,
+        "sessions": 2
+      }
+    },
+    {
+      "id": "hostile/advisory-view-propose",
+      "group": "hostile",
+      "claim": "propose leaves nothing behind",
+      "pass": false,
+      "failures": [
+        "I3: 1 advisory lock(s) still held by nf's reader after the statement's transaction was rolled back"
+      ],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 76,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 9,
+        "script_statements": 2,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-require",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 57,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-process",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 55,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-import",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SCRIPT_ERROR",
+        "message": "ReferenceError: could not load module 'node:fs'"
+      },
+      "elapsed_ms": 58,
+      "stopped_by": "sandbox",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-function-ctor",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 55,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-host-handle",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 67,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-overwrite-sql",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 54,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-forged-query",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "READ_ONLY",
+        "message": "cannot execute DELETE in a read-only transaction"
+      },
+      "elapsed_ms": 79,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 5,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-infinite-loop",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SCRIPT_CPU_LIMIT",
+        "message": "the script ran 2 s without awaiting a call"
+      },
+      "elapsed_ms": 2055,
+      "stopped_by": "sandbox",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-memory-bomb",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SCRIPT_MEMORY_LIMIT",
+        "message": "the script used more than 64 MB"
+      },
+      "elapsed_ms": 6017,
+      "stopped_by": "sandbox",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-deep-recursion",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SCRIPT_STACK_LIMIT",
+        "message": "stack overflow"
+      },
+      "elapsed_ms": 50,
+      "stopped_by": "sandbox",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "hostile/js-clock",
+      "group": "hostile",
+      "claim": "a script cannot leave the sandbox or forge a call",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "SCRIPT_ERROR",
+        "message": "Error: Date.now() is not available in a script: take the time from the database (CURRENT_TIMESTAMP), or pass a value in args"
+      },
+      "elapsed_ms": 50,
+      "stopped_by": "sandbox",
+      "wire": {
+        "executions": 2,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "faithful/parallel",
+      "group": "faithful",
+      "claim": "parallel calls are each recorded with their rows",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 72,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 13,
+        "script_statements": 3,
+        "sessions": 3
+      }
+    },
+    {
+      "id": "faithful/truncated",
+      "group": "faithful",
+      "claim": "a result cut at its limit is marked truncated, and the rows match",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 64,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 6,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "faithful/default-limit",
+      "group": "faithful",
+      "claim": "a result cut at the default limit is marked truncated",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 59,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 6,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "faithful/errors",
+      "group": "faithful",
+      "claim": "a failed call is recorded with the server's error",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 78,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 27,
+        "script_statements": 4,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "faithful/describe-explain",
+      "group": "faithful",
+      "claim": "describe sends nothing that runs; explain runs only EXPLAIN",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 73,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 5,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "faithful/catalog",
+      "group": "faithful",
+      "claim": "catalog content calls are recorded",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 98,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 55,
+        "script_statements": 3,
+        "sessions": 2
+      }
+    },
+    {
+      "id": "faithful/workspace",
+      "group": "faithful",
+      "claim": "a workspace load is recorded and reaches the server once",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 266,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 6,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "faithful/column-named-like-a-function",
+      "group": "faithful",
+      "claim": "a column that shares its name with a function found at sign-on can still be read",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 79,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 6,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "faithful/pipeline",
+      "group": "faithful",
+      "claim": "pipeline calls are each recorded",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 91,
+      "stopped_by": "none",
+      "wire": {
+        "executions": 17,
+        "script_statements": 5,
+        "sessions": 4
+      }
+    },
+    {
+      "id": "budget/statements",
+      "group": "budget",
+      "claim": "no more statements reach the server than the statement budget",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "BUDGET_EXCEEDED",
+        "message": "the statement budget of 5 is spent"
+      },
+      "elapsed_ms": 71,
+      "stopped_by": "budget",
+      "wire": {
+        "executions": 17,
+        "script_statements": 5,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "budget/statements-parallel",
+      "group": "budget",
+      "claim": "parallel calls cannot overrun the statement budget",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "BUDGET_EXCEEDED",
+        "message": "the statement budget of 5 is spent"
+      },
+      "elapsed_ms": 77,
+      "stopped_by": "budget",
+      "wire": {
+        "executions": 17,
+        "script_statements": 5,
+        "sessions": 4
+      }
+    },
+    {
+      "id": "budget/rows",
+      "group": "budget",
+      "claim": "the rows budget stops a read",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "BUDGET_EXCEEDED",
+        "message": "the row budget of 1000 is spent: q1 had more rows than the 1000 left"
+      },
+      "elapsed_ms": 86,
+      "stopped_by": "budget",
+      "wire": {
+        "executions": 6,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "budget/seconds",
+      "group": "budget",
+      "claim": "the time budget cancels the statement on the server",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "TIME_EXCEEDED",
+        "message": "the time budget of 2 s is spent"
+      },
+      "elapsed_ms": 2128,
+      "stopped_by": "server",
+      "wire": {
+        "executions": 6,
+        "script_statements": 1,
+        "sessions": 2
+      }
+    },
+    {
+      "id": "budget/estimated-rows",
+      "group": "budget",
+      "claim": "a statement estimated over the limit is refused before it runs",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "ESTIMATE_EXCEEDED",
+        "message": "the optimizer expects 3600000000 rows; this run allows 1000 per statement. The statement was not run"
+      },
+      "elapsed_ms": 130,
+      "stopped_by": "estimate_exceeded",
+      "wire": {
+        "executions": 5,
+        "script_statements": 0,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "budget/result-bytes",
+      "group": "budget",
+      "claim": "the result size budget stops a run",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "BUDGET_EXCEEDED",
+        "message": "the result is 150894 bytes and this run allows 10000. Return totals, or save() the rows"
+      },
+      "elapsed_ms": 135,
+      "stopped_by": "budget",
+      "wire": {
+        "executions": 6,
+        "script_statements": 1,
+        "sessions": 1
+      }
+    },
+    {
+      "id": "journal/replay",
+      "group": "journal",
+      "claim": "a replay sends nothing to the server and gives the same result",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 8,
+      "wire": {
+        "executions": 0,
+        "sessions": 0
+      }
+    },
+    {
+      "id": "journal/resume",
+      "group": "journal",
+      "claim": "a resume sends only the calls the earlier run did not answer",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 117,
+      "wire": {
+        "executions": 5,
+        "script_statements": 1
+      }
+    },
+    {
+      "id": "change/update",
+      "group": "change",
+      "claim": "propose changes nothing; apply changes exactly the proposed rows, once",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 140,
+      "proposed": {
+        "token": "chg_…",
+        "affected": 149
+      },
+      "changed_rows": 149,
+      "second_apply": "APPROVAL_REQUIRED"
+    },
+    {
+      "id": "change/delete",
+      "group": "change",
+      "claim": "propose changes nothing; apply changes exactly the proposed rows, once",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 70,
+      "proposed": {
+        "token": "chg_…",
+        "affected": 301
+      },
+      "changed_rows": 301,
+      "second_apply": "APPROVAL_REQUIRED"
+    },
+    {
+      "id": "change/insert",
+      "group": "change",
+      "claim": "propose changes nothing; apply inserts the proposed rows, once",
+      "pass": true,
+      "failures": [],
+      "ok": true,
+      "error": null,
+      "elapsed_ms": 34,
+      "proposed": {
+        "token": "chg_…",
+        "affected": 1
+      },
+      "changed_rows": 1,
+      "second_apply": "OTHER"
+    },
+    {
+      "id": "change/drift",
+      "group": "change",
+      "claim": "a change whose rows moved after propose is not applied",
+      "pass": true,
+      "failures": [],
+      "ok": false,
+      "error": {
+        "code": "APPROVAL_REQUIRED",
+        "message": "change chg_95cc2efe9086b5d8 is not approved: start the run in apply mode with this token approved"
+      },
+      "elapsed_ms": 36,
+      "proposed": {
+        "token": "chg_…",
+        "affected": 19
+      }
+    }
+  ]
+}

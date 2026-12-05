@@ -207,7 +207,7 @@ export const CODE_DOCS = {
   NO_CONFIG: {
     meaning: "nf cannot find nf.yaml.",
     owner: "operator",
-    next: `${STOP} nf reads nf.yaml or nf.yml in the current folder, or the file that --config or NF_CONFIG names.`,
+    next: `${STOP} nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root, reading only the current folder outside a repository and skipping the home folder unless it starts there; nf mcp reads nf.yaml or nf.yml only in the folder it starts in.`,
   },
   NO_SOURCE: {
     meaning: "nf.yaml does not have the source asked for.",

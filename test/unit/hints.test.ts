@@ -302,25 +302,28 @@ describe("NO_CONFIG", () => {
 
   it("gives a minimal nf.yaml for one PostgreSQL source when no file was named", () => {
     delete process.env.NF_CONFIG;
-    // An empty folder, so that no nf.yaml is found in it.
+    // An empty folder in the system's temporary folder, which is in no repository, so that discovery reads only
+    // this folder and finds no nf.yaml, both when it walks up and when it reads one folder, as nf mcp does.
     const empty = mkdtempSync(join(tmpdir(), "nf-hints-noconfig-"));
     const cwd = process.cwd();
-    let error: unknown;
-    try {
-      process.chdir(empty);
-      findConfig();
-    } catch (e) {
-      error = e;
-    } finally {
-      process.chdir(cwd);
+    for (const opts of [{}, { walk: false }]) {
+      let error: unknown;
+      try {
+        process.chdir(empty);
+        findConfig(undefined, opts);
+      } catch (e) {
+        error = e;
+      } finally {
+        process.chdir(cwd);
+      }
+      expect(error).toBeInstanceOf(UsageError);
+      const e = error as UsageError;
+      expect(e.code).toBe("NO_CONFIG");
+      expect(e.next).toMatch(/^Stop and tell the person what the message says/);
+      const yaml = parse(e.next!.slice(e.next!.indexOf("sources:"))) as { sources: Record<string, Record<string, unknown>> };
+      const [source] = Object.values(yaml.sources);
+      expect(source).toMatchObject({ type: "postgres", password: "${NF_READER_PASSWORD}" });
     }
-    expect(error).toBeInstanceOf(UsageError);
-    const e = error as UsageError;
-    expect(e.code).toBe("NO_CONFIG");
-    expect(e.next).toMatch(/^Stop and tell the person what the message says/);
-    const yaml = parse(e.next!.slice(e.next!.indexOf("sources:"))) as { sources: Record<string, Record<string, unknown>> };
-    const [source] = Object.values(yaml.sources);
-    expect(source).toMatchObject({ type: "postgres", password: "${NF_READER_PASSWORD}" });
   });
 
   it("keeps the table's advice for a file named with --config", () => {
