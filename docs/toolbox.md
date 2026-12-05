@@ -66,7 +66,7 @@ statement: |
 nf run question.ts --tools-file tools.yaml
 ```
 
-When `nf` finds no `nf.yaml` in the current folder, or in a parent folder up to the repository root, the Toolbox file is the whole configuration, and the run uses its first source. When it finds one, it adds the Toolbox file's sources to those of that `nf.yaml`, and a Toolbox source with the name of a source in `nf.yaml` stops the command with `BAD_CONFIG`. To keep the file beside an `nf.yaml` instead, list it there, relative to `nf.yaml`:
+When `nf` finds no `nf.yaml` in the current folder, or in a parent folder up to the repository root, the Toolbox file is the whole configuration, and the run uses its first source. When it finds one, it adds the Toolbox file's sources to those of that `nf.yaml`, and a Toolbox source with the name of a source in `nf.yaml` stops the command with `BAD_CONFIG`. When the Toolbox files are the whole configuration, `nf types` writes `.nf/types` beside the first Toolbox file by default, writes `.nf/.gitignore` there, and checks the `scripts/` folder beside that file. To keep the file beside an `nf.yaml` instead, list it there, relative to `nf.yaml`:
 
 ```yaml
 toolbox:

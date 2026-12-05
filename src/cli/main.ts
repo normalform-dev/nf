@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // nf: the Normal Form command line. stdout carries one JSON document and nothing else; progress goes to stderr.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
@@ -434,10 +434,17 @@ async function main(argv: string[]): Promise<number> {
       const scripts = resolve(values.scripts ?? join(dirname(cfg.path), "scripts"));
       const tables = await tablesDts(adapter, values.schema);
       try {
-        // Only the .nf beside nf.yaml gets a .gitignore, never a folder that --out chose elsewhere.
-        const inside = relative(nfDir, dir);
-        if (inside !== ".." && !inside.startsWith(".." + sep) && !isAbsolute(inside)) ensureNfDir(nfDir);
         mkdirSync(dir, { recursive: true });
+        // Only the .nf beside nf.yaml gets a .gitignore, never a folder that --out chose elsewhere. The two are
+        // compared by real path, because --out may name that .nf through a symbolic link. A missing nfDir means
+        // that dir is not inside it.
+        let inside: string;
+        try {
+          inside = relative(realpathSync(nfDir), realpathSync(dir));
+        } catch {
+          inside = "..";
+        }
+        if (inside !== ".." && !inside.startsWith(".." + sep) && !isAbsolute(inside)) ensureNfDir(nfDir);
         writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));
         writeFileSync(join(dir, "tables.d.ts"), tables);
         writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, scripts) || "."), null, 2) + "\n");

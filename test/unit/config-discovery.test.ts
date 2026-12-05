@@ -109,17 +109,23 @@ describe("finding nf.yaml", () => {
       expect(doc.error.code).toBe("NO_CONFIG");
       expect(doc.error.message).toContain("pass --config, or set NF_CONFIG");
       expect(sources(folder(join(`d-${gitFile ? "file" : "folder"}`, "repo", "src")))).toBe("NO_CONFIG");
+      // The folder that holds .git is the root: its own nf.yaml is found from a subfolder, which shows that a .git
+      // file counts as a boundary and is not simply ignored.
+      writeFileSync(join(outer, "repo", "nf.yaml"), source("inside"));
+      expect(sources(folder(join(`d-${gitFile ? "file" : "folder"}`, "repo", "src")))).toEqual([["inside", join(real, `d-${gitFile ? "file" : "folder"}`, "repo", "nf.yaml")]]);
     });
   }
 
-  it("(e) skips the home folder unless the walk starts there, with HOME given as is and through a symbolic link", () => {
+  it("(e) skips the home folder unless the walk starts there, with HOME given as is, through a symbolic link and in another letter case", () => {
     // A home folder that is also a repository, as a dotfiles repository makes it, with an nf.yaml.
     const userHome = repo("e/home", { "nf.yaml": source("personal") });
     const sub = folder("e/home/project");
     const link = join(tmp, "e", "home-link");
     symlinkSync(userHome, link);
-    // On macOS tmp is itself under a symbolic link, so HOME: userHome is not the real path either.
-    for (const HOME of [userHome, link]) {
+    // On macOS tmp is itself under a symbolic link, so HOME: userHome is not the real path either. On a
+    // case-insensitive file system, as macOS has by default, HOME may also spell the folder in another letter case.
+    const upper = join(tmp, "e", "HOME");
+    for (const HOME of [userHome, link, ...(existsSync(upper) ? [upper] : [])]) {
       expect(sources(sub, [], { HOME }), HOME).toBe("NO_CONFIG");
       expect(sources(userHome, [], { HOME }), HOME).toEqual([["personal", join(real, "e", "home", "nf.yaml")]]);
     }
@@ -163,6 +169,14 @@ describe("finding nf.yaml", () => {
     const empty = folder("i-empty");
     expect(nf(empty, ["runs"]).doc).toEqual({ runsDir: join(home, ".nf", "runs"), runs: [] });
     expect(nf(empty, ["runs"], { NF_RUNS_DIR: join(tmp, "i-env") }).doc).toEqual({ runsDir: join(tmp, "i-env"), runs: [] });
+    // A current folder that was removed after the shell entered it: process.cwd() fails, and nf runs still works.
+    const gone = folder("i-gone");
+    const env: Record<string, string | undefined> = { ...process.env, HOME: home };
+    delete env.NF_CONFIG;
+    delete env.NF_RUNS_DIR;
+    const r = spawnSync("/bin/sh", ["-c", 'cd "$1" && rmdir "$1" && exec "$2" "$3" runs --compact', "sh", gone, process.execPath, cli], { encoding: "utf8", env });
+    expect(r.status, r.stderr).toBe(0);
+    expect(JSON.parse(r.stdout)).toEqual({ runsDir: join(home, ".nf", "runs"), runs: [] });
     repo("i", { "nf.yaml": source("db") + "runsDir: kept-runs\n" });
     expect(nf(folder("i/sub/deeper"), ["runs"]).doc).toEqual({ runsDir: join(real, "i", "kept-runs"), runs: [] });
   });

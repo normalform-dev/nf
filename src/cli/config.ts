@@ -72,10 +72,13 @@ function interpolate(v: unknown, path: string): unknown {
   return v;
 }
 
-/** A folder's real path, or the path as given when it does not exist. */
+/**
+ * A folder's real path, or the path as given when it does not exist. The native call also returns the letter case
+ * stored on disk, so that on a case-insensitive file system a HOME spelled in another case still names the home folder.
+ */
 function real(dir: string): string {
   try {
-    return realpathSync(dir);
+    return realpathSync.native(dir);
   } catch {
     return resolve(dir);
   }
@@ -98,7 +101,15 @@ function realHome(): string | undefined {
  * may name the home folder through a symbolic link.
  */
 export function discoverConfig(): string | undefined {
-  const start = real(process.cwd());
+  // process.cwd() throws when the current folder was removed or cannot be read; then there is nothing to find,
+  // and nf runs still falls back to its default runs folder.
+  let cwd: string;
+  try {
+    cwd = process.cwd();
+  } catch {
+    return undefined;
+  }
+  const start = real(cwd);
   const home = realHome();
   let root: string | undefined;
   for (let dir = start; ; dir = dirname(dir)) {
