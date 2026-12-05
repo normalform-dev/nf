@@ -134,13 +134,29 @@ describe("the default guide", () => {
   it("prints every topic with --all, or names the ones it leaves out to stay under its cap", async () => {
     const text = await guideText(input(), [], true);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(GUIDE_ALL_BYTES);
-    // script.d.ts and the errors topic replace the default's indexes of globals and errors.
-    expect(text).not.toContain("## Script globals");
-    expect(text).not.toContain("\n## Errors\n");
-    expect(text).toContain("## The envelope");
+    expect(text).toContain("\n## script.d.ts\n");
     const left = /Left out to stay under 40000 bytes: (.*)\.\n$/.exec(text)?.[1] ?? "";
-    for (const [topic, heading] of [["script", "## script.d.ts"], ["meta", "## Script meta"], ["errors", "## Error codes"], ["examples", "## Examples"], ["commands", "## Commands"]])
-      expect(text.includes(`\n${heading}\n`) || left.includes(`nf guide ${topic}`), topic).toBe(true);
+    for (const [topic, heading] of [["script", "## script.d.ts"], ["meta", "## Script meta"], ["envelope", "## The envelope"], ["errors", "## Error codes"], ["examples", "## Examples"], ["commands", "## Commands"]])
+      expect(text.includes(`\n${heading}\n`) !== left.includes(`nf guide ${topic}`), topic).toBe(true);
+    // The full script.d.ts and errors topics replace the default's indexes, which stay when their topic is left out.
+    expect(text.includes("\n## Script globals\n")).toBe(!text.includes("\n## script.d.ts\n"));
+    expect(text.includes("\n## Errors\n")).toBe(!text.includes("\n## Error codes\n"));
+  });
+
+  it("takes the topics a script needs most first when they do not all fit", async () => {
+    // Twenty sources make the default long enough that some topics must be left out.
+    const many = Array.from({ length: 20 }, (_, i) => ({ entry: entry(`s${i}`, async () => fakeAdapter(`s${i}`, [], { shop, writer: true })) }));
+    const text = await guideText(input({ sources: many }), [], true);
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(GUIDE_ALL_BYTES);
+    expect(text).toContain("\n## script.d.ts\n");
+    expect(text).not.toContain("\n## Script globals\n");
+    expect(text).toMatch(/Left out to stay under 40000 bytes: .*nf guide commands\.\n$/);
+  });
+
+  it("cuts the globals' summaries shorter before it drops them, to stay under 12,000 bytes", async () => {
+    const text = await guideText(input());
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(GUIDE_BYTES);
+    expect(text).toMatch(/- `sql\.id\(\.\.\.names: string\[\]\): Fragment`: A name/);
   });
 });
 
@@ -168,7 +184,8 @@ describe("guide topics", () => {
   it("prints meta, envelope, errors, examples, an example and commands", () => {
     expect(topicText(["meta"])).toMatch(/- `name: string`[\s\S]*- `budget\?/);
     expect(topicText(["envelope"])).toMatch(/- `ok`: [\s\S]*- `warnings`/);
-    expect(topicText(["errors"])).toContain("- `INTERNAL` (exit 1, nf)");
+    expect(topicText(["errors"])).toMatch(/### A fault in nf\n\n- `INTERNAL` \(exit 1\): /);
+    expect(topicText(["errors"])).toMatch(/- `BUDGET_EXCEEDED` \(exit 6, ends the run\): /);
     expect(topicText(["examples"])).toContain("- `revenue`");
     expect(topicText(["example", "revenue"])).toContain(readFileSync(join(root, "examples", "scripts", "revenue.ts"), "utf8").trimEnd());
     expect(topicText(["commands"])).toMatch(/^Start here: nf guide/);

@@ -228,12 +228,13 @@ function toolsSection(input: GuideInput): string {
   return out.join("\n").trimEnd();
 }
 
-function globalsSection(mcp: boolean | undefined, summaries = true): string {
-  // A line is the signature, cut inside its code span when it is long, and as much of the summary as fits in 160 characters.
+function globalsSection(mcp: boolean | undefined, width: number): string {
+  // A line is the signature, cut inside its code span when it is long, and as much of the summary as fits in width
+  // characters. A width of 0 leaves the summaries out.
   const line = (m: MemberDoc, indent: string) => {
     const head = `${indent}- \`${clampLine(m.signatures[0]!, 110)}\`${m.signatures.length > 1 ? ` (+${m.signatures.length - 1} overloads)` : ""}`;
-    const room = 160 - head.length - 2;
-    return summaries && m.summary && room > 30 ? `${head}: ${clampLine(m.summary, room)}` : head;
+    const room = width - head.length - 2;
+    return m.summary && room > 30 ? `${head}: ${clampLine(m.summary, room)}` : head;
   };
   const out = ["## Script globals", "", `Every global a script sees, and the members of each. ${topicRef(mcp, "<name>")} prints one in full, such as ${topicRef(mcp, "catalog.profile")}, and ${topicRef(mcp, "script")} prints all of script.d.ts.`, ""];
   for (const g of surface().globals) {
@@ -294,26 +295,76 @@ function noConfigSection(): string {
   ].join("\n");
 }
 
-/**
- * The default guide: every section, in order. When it would pass GUIDE_BYTES, the globals' index keeps only the
- * signatures, because each global's topic prints its summary in full. With all, the globals' and the errors'
- * indexes are left out, because script.d.ts and the errors topic that follow print both in full.
- */
-async function defaultGuide(input: GuideInput, all = false): Promise<string> {
-  const sections = (summaries: boolean) => [
-    `# NormalForm guide (nf ${surface().version})`,
-    runSection(input.mcp),
-    sourceText,
-    input.configPath ? allowsSection(input) : "",
-    toolsSection(input),
-    all ? "" : globalsSection(input.mcp, summaries),
-    all ? "" : errorsSection(input.mcp),
-    topicsSection(input.mcp),
-    skillSection(),
-  ];
+/** The default guide's sections, in order, with the globals' lines cut to width, or without either index. */
+type Compose = (o: { width: number; globals: boolean; errors: boolean }) => string;
+
+/** Sign on to the sources once, and return a function that composes the default guide from its sections. */
+async function composer(input: GuideInput): Promise<Compose> {
   const sourceText = input.configPath ? await sourcesSection(input) : noConfigSection();
-  const text = sections(true).filter(Boolean).join("\n\n") + "\n";
-  return Buffer.byteLength(text) <= GUIDE_BYTES ? text : sections(false).filter(Boolean).join("\n\n") + "\n";
+  return (o) =>
+    [
+      `# NormalForm guide (nf ${surface().version})`,
+      runSection(input.mcp),
+      sourceText,
+      input.configPath ? allowsSection(input) : "",
+      toolsSection(input),
+      o.globals ? globalsSection(input.mcp, o.width) : "",
+      o.errors ? errorsSection(input.mcp) : "",
+      topicsSection(input.mcp),
+      skillSection(),
+    ]
+      .filter(Boolean)
+      .join("\n\n") + "\n";
+}
+
+/** The widths the globals' lines are cut to, widest first, until the guide fits; 0 leaves the summaries out. */
+const WIDTHS = [160, 140, 120, 100, 0];
+
+/**
+ * The default guide: every section, in order. When it would pass GUIDE_BYTES, the globals' lines are cut shorter,
+ * and at last keep only the signatures, because each global's topic prints its summary in full.
+ */
+function fitDefault(compose: Compose): string {
+  let text = "";
+  for (const width of WIDTHS) {
+    text = compose({ width, globals: true, errors: true });
+    if (Buffer.byteLength(text) <= GUIDE_BYTES) break;
+  }
+  return text;
+}
+
+/**
+ * --all: the default followed by every topic, in at most GUIDE_ALL_BYTES. The full script.d.ts and errors topics
+ * replace the default's indexes of globals and errors. When the topics do not all fit, they are taken in the order
+ * of what a script needs most, a topic that does not fit is named at the end instead, and the index it would have
+ * replaced stays in the default.
+ */
+function allText(compose: Compose, mcp: boolean | undefined): string {
+  const topics: [string, string][] = [
+    ["script", scriptTopic()],
+    ["errors", errorsTopic()],
+    ["envelope", envelopeTopic()],
+    ["meta", metaTopic()],
+    ["examples", examplesTopic(mcp)],
+    ["commands", `## Commands\n\n${topHelp()}`],
+  ];
+  const textOf = (taken: Set<string>) => {
+    const left = topics.filter(([t]) => !taken.has(t)).map(([t]) => topicRef(mcp, t));
+    return (
+      compose({ width: 160, globals: !taken.has("script"), errors: !taken.has("errors") }) +
+      topics
+        .filter(([t]) => taken.has(t))
+        .map(([, part]) => `\n${part}\n`)
+        .join("") +
+      (left.length ? `\nLeft out to stay under ${GUIDE_ALL_BYTES} bytes: ${left.join(", ")}.\n` : "")
+    );
+  };
+  const taken = new Set<string>();
+  for (const [t] of topics) {
+    taken.add(t);
+    if (Buffer.byteLength(textOf(taken)) > GUIDE_ALL_BYTES) taken.delete(t);
+  }
+  return textOf(taken);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -346,8 +397,16 @@ function envelopeTopic(): string {
   return ["## The envelope", "", "Every run prints one, on every database. Read `ok`, then `result` or `error.next`, then `warnings` and `evidence`.", "", ...surface().envelope.map((e) => `- \`${e.field}\`${e.required ? "" : " (optional)"}: ${e.description}`)].join("\n");
 }
 
+/** Every code, grouped by who fixes it. A code marked "ends the run" ends it even inside parallel and pipeline. */
 function errorsTopic(): string {
-  return ["## Error codes", "", ...surface().codes.map((c) => `- \`${c.code}\` (exit ${c.exit}, ${c.owner}${c.endsRun ? ", ends the run even inside parallel" : ""}): ${c.meaning} Next: ${c.next}`)].join("\n");
+  const out = ["## Error codes", "", "A code marked \"ends the run\" ends it even inside `parallel` and `pipeline`; inside them, any other code makes the failed call return null."];
+  for (const owner of Object.keys(OWNERS)) {
+    const codes = surface().codes.filter((c) => c.owner === owner);
+    if (!codes.length) continue;
+    out.push("", `### ${OWNERS[owner]!.replace(/,.*$/, "")}`, "");
+    for (const c of codes) out.push(`- \`${c.code}\` (exit ${c.exit}${c.endsRun ? ", ends the run" : ""}): ${c.meaning} Next: ${c.next}`);
+  }
+  return out.join("\n");
 }
 
 function recoveriesOf(code: string): string[] {
@@ -457,19 +516,8 @@ export async function guideText(input: GuideInput, topic: string[] = [], all = f
     if (all) throw new UsageError("give a topic or --all, not both");
     return topicText(topic, input.mcp);
   }
-  const head = await defaultGuide(input, all);
-  if (!all) return head;
-  const rest = [scriptTopic(), metaTopic(), envelopeTopic(), errorsTopic(), examplesTopic(input.mcp), `## Commands\n\n${topHelp()}`];
-  // The cap holds whatever the sources hold: a topic that would pass it is named instead of printed.
-  let text = head;
-  const left: string[] = [];
-  for (const [i, part] of rest.entries()) {
-    const name = ["script", "meta", "envelope", "errors", "examples", "commands"][i]!;
-    if (Buffer.byteLength(text + "\n" + part + "\n") + 200 > GUIDE_ALL_BYTES) left.push(name);
-    else text += "\n" + part + "\n";
-  }
-  if (left.length) text += `\nLeft out to stay under ${GUIDE_ALL_BYTES} bytes: ${left.map((t) => topicRef(input.mcp, t)).join(", ")}.\n`;
-  return text;
+  const compose = await composer(input);
+  return all ? allText(compose, input.mcp) : fitDefault(compose);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

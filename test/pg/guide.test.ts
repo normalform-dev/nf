@@ -24,14 +24,18 @@ describe("nf guide on examples/nf.yaml", () => {
     expect(r.stdout).toContain("an unquoted name folds to lower case");
     expect(r.stdout).toMatch(/`` sql\.bucket\("month", sql\.id\("order_date"\)\) `` → `to_char\("order_date", 'YYYY-MM'\)`/);
     expect(r.stdout).toContain("## Script globals");
+    // The globals' lines keep a summary: they are cut shorter before the summaries are dropped.
+    expect(r.stdout).toMatch(/- `sql\.id\(\.\.\.names: string\[\]\): Fragment`: A name/);
   });
 
-  it("prints every topic with --all, under 40,000 bytes", () => {
+  it("prints script.d.ts and every other topic that fits with --all, under 40,000 bytes, naming any it leaves out", () => {
     const r = guide("--all");
     expect(r.status, r.stderr).toBe(0);
     expect(Buffer.byteLength(r.stdout)).toBeLessThanOrEqual(GUIDE_ALL_BYTES);
-    for (const heading of ["## script.d.ts", "## Script meta", "## The envelope", "## Error codes", "## Examples", "## Commands"]) expect(r.stdout, heading).toContain(`\n${heading}\n`);
-    expect(r.stdout).not.toContain("Left out to stay under");
+    expect(r.stdout).toContain("\n## script.d.ts\n");
+    const left = /Left out to stay under 40000 bytes: (.*)\.\n$/.exec(r.stdout)?.[1] ?? "";
+    for (const [topic, heading] of [["meta", "## Script meta"], ["envelope", "## The envelope"], ["errors", "## Error codes"], ["examples", "## Examples"], ["commands", "## Commands"]])
+      expect(r.stdout.includes(`\n${heading}\n`) !== left.includes(`nf guide ${topic}`), topic).toBe(true);
   });
 });
 
