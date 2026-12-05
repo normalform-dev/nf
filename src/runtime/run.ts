@@ -980,7 +980,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
 
     // ---------------------------------------------------------------- the script
     sandbox = await createSandbox(strip(opts.script), host);
-    sandbox.load();
+    try {
+      sandbox.load();
+    } catch (e) {
+      // The module loads again here, now with the run's args, which readMeta did not give it. A throw while it
+      // loads is still a bad script, as it is in readMeta.
+      if (e instanceof UsageError && e.code === "SCRIPT_ERROR") throw new UsageError(e.message, "BAD_SCRIPT");
+      throw e;
+    }
     let timer: NodeJS.Timeout | undefined;
     const timeUp = new Promise<void>((resolve) => {
       timer = setTimeout(resolve, Math.max(0, deadline - performance.now()));

@@ -32,9 +32,11 @@ export function withTraceTag(text: string, runId: string, ref: string, options: 
 /**
  * An engine's error on the tagged form of `text`, as the engine would have reported it on `text` itself, so that the
  * evidence and the journal are the same with tags on and off. The trace comment is taken out of the message, which
- * may quote the text near the error, and a position past the comment moves back by the comment's length. A position
- * inside the comment becomes the place it was inserted at. Positions count code points, as the adapter contract says;
- * the comment is ASCII, so its length is the same in either count.
+ * may quote the text near the error, and a position past the comment, such as the end of the input or a trailing
+ * semicolon, moves back by the comment's length. Any other position is left as it is: an engine's lexer skips a
+ * comment, so it reports no place inside one, and an adapter that sends a prefix of its own, such as EXPLAIN, moves
+ * the places before the comment by the same amount with tags on and off. Positions count code points, as the
+ * adapter contract says; the comment is ASCII, so its length is the same in either count.
  */
 export function untagError<E extends { message: string; position?: number }>(err: E, text: string, runId: string, ref: string): E {
   const comment = traceComment(runId, ref);
@@ -43,6 +45,5 @@ export function untagError<E extends { message: string; position?: number }>(err
   const length = comment.length + 1;
   const message = err.message.split(`\n${comment}`).join("").split(comment).join("");
   const p = err.position;
-  if (p === undefined || p <= at) return { ...err, message };
-  return { ...err, message, position: p > at + length ? p - length : at + 1 };
+  return p !== undefined && p > at + length ? { ...err, message, position: p - length } : { ...err, message };
 }

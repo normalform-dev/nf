@@ -84,6 +84,12 @@ export default async function () { return args.year; }`;
     expect(out.envelope).toMatchObject({ ok: false, error: { code: "BAD_ARGS" } });
     expect((await run(opts(script, fakeAdapter("db", []), { args: { year: 2025 } }))).envelope).toMatchObject({ ok: true, result: 2025 });
   });
+
+  it("holds the args when the module loads to run, where a throw is still BAD_SCRIPT", async () => {
+    const out = await run(opts("if (args.x) throw new Error('boom');\nexport default async function () { return 1; }", fakeAdapter("db", []), { args: { x: 1 } }));
+    expect(out.exit).toBe(2);
+    expect(out.envelope).toMatchObject({ ok: false, error: { code: "BAD_SCRIPT", message: expect.stringMatching(/boom/) } });
+  });
 });
 
 describe("saved scripts", () => {

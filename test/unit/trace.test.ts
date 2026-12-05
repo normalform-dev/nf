@@ -45,11 +45,12 @@ describe("the trace comment", () => {
     const text = "SELECT 1 AS n FROM";
     expect(untagError({ message: `syntax error at or near "FROM\n${c}"` }, text, ID, "q2")).toEqual({ message: 'syntax error at or near "FROM"' });
     expect(untagError({ message: `near "${c}": syntax error` }, text, ID, "q2")).toEqual({ message: 'near "": syntax error' });
-    // A position before the comment stays; one past it moves back by its length; one inside it is where it was inserted.
+    // A position past the comment moves back by its length. Any other stays: an adapter that prefixes the statement, as
+    // EXPLAIN does, reports places before the comment that can be greater than the text's own length.
     expect(untagError({ message: "m", position: 8 }, text, ID, "q2").position).toBe(8);
     expect(untagError({ message: "m", position: 19 + L }, text, ID, "q2").position).toBe(19);
     expect(untagError({ message: "m", position: 19 + L }, `${text};`, ID, "q2").position).toBe(19);
-    expect(untagError({ message: "m", position: 25 }, text, ID, "q2").position).toBe(19);
+    expect(untagError({ message: "m", position: 25 }, text, ID, "q2").position).toBe(25);
     // Positions count code points: an emoji before the comment is one.
     expect(untagError({ message: "m", position: 5 + L }, "\u{1F600}abc", ID, "q2").position).toBe(5);
   });
@@ -134,7 +135,7 @@ describe("a failing statement with trace tags", () => {
       expect(errors(off).map((e) => e?.code ?? null)).toEqual(["OTHER", null, "SYNTAX", "UNKNOWN_COLUMN"]);
       expect(errors(on)[0]!.message).toMatch(/unrecognized token/);
       expect(errors(on)).toEqual(errors(off));
-      expect(JSON.stringify(on.envelope)).not.toContain("nf_run=");
+      expect(JSON.stringify(on.envelope)).not.toMatch(/nf_run=|nf_ref=/);
     } finally {
       shop.close();
     }

@@ -75,20 +75,50 @@ describe("trace tags", () => {
   it("leave the evidence of statements the engine rejects as it is without tags", async () => {
     const script = `export const meta = { name: "rejected", description: "statements PostgreSQL refuses" };
 export default async function () {
+  const statements = [
+    () => sql\`SELECT 'x AS n\`, () => sql\`SELECT 1 AS n /* open\`, () => sql\`SELECT $$x AS n\`,
+    () => sql\`SELECT 1 AS n FROM\`, () => sql\`SELECT 1 AS n FROM;\`, () => sql\`SELECT 1 AS n FROM  ;  \\n\`,
+    () => sql\`
+      SELECT 1 AS n
+      FROM
+    \`,
+    () => sql\`SELECT nope FROM regions\`,
+    () => sql\`SELECT nope FROM regions\`.describe(), () => sql\`SELECT 1 AS n FROM\`.describe(),
+    () => sql\`SELECT nope FROM regions\`.explain(), () => sql\`SELECT 1 AS n FROM\`.explain(),
+  ];
   const out = [];
-  for (const q of [sql\`SELECT 'x AS n\`, sql\`SELECT 1 AS n /* open\`, sql\`SELECT $$x AS n\`, sql\`SELECT 1 AS n FROM\`, sql\`SELECT 1 AS n FROM;\`, sql\`SELECT nope FROM regions\`]) {
-    try { await q; } catch (e) { out.push(e.code); }
+  for (const q of statements) {
+    try { await q(); out.push(null); } catch (e) { out.push(e.code); }
   }
   return out;
 }`;
-    const off = await go(script);
-    const on = await go(script, { traceTags: true });
-    expect(off.envelope.ok, JSON.stringify(off.envelope.error)).toBe(true);
-    expect(off.envelope.result).toEqual(["SYNTAX", "SYNTAX", "SYNTAX", "SYNTAX", "SYNTAX", "UNKNOWN_COLUMN"]);
-    expect(on.envelope.result).toEqual(off.envelope.result);
-    expect(off.envelope.evidence[0]!.error!.message).toMatch(/unterminated quoted string/);
+    // The estimate's EXPLAIN runs before each sql call, so a failing statement fails there first; the second pair of
+    // runs sends the statements themselves.
+    for (const budget of [{ estimatedRows: 1_000_000 }, {}]) {
+      const off = await go(script, { budget });
+      const on = await go(script, { budget, traceTags: true });
+      expect(off.envelope.ok, JSON.stringify(off.envelope.error)).toBe(true);
+      expect(off.envelope.result).toEqual([...Array(7).fill("SYNTAX"), "UNKNOWN_COLUMN", "UNKNOWN_COLUMN", "SYNTAX", "UNKNOWN_COLUMN", "SYNTAX"]);
+      expect(on.envelope.result).toEqual(off.envelope.result);
+      expect(off.envelope.evidence[0]!.error!.message).toMatch(/unterminated quoted string/);
+      expect(on.envelope.evidence.map((e) => e.error)).toEqual(off.envelope.evidence.map((e) => e.error));
+      expect(JSON.stringify(on.envelope)).not.toMatch(/nf_run=|nf_ref=/);
+    }
+  });
+
+  it("leave the evidence of a write the engine rejects as it is without tags", async () => {
+    const script = `export const meta = { name: "rejected-write", description: "a write PostgreSQL refuses" };
+export default async function () {
+  try { await propose(sql\`UPDATE orders SET nope = 1 WHERE id = 7\`); } catch (e) { return e.code; }
+}`;
+    const write = (traceTags: boolean) =>
+      run({ script, mode: "propose", sources: { shop: { connect: () => connectPostgres(shop) } }, runsDir: null, progress: () => {}, traceTags });
+    const off = await write(false);
+    const on = await write(true);
+    expect(off.envelope.result).toBe("UNKNOWN_COLUMN");
+    expect(on.envelope.result).toBe("UNKNOWN_COLUMN");
     expect(on.envelope.evidence.map((e) => e.error)).toEqual(off.envelope.evidence.map((e) => e.error));
-    expect(JSON.stringify(on.envelope)).not.toContain("nf_run=");
+    expect(JSON.stringify(on.envelope)).not.toMatch(/nf_run=|nf_ref=/);
   });
 
   it("keep a statement with a trailing semicolon and a trailing line comment one valid statement", async () => {
