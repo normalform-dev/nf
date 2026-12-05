@@ -1,7 +1,8 @@
 // nf.yaml: the sources a run may use. Values may name environment variables as ${NAME} or
 // ${NAME:-default}, so that a password never has to be written into the file.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
@@ -71,13 +72,63 @@ function interpolate(v: unknown, path: string): unknown {
   return v;
 }
 
+/** A folder's real path, or the path as given when it does not exist. */
+function real(dir: string): string {
+  try {
+    return realpathSync(dir);
+  } catch {
+    return resolve(dir);
+  }
+}
+
+/** The real path of the home folder, or undefined when there is none, as for a user with no passwd entry and no HOME. */
+function realHome(): string | undefined {
+  try {
+    return real(homedir());
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The nearest nf.yaml or nf.yml, from the current folder up to and including the repository root: the nearest
+ * folder that holds .git, a folder or, in a worktree or submodule, a file. Outside a repository only the current
+ * folder is read. The home folder is skipped unless the walk starts there, so that ~/nf.yaml never acts as a
+ * user-level file. Folders are compared by real path, because the current folder is always a real path and HOME
+ * may name the home folder through a symbolic link.
+ */
+export function discoverConfig(): string | undefined {
+  const start = real(process.cwd());
+  const home = realHome();
+  let root: string | undefined;
+  for (let dir = start; ; dir = dirname(dir)) {
+    if (existsSync(join(dir, ".git"))) {
+      root = dir;
+      break;
+    }
+    if (dirname(dir) === dir) break;
+  }
+  for (let dir = start; ; dir = dirname(dir)) {
+    if (dir === start || dir !== home)
+      for (const name of ["nf.yaml", "nf.yml"]) {
+        const file = join(dir, name);
+        if (existsSync(file)) return file;
+      }
+    if (root === undefined || dir === root || dirname(dir) === dir) return undefined;
+  }
+}
+
 export function findConfig(explicit?: string): string {
-  // A file named by --config or NF_CONFIG is the only candidate: falling back to ./nf.yaml when it is missing
-  // would run against sources the caller did not choose.
+  // A file named by --config or NF_CONFIG is the only candidate: falling back to a discovered nf.yaml when it is
+  // missing would run against sources the caller did not choose.
   const chosen = explicit || process.env.NF_CONFIG;
-  const candidates = chosen ? [chosen] : ["nf.yaml", "nf.yml"];
-  for (const c of candidates) if (existsSync(c)) return resolve(c);
-  throw new UsageError(chosen ? `config ${chosen} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG");
+  if (chosen) {
+    if (existsSync(chosen)) return resolve(chosen);
+    throw new UsageError(`config ${chosen} not found`, "NO_CONFIG");
+  }
+  const found = discoverConfig();
+  if (found) return found;
+  throw new UsageError("no nf.yaml or nf.yml in this folder or its parents up to the repository root: pass --config, or set NF_CONFIG", "NO_CONFIG");
 }
 
 /**
@@ -101,7 +152,7 @@ function withToolbox(cfg: Config, files: string[]): Config {
  */
 export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = {}): Config {
   const toolsFiles = (opts.toolsFiles ?? []).map((f) => resolve(f));
-  if (toolsFiles.length && !explicit && !process.env.NF_CONFIG && !existsSync("nf.yaml") && !existsSync("nf.yml")) {
+  if (toolsFiles.length && !explicit && !process.env.NF_CONFIG && !discoverConfig()) {
     const cfg = withToolbox({ path: toolsFiles[0]!, sources: Object.create(null) as Record<string, SourceConfig> }, toolsFiles);
     if (!Object.keys(cfg.sources).length) throw new UsageError(`${toolsFiles.join(", ")}: no sources`, "BAD_CONFIG");
     return cfg;

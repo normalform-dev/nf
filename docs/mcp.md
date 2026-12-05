@@ -21,7 +21,7 @@ It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client.
 
 ## Add it to the client
 
-Each client starts the server as a command with arguments. Use absolute paths, because the client does not start it in your project's folder.
+Each client starts the server as a command with arguments. Use absolute paths, because the client does not start it in your project's folder, so `nf` cannot find your `nf.yaml` by searching up from the folder it starts in.
 
 In Claude Code, add it with `claude mcp add`, giving each environment variable with `-e`:
 
