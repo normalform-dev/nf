@@ -196,6 +196,8 @@ const NF_BUDGET = { rows: 1_000_000_000, resultBytes: Number.MAX_SAFE_INTEGER };
 const NF_STATEMENTS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply"]);
 /** The name of the run's workspace among the sources of evidence entries. */
 const WORKSPACE = "local";
+/** The catalog entries that send no statement of their own, by the start of their statement. */
+const UNSENT_CATALOG = ["catalog.search(", "catalog.profile("];
 
 /**
  * Count an nf envelope's database calls into stats. The bridge records an evidence entry for every call
@@ -206,7 +208,6 @@ const WORKSPACE = "local";
  * catalog.profile adds for the profile as a whole: it sends nothing itself, and each statement it sends for a column
  * has an sql entry of its own, which counts.
  */
-const UNSENT_CATALOG = ["catalog.search(", "catalog.profile("];
 export function countEvidence(stats, envelope) {
   for (const e of envelope.evidence) {
     if (!NF_STATEMENTS.has(e.kind) || e.source === WORKSPACE) continue;
