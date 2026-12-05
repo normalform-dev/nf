@@ -1,7 +1,8 @@
 // nf.yaml: the sources a run may use. Values may name environment variables as ${NAME} or
 // ${NAME:-default}, so that a password never has to be written into the file.
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { parse } from "yaml";
 import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
@@ -71,14 +72,93 @@ function interpolate(v: unknown, path: string): unknown {
   return v;
 }
 
-export function findConfig(explicit?: string): string {
-  // A file named by --config or NF_CONFIG is the only candidate: falling back to ./nf.yaml when it is missing
-  // would run against sources the caller did not choose.
-  const chosen = explicit || process.env.NF_CONFIG;
-  const candidates = chosen ? [chosen] : ["nf.yaml", "nf.yml"];
-  for (const c of candidates) if (existsSync(c)) return resolve(c);
-  throw new UsageError(chosen ? `config ${chosen} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG");
+/**
+ * A folder's real path, or the path as given when it does not exist. The native call also returns the letter case
+ * stored on disk, so that on a case-insensitive file system a HOME spelled in another case still names the home folder.
+ */
+function real(dir: string): string {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return resolve(dir);
+  }
 }
+
+/** The real path of the home folder, or undefined when there is none, as for a user with no passwd entry and no HOME. */
+function realHome(): string | undefined {
+  try {
+    return real(homedir());
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The nearest nf.yaml or nf.yml, from the current folder up to and including the repository root: the nearest
+ * folder that holds .git, a folder or, in a worktree or submodule, a file. Outside a repository only the current
+ * folder is read. The home folder is skipped unless the walk starts there, so that ~/nf.yaml never acts as a
+ * user-level file, and the search for .git stops below it, because a repository in the home folder holds dotfiles,
+ * not a project: a folder under the home folder that is in no repository of its own reads only itself. Folders are
+ * compared by real path, because the current folder is always a real path and HOME may name the home folder
+ * through a symbolic link. With walk false, only the current folder is read, as nf mcp does.
+ */
+export function discoverConfig(opts: { walk?: boolean } = {}): string | undefined {
+  // process.cwd() throws when the current folder was removed or cannot be read; then there is nothing to find,
+  // and nf runs still falls back to its default runs folder.
+  let cwd: string;
+  try {
+    cwd = process.cwd();
+  } catch {
+    return undefined;
+  }
+  const start = real(cwd);
+  const home = realHome();
+  let root: string | undefined;
+  for (let dir = start; opts.walk !== false; dir = dirname(dir)) {
+    if (dir === home && dir !== start) break;
+    if (existsSync(join(dir, ".git"))) {
+      root = dir;
+      break;
+    }
+    if (dirname(dir) === dir) break;
+  }
+  for (let dir = start; ; dir = dirname(dir)) {
+    if (dir === start || dir !== home)
+      for (const name of ["nf.yaml", "nf.yml"]) {
+        const file = join(dir, name);
+        if (existsSync(file)) return file;
+      }
+    if (root === undefined || dir === root || dirname(dir) === dir) return undefined;
+  }
+}
+
+export function findConfig(explicit?: string, opts: { walk?: boolean } = {}): string {
+  // A file named by --config or NF_CONFIG is the only candidate: falling back to a discovered nf.yaml when it is
+  // missing would run against sources the caller did not choose.
+  const chosen = explicit || process.env.NF_CONFIG;
+  if (chosen) {
+    if (existsSync(chosen)) return resolve(chosen);
+    throw new UsageError(`config ${chosen} not found`, "NO_CONFIG");
+  }
+  const found = discoverConfig(opts);
+  if (found) return found;
+  if (opts.walk === false) throw new UsageError("no nf.yaml or nf.yml in this folder: pass --config, or set NF_CONFIG", "NO_CONFIG", NO_CONFIG_NEXT);
+  throw new UsageError("no nf.yaml or nf.yml in this folder or its parents up to the repository root: pass --config, or set NF_CONFIG", "NO_CONFIG", NO_CONFIG_NEXT);
+}
+
+/** The advice of NO_CONFIG when no file was named: where nf looks, and a minimal nf.yaml for one PostgreSQL source. */
+const NO_CONFIG_NEXT = [
+  "Stop and tell the person what the message says: nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root. The search for the root stops below the home folder, so outside a repository, and under the home folder outside a repository of its own, nf reads only the current folder, and it reads the home folder only when it starts there. nf mcp reads nf.yaml or nf.yml only in the folder it starts in.",
+  "A minimal nf.yaml for one PostgreSQL source, whose reading user's password is in the variable NF_READER_PASSWORD, reads:",
+  "sources:",
+  "  shop:",
+  "    type: postgres",
+  "    host: 127.0.0.1",
+  "    port: 5432",
+  "    database: shop",
+  "    user: nf_reader",
+  "    password: ${NF_READER_PASSWORD}",
+].join("\n");
 
 /**
  * Read the Toolbox files and add their sources to the config. A Toolbox source may not take the name of a source
@@ -98,15 +178,18 @@ function withToolbox(cfg: Config, files: string[]): Config {
 /**
  * Read nf.yaml, and the MCP Toolbox files that its toolbox: list and `toolsFiles` (--tools-file) name. With
  * toolsFiles and no nf.yaml to be found, the Toolbox files are the whole configuration, as they are for Toolbox.
+ * With walk false, nf.yaml is looked for in the current folder only, as nf mcp does: an MCP client chooses the
+ * folder the server starts in, so a server must not change its sources with that folder's parents.
  */
-export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = {}): Config {
+export function loadConfig(explicit?: string, opts: { toolsFiles?: string[]; walk?: boolean } = {}): Config {
   const toolsFiles = (opts.toolsFiles ?? []).map((f) => resolve(f));
-  if (toolsFiles.length && !explicit && !process.env.NF_CONFIG && !existsSync("nf.yaml") && !existsSync("nf.yml")) {
+  const walk = { walk: opts.walk };
+  if (toolsFiles.length && !explicit && !process.env.NF_CONFIG && !discoverConfig(walk)) {
     const cfg = withToolbox({ path: toolsFiles[0]!, sources: Object.create(null) as Record<string, SourceConfig> }, toolsFiles);
     if (!Object.keys(cfg.sources).length) throw new UsageError(`${toolsFiles.join(", ")}: no sources`, "BAD_CONFIG");
     return cfg;
   }
-  const path = findConfig(explicit);
+  const path = findConfig(explicit, walk);
   let doc: unknown;
   try {
     doc = parse(readFileSync(path, "utf8"));

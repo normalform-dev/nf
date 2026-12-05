@@ -1,0 +1,3 @@
+{
+  "cause": "local.sql sends CREATE TABLE, and the workspace runs only a single SELECT."
+}

@@ -17,11 +17,11 @@ The server talks to the client over its standard input and output, so you do not
 node dist/src/cli/main.js mcp --config examples/nf.yaml
 ```
 
-It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client. Press Ctrl-D to stop it. If the configuration has a problem, it prints the error on stderr instead, such as `nf mcp: NO_CONFIG: config examples/nf.yaml not found`, and exits with the exit code of that error.
+It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client. Press Ctrl-D to stop it. If the configuration has a problem, it prints the error on stderr instead, such as `nf mcp: NO_CONFIG: config examples/nf.yaml not found`, followed by a line that starts with `nf mcp: next:` and says what to do, and exits with the exit code of that error.
 
 ## Add it to the client
 
-Each client starts the server as a command with arguments. Use absolute paths, because the client does not start it in your project's folder.
+Each client starts the server as a command with arguments. Pass `--config` with the absolute path of your `nf.yaml`, and use absolute paths elsewhere too, because the client does not start the server in your project's folder. Without `--config` or `NF_CONFIG`, `nf mcp` reads `nf.yaml` only in the folder the client starts it in and never searches that folder's parents, as the other commands do, so that the server's sources do not change with the client's working folder.
 
 In Claude Code, add it with `claude mcp add`, giving each environment variable with `-e`:
 
@@ -45,11 +45,11 @@ In Claude Desktop, and in a project's `.mcp.json` for Claude Code, add an entry 
 
 Restart Claude Desktop after you change its configuration. Other MCP clients that can start a server on stdio take the same command, arguments and environment.
 
-For a Toolbox file without an `nf.yaml`, pass `--tools-file /path/to/tools.yaml` in place of `--config`. To offer only one of its toolsets, add `--toolset <name>`.
+For a Toolbox file without an `nf.yaml`, pass `--tools-file /path/to/tools.yaml` in place of `--config`, and the server serves the Toolbox file's sources alone. To offer only one of its toolsets, add `--toolset <name>`.
 
 ## Ask a question
 
-Ask the agent a question about your data, such as "What was the revenue of each region in 2025?". A typical agent calls `search` with a word from the question to find the tables, `describe` to read their row types, and then `run` with a script like [examples/scripts/revenue.ts](../examples/scripts/revenue.ts). The result of `run` is the envelope, whose `result` holds the answer and whose `evidence` lists each statement the script sent.
+Ask the agent a question about your data, such as "What was the revenue of each region in 2025?". The server's instructions tell the agent to call `guide` first, which returns your sources, what each engine supports and every global a script can use. A typical agent then calls `search` with a word from the question to find the tables, `describe` to read their row types, and `run` with a script like [examples/scripts/revenue.ts](../examples/scripts/revenue.ts). The result of `run` is the envelope, whose `result` holds the answer and whose `evidence` lists each statement the script sent.
 
 Every call is one run with its own run folder, so `nf runs` lists the calls the agent made, and `nf runs show <run id>` prints any of their envelopes. The server keeps run folders where `nf run` keeps them, in `runsDir` of `nf.yaml`, `$NF_RUNS_DIR` or `--runs-dir`, or keeps none with `--no-journal`. Each run has the budgets that `nf.yaml` sets, lowered by `--budget` as for `nf run`. The run of `describe` without a statement reads the whole catalog one table at a time, so it keeps only the `seconds` budget and has no limit on statements, rows or result size, as [the reference](reference.md#the-mcp-server) explains.
 
@@ -57,6 +57,7 @@ Every call is one run with its own run folder, so `nf runs` lists the calls the 
 
 | Tool | Arguments | What it returns |
 |---|---|---|
+| `guide` | An optional `topic` | The same Markdown that [`nf guide`](reference.md#nf-guide) prints for this server's sources: how to write and run a script, each source with what its engine supports and the SQL of the portable fragments there, what this server allows, every script global and the error codes with what to do next. A topic, such as `local`, `catalog.profile`, `BUDGET_EXCEEDED` or `example revenue`, returns that part in full |
 | `search` | `text` | The tables and columns in the default schema of every source whose names hold the text, the accepted [field notes](reference.md#field-notes) whose text holds it, and the named tools and saved scripts whose name or description holds it. The text is matched whole and in any case, so give one word or part of a name, such as `region`, which finds `customers.region_id`, rather than a phrase. Each table, column or note is a row `{ source, kind, schema, table, column, text }`, where `kind` is `table`, `column` or `note`, and `search` returns at most 50 of them, tables first |
 | `describe` | `source`, `tables` or `statement`, all optional | Without a statement, the TypeScript row type of each table in the source's default schema, or of the tables named there, as `nf types` writes them to `tables.d.ts`. With a statement, the columns it would return, from the engine's own parser, without running it |
 | `run` | `script`, and optional `args`, `mode` and `source` | The envelope of the run, as `nf run` prints it. The tool result is marked as an error when the run's exit code is not 0 |
@@ -67,7 +68,13 @@ Every call is one run with its own run folder, so `nf runs` lists the calls the 
 
 The default source of `run` and `describe` is the first source of the configuration, and `source` picks another. A script whose `meta` sets `sources: "many"` also gets every other source, through `source(name)`.
 
-The server reads the saved scripts and named tools when it starts, so restart the client's server after you save a script. A saved script or named tool named `search`, `describe` or `run`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`, because a client calls a tool by its name: rename the file, or leave the named tool out with `--toolset`.
+The server reads the saved scripts and named tools when it starts, so restart the client's server after you save a script. A saved script or named tool named `search`, `describe`, `run` or `guide`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`, because a client calls a tool by its name: rename the file, or leave the named tool out with `--toolset`.
+
+## What the server tells the agent
+
+The server sends MCP instructions, which most clients give their model before the first call. In at most 2,000 characters they say to call `guide` first and never rely on a remembered API, to write one script per question and call `run`, to read `warnings` for a result cut at its row limit, to follow `error.next` but never work around a refusal or raise a budget to get past a limit, never to apply a change but to stop after `propose` and give the person the change's token, affected rows and sample, and to report the answer with the run id. A client that cannot install a skill, such as Claude Desktop, gets the skill's rules this way.
+
+The `run` tool's description holds the skeleton of a script and one line for each global, generated from `spec/script.d.ts`, so it never lists fewer globals than a script has. When the server refuses a call before any run starts, such as `apply`, an unknown source, an argument of the wrong type or an unknown tool, the tool result is marked as an error and its text is JSON of the shape `{ "error": { "code", "message", "next", "see" } }`, where `next` says what to do and `see` names the `guide` topic that explains the code. A tool that fails inside nf itself, such as a saved script that can no longer be read, is refused the same way with the code `INTERNAL`, and its `next` asks the agent to tell the person the tool's name and the message.
 
 ## Tools that act for a signed-in user
 

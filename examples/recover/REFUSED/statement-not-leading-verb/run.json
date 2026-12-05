@@ -1,0 +1,4 @@
+{
+  "cause": "propose() takes a statement that starts with INSERT, UPDATE or DELETE and its table, and this one starts with a WITH clause.",
+  "mode": "propose"
+}

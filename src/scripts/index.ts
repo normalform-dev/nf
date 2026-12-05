@@ -5,7 +5,8 @@
 // with inputSchema as the tool's input schema.
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
-import { UsageError } from "../runtime/errors.js";
+import { SignOnError, StopError, UsageError } from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
 import { readMeta, run, type RunOptions, type RunOutcome } from "../runtime/run.js";
 
 /** The types a @param line may name, and the JSON Schema type each stands for. They are the types of a Toolbox parameter, and object. */
@@ -102,11 +103,16 @@ export async function readSavedScript(configPath: string, name: string): Promise
   return { ...script, description: script.description || meta.description, inputSchema: argsSchema ?? meta.args ?? { type: "object", properties: {} } };
 }
 
+/** The advice for a saved script that fails to be read for a reason that is not one of nf's own errors. */
+const UNREADABLE_NEXT = "nf could not read the script for a reason that is not in its text, so tell the person its path and the message.";
+
 /**
  * The saved scripts beside the nf.yaml at configPath, by name. A script that cannot be read, such as one with a bad
- * @param line or bad meta, is listed with its error instead of stopping the list.
+ * @param line or bad meta, is listed with its error, with next and see, instead of stopping the list. Only nf's own
+ * errors keep their code; anything else, such as a file that cannot be opened (EACCES), is listed as INTERNAL, so
+ * that every code a caller sees is in the reference.
  */
-export async function listSavedScripts(configPath: string): Promise<(SavedScript | { name: string; path: string; error: { code: string; message: string } })[]> {
+export async function listSavedScripts(configPath: string): Promise<(SavedScript | { name: string; path: string; error: { code: string; message: string; next: string; see: string } })[]> {
   const dir = scriptsDir(configPath);
   if (!existsSync(dir)) return [];
   const names = readdirSync(dir).filter((f) => f.endsWith(".ts") && !f.endsWith(".d.ts") && NAME.test(f.slice(0, -3))).map((f) => f.slice(0, -3)).sort();
@@ -115,7 +121,9 @@ export async function listSavedScripts(configPath: string): Promise<(SavedScript
     try {
       out.push(await readSavedScript(configPath, name));
     } catch (e) {
-      out.push({ name, path: join(dir, `${name}.ts`), error: { code: (e as { code?: string }).code ?? "INTERNAL", message: (e as Error).message } });
+      const own = e instanceof UsageError || e instanceof StopError || e instanceof SignOnError;
+      const code = own ? e.code : "INTERNAL";
+      out.push({ name, path: join(dir, `${name}.ts`), error: { code, message: (e as Error).message, ...hintOf(code, own ? e.next : UNREADABLE_NEXT) } });
     }
   }
   return out;

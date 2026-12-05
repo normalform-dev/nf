@@ -1,4 +1,4 @@
-# Sources through the mapepire adapter, which runs the Mapepire server from normalform-dev/mapepire-jdbc as a
+# Sources through the mapepire adapter, which runs the Mapepire server from normalform-dev/nf-jdbc-bridge as a
 # child process and reaches the database through its JDBC driver. Build the server and fetch the drivers first:
 #   scripts/build-mapepire.sh
 # Paths are relative to this file. Each value can come from the environment as ${NAME} or ${NAME:-default}.

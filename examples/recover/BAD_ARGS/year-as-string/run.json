@@ -1,0 +1,11 @@
+{
+  "cause": "The run passes the year as a string, and meta.args says it is an integer.",
+  "args": {
+    "year": "2025"
+  },
+  "fixed": {
+    "args": {
+      "year": 2025
+    }
+  }
+}

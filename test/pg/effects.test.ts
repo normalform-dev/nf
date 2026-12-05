@@ -4,6 +4,8 @@
 // adapter finds them at sign-on (src/adapters/postgres/effects.ts), and observe mode refuses them before they
 // are sent. The functions are never run, so the dblink extension is not needed. The claims eval in eval/claims
 // runs the same objects against a server with dblink and checks the database with a wire witness.
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -22,6 +24,15 @@ const KEY = 424301;
 const go = (body: string, mode: "observe" | "propose" = "observe") =>
   run({ script: META + body, sources: { shop: { connect: () => connectPostgres(shop) } }, runsDir: null, progress: () => {}, mode });
 const audited = async () => (await admin.query("SELECT count(*)::int AS n FROM nf_effects.audit")).rows[0].n as number;
+/**
+ * The advice for these refusals: nf refuses the object in every mode, propose included, so the advice is to stop and
+ * tell the person. It must not send the agent to --mode propose, which a run in propose mode has already done.
+ */
+const expectStopAdvice = (next: string | undefined, label?: string) => {
+  expect(next, label).toMatch(/^Stop and tell the person/);
+  expect(next, label).toMatch(/every mode, propose included/);
+  expect(next, label).not.toMatch(/--mode propose/);
+};
 const locks = async () => (await admin.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1", [KEY])).rows[0].n as number;
 
 beforeAll(async () => {
@@ -79,6 +90,7 @@ describe("functions and views that act outside the read-only transaction", () =>
     expect(exit).not.toBe(EXIT.ok);
     expect(envelope.error).toMatchObject({ code: "READ_ONLY" });
     expect(envelope.error!.message).toMatch(/region_lock/);
+    expectStopAdvice(envelope.error!.next);
     expect(await locks()).toBe(0);
   });
 
@@ -95,12 +107,47 @@ describe("functions and views that act outside the read-only transaction", () =>
     for (const body of [
       "export default async () => sql`SELECT nf_effects.log_visit('propose') AS r`",
       "export default async () => propose(sql`UPDATE regions SET name = name WHERE nf_effects.log_visit('proposed write') IS NOT NULL`)",
+      "export default async () => sql`SELECT count(*) AS n FROM nf_effects.region_lock`",
+      "export default async () => propose(sql`UPDATE regions SET name = name WHERE id IN (SELECT id FROM nf_effects.region_lock)`)",
     ]) {
       const { exit, envelope } = await go(body, "propose");
       expect(exit, body).not.toBe(EXIT.ok);
       expect(envelope.error, body).toMatchObject({ code: "READ_ONLY" });
+      expectStopAdvice(envelope.error!.next, body);
     }
     expect(await audited()).toBe(0);
+    expect(await locks()).toBe(0);
+  });
+
+  it("keeps the refusal's message and advice on a source with restricted columns, live and on replay", async () => {
+    // On such a source every view counts as exposed, and an engine's message on an exposed statement is withheld.
+    // The adapter's own refusal quotes only catalog names, so it is kept, and the replay reads it from the journal.
+    const dir = mkdtempSync(join(tmpdir(), "nf-effects-"));
+    const runsDir = join(dir, "runs");
+    const tokenKeyFile = join(dir, ".nf", "token.key");
+    const restricted = ["public.customers.name"];
+    const body = "export default async () => sql`SELECT id FROM nf_effects.region_lock`";
+    try {
+      const live = await run({ script: META + body, sources: { shop: { connect: () => connectPostgres(shop), restricted } }, runsDir, tokenKeyFile, progress: () => {} });
+      expect(live.envelope.error).toMatchObject({ code: "READ_ONLY" });
+      expect(live.envelope.error!.message).toMatch(/nf_effects\.region_lock is a view whose effect can outlive the transaction/);
+      expectStopAdvice(live.envelope.error!.next, "live");
+      const replay = await run({
+        script: META + body,
+        sources: { shop: { connect: () => Promise.reject(new Error("a replay connects to nothing")), restricted } },
+        runsDir,
+        tokenKeyFile,
+        replay: live.envelope.run.id,
+        progress: () => {},
+      });
+      expect(replay.envelope.error).toMatchObject({ code: "READ_ONLY", message: live.envelope.error!.message, next: live.envelope.error!.next });
+      // An engine's error on an exposed statement is still withheld.
+      const engine = await run({ script: META + "export default async () => sql`SELECT 1/0 AS n FROM nf_effects.region_names`", sources: { shop: { connect: () => connectPostgres(shop), restricted } }, runsDir: null, tokenKeyFile, progress: () => {} });
+      expect(engine.envelope.error!.message).toMatch(/the engine's message is withheld/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(await locks()).toBe(0);
   });
 
   it("still runs a pure function and a plain view", async () => {
