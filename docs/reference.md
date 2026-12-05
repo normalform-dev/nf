@@ -216,7 +216,7 @@ Before it sends anything that could write, the suite reads the database to check
 | `connector` | For a `type: module` source, the connector's `package` and `version`, both `null` for a connector named by a path; `null` for a PostgreSQL source |
 | `engine`, `version`, `contract` | From the card |
 | `declared` | The level the card states |
-| `tested` | The highest level whose cases ran, which is the declared level |
+| `tested` | The highest level the suite tested, which is the declared level. Its cases can still be skipped, as the level 3 cases are after a level 1 failure |
 | `reached` | The highest level at which every case that ran passed, together with every level below it, or 0 when a level 1 case failed |
 | `ok` | `true` when `reached` equals `declared` |
 | `counts` | How many cases passed, failed and were skipped |

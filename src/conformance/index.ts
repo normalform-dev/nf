@@ -43,7 +43,7 @@ export interface ConformanceReport {
   contract: string;
   /** The level the card states. */
   declared: Level;
-  /** The highest level whose cases ran. */
+  /** The highest level tested: the option level, or the declared level. Its cases may still be skipped. */
   tested: Level;
   /** The highest level at which every case that ran passed, together with every level below it. 0 when a level 1 case failed. */
   reached: 0 | Level;
