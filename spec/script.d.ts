@@ -110,12 +110,50 @@ interface CatalogKey {
   schema: string; table: string; kind: "primary" | "foreign" | "unique"; name: string | null; columns: string[];
   references: { schema: string; table: string; columns: string[] } | null;
 }
+/** An accepted field note about a table, or about one of its columns when column is not null. */
+interface CatalogNote {
+  id: string; schema: string; table: string; column: string | null; text: string; accepted_by: string; accepted_at: string;
+}
 /** The same row shape on every engine. Each call is a statement in the evidence. */
 interface Catalog {
   schemas(): Query<CatalogSchema>;
   tables(schema?: string): Query<CatalogTable>;
   columns(table: string): Query<CatalogColumn>;
   keys(table: string): Query<CatalogKey>;
+  /**
+   * The accepted field notes about a table and its columns, the table's own first. A note that is proposed,
+   * rejected or stale is never returned, and a table the catalog does not know has none.
+   */
+  notes(table: string): Query<CatalogNote>;
+}
+
+/** What a script passes to notes.propose. */
+interface NoteProposal {
+  /** The table the note is about, named as catalog.columns takes it. */
+  table: string;
+  /** The column, when the note is about one column of the table. */
+  column?: string;
+  /** What the note says, in plain words for the next agent, in at most 2000 characters. */
+  text: string;
+  /**
+   * Refs of this run's evidence entries on the same source whose results support the note, such as ["q2", "q3"].
+   * Each call must have returned its result before the proposal: a call that failed, or that the script has not
+   * awaited, supports nothing.
+   */
+  evidence: string[];
+}
+/**
+ * The field notes of a source. A proposed note is written to the notes folder beside nf.yaml when the run
+ * returns, with status proposed, and later runs see it through catalog.notes only after a person accepts it.
+ */
+interface Notes {
+  /**
+   * Propose a note. Every mode allows it, because a note changes nothing until a person accepts it. The run ends
+   * with BAD_ARGS when a ref is not an evidence entry of this run, ran on another source, failed or has not
+   * finished, when the table, the column or the text is missing or unknown, or when the text is longer than 2000
+   * characters. Returns the note's id, which the envelope's notes also list.
+   */
+  propose(note: NoteProposal): Promise<{ id: string }>;
 }
 
 /** What a database says about itself, as data. */
@@ -140,6 +178,7 @@ interface Source {
   readonly card: DialectCard;
   readonly sql: SqlTag;
   readonly catalog: Catalog;
+  readonly notes: Notes;
 }
 
 /** A write that ran in a transaction and was rolled back. */
@@ -206,6 +245,7 @@ type Stage<Prev, Item, Out> = (prev: Prev, item: Item, index: number) => Promise
 // The default source
 declare const sql: SqlTag;
 declare const catalog: Catalog;
+declare const notes: Notes;
 // Other sources
 declare function source(name: string): Source;
 declare const sources: readonly Source[];

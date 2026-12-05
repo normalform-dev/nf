@@ -42,6 +42,8 @@ export interface Config {
   sources: Record<string, SourceConfig>;
   /** Where run folders are kept, relative to the config file. */
   runsDir?: string;
+  /** The field notes folder: notes: in nf.yaml, relative to the config file, or notes/ beside it. loadConfig always sets it. */
+  notesDir?: string;
   budget?: Record<string, number>;
   /** Add a trace comment to each statement a run sends, as --sql-commenter does. */
   traceTags?: boolean;
@@ -112,7 +114,7 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = 
     throw new UsageError(`${path}: ${(e as Error).message}`, "BAD_CONFIG");
   }
   if (!doc || typeof doc !== "object" || (!("sources" in doc) && !("toolbox" in doc))) throw new UsageError(`${path}: needs a sources: map or a toolbox: list`, "BAD_CONFIG");
-  const raw = doc as { sources?: Record<string, Record<string, unknown>>; runsDir?: string; budget?: Record<string, number>; toolbox?: unknown };
+  const raw = doc as { sources?: Record<string, Record<string, unknown>>; runsDir?: string; notes?: unknown; budget?: Record<string, number>; toolbox?: unknown };
   if (raw.sources !== undefined && (!raw.sources || typeof raw.sources !== "object" || Array.isArray(raw.sources))) throw new UsageError(`${path}: sources must be a map`, "BAD_CONFIG");
   // toolbox: one path or a list of paths, relative to nf.yaml.
   const listed = typeof raw.toolbox === "string" ? [raw.toolbox] : raw.toolbox ?? [];
@@ -149,6 +151,8 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = 
   }
   const cfg = withToolbox({ path, sources }, [...(listed as string[]).map((f) => resolve(dirname(path), f)), ...toolsFiles]);
   if (!Object.keys(sources).length) throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
+  if (raw.notes !== undefined && (typeof raw.notes !== "string" || !raw.notes.trim()))
+    throw new UsageError(`${path}: notes is the field notes folder, as a path relative to this file`, "BAD_CONFIG");
   if (raw.budget !== undefined) {
     if (!raw.budget || typeof raw.budget !== "object" || Array.isArray(raw.budget)) throw new UsageError(`${path}: budget must be a map`, "BAD_CONFIG");
     for (const [k, v] of Object.entries(raw.budget)) {
@@ -161,6 +165,7 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = 
   return {
     ...cfg,
     ...(raw.runsDir ? { runsDir: resolve(dirname(path), raw.runsDir) } : {}),
+    notesDir: resolve(dirname(path), (raw.notes as string | undefined) ?? "notes"),
     ...(raw.budget ? { budget: raw.budget } : {}),
     ...(traceTags ? { traceTags } : {}),
   };

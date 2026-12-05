@@ -3,4 +3,4 @@ import { copyFileSync, mkdirSync } from "node:fs";
 mkdirSync("dist/src/runtime", { recursive: true });
 mkdirSync("dist/spec", { recursive: true });
 copyFileSync("src/runtime/prelude.js", "dist/src/runtime/prelude.js");
-for (const f of ["script.d.ts", "adapter.d.ts", "envelope.schema.json", "card.schema.json"]) copyFileSync(`spec/${f}`, `dist/spec/${f}`);
+for (const f of ["script.d.ts", "adapter.d.ts", "envelope.schema.json", "card.schema.json", "note.schema.json"]) copyFileSync(`spec/${f}`, `dist/spec/${f}`);

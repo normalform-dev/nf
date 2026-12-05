@@ -15,6 +15,7 @@ This page explains what keeps a Normal Form run from changing a database, what i
 | The sandbox | The script runs in QuickJS with no network, no file system, no clock and no randomness, within 64 MB of memory, a 64 KB stack (roughly 340 nested calls of a simple function), and 2 seconds of CPU between calls. The script can read the total of its time budget but not the time spent, which would be a clock |
 | Budgets | Limits on statements, rows, time, estimated rows, result size and saved bytes stop a runaway script |
 | The workspace | `local` is an in-memory DuckDB that holds only the tables the run loaded. It cannot read files, URLs or extensions, and it runs only a single `SELECT` per statement, in every mode. [The workspace](#the-workspace) below explains both |
+| Review of field notes | A note that a script proposes starts with the status `proposed`, and no later run sees it until a person accepts it with `nf notes accept`. An agent's note may be wrong, or may repeat instructions that a row of data planted, and an accepted note reaches every later run as a fact about the database, so a person checks it first. A note also stops being served once its table's columns change, because what it says may no longer hold. Because a script may propose notes in every mode, `observe` included, `nf` limits a note's text to 2000 characters, and each proposal counts one statement against the run's budget, so a looping script cannot fill the notes folder. The [reference](reference.md#field-notes) describes the rules |
 
 ## What it does not protect against
 

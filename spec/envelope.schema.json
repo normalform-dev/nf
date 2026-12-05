@@ -117,6 +117,11 @@
         }
       }
     },
+    "notes": {
+      "type": "array",
+      "description": "The ids of the field notes the run proposed with notes.propose that are in the notes folder: each was either written to notes/<source>/<id>.json with status proposed, or already existed there as a proposed, accepted or rejected note and was kept, which a warning names. A note that could not be written is not listed, and a warning names it. Present only when the run returned and at least one note is listed; a run that fails writes no notes.",
+      "items": { "type": "string", "pattern": "^note_[0-9a-f]{16}$" }
+    },
     "warnings": { "type": "array", "items": { "type": "string" } },
     "budget": {
       "type": "object",
