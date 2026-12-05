@@ -1027,6 +1027,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           }
           if (answer.truncated) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${answer.ref} had more rows than were left, and a workspace table never holds a cut result`);
           ({ rows, columns, ref: from } = answer);
+          // These rows never enter the sandbox, so no script can hold them: the host need not keep them.
+          returned.delete(answer.ref);
           // The rows of a query the journal answered on --resume were not charged by the call, so the load charges them.
           if (answer.cached) await charge(name, rows.length);
         } else {
