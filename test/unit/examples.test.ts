@@ -101,6 +101,54 @@ describe("the examples in examples/scripts", () => {
   });
 });
 
+describe("the comments of spec/script.d.ts", () => {
+  const path = join(root, "spec", "script.d.ts");
+  const source = text(path);
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.ES2022, true);
+  /** The doc comment just before a node, without its delimiters and leading stars, or null. */
+  const docOf = (node: ts.Node): string[] | null => {
+    const ranges = ts.getLeadingCommentRanges(source, node.pos) ?? [];
+    const last = ranges.at(-1);
+    if (!last || !source.slice(last.pos, last.end).startsWith("/**")) return null;
+    return source.slice(last.pos + 3, last.end - 2).split("\n").map((l) => l.replace(/^\s*\* ?/, "").trimEnd()).filter((l, i, a) => l || (i > 0 && i < a.length - 1));
+  };
+  const globals = file.statements.filter((s): s is ts.VariableStatement | ts.FunctionDeclaration => ts.isVariableStatement(s) || ts.isFunctionDeclaration(s));
+  const nameOf = (s: ts.VariableStatement | ts.FunctionDeclaration) =>
+    ts.isFunctionDeclaration(s) ? s.name!.text : s.declarationList.declarations[0]!.name.getText(file);
+  const exampleLines = scripts.map((f) => text(join(scriptsDir, f)).split("\n").map((l) => l.trim()));
+
+  it("give every global a doc comment with an @example of two to four lines, copied from an example", () => {
+    const seen = new Set<string>();
+    for (const g of globals) {
+      const name = nameOf(g);
+      // pipeline has three overloads; the first carries the comment.
+      if (seen.has(name)) continue;
+      seen.add(name);
+      const doc = docOf(g);
+      expect(doc, `${name} has a doc comment`).not.toBeNull();
+      const at = doc!.findIndex((l) => l.startsWith("@example"));
+      expect(at, `${name} has an @example`).toBeGreaterThanOrEqual(0);
+      const example = doc!.slice(at + 1).map((l) => l.trim());
+      expect(example.length, `${name}: the @example has two to four lines`).toBeGreaterThanOrEqual(2);
+      expect(example.length, `${name}: the @example has two to four lines`).toBeLessThanOrEqual(4);
+      const found = exampleLines.some((lines) => lines.some((_, i) => example.every((l, k) => lines[i + k] === l)));
+      expect(found, `${name}: the @example is a run of lines of a file in examples/scripts:\n${example.join("\n")}`).toBe(true);
+    }
+    expect(seen.size).toBe(16);
+  });
+
+  it("give every member of the globals' types and every ScriptMeta field a doc comment", () => {
+    const interfaces = ["ScriptMeta", "SqlTag", "Query", "Provenance", "Catalog", "Notes", "Source", "Workspace", "Meter", "SecondsMeter", "ToolCall"];
+    const missing: string[] = [];
+    for (const s of file.statements)
+      if (ts.isInterfaceDeclaration(s) && interfaces.includes(s.name.text))
+        for (const m of s.members) if (!docOf(m)) missing.push(`${s.name.text}.${m.name?.getText(file) ?? "(call)"}`);
+    const budget = globals.find((g) => nameOf(g) === "budget") as ts.VariableStatement;
+    for (const m of (budget.declarationList.declarations[0]!.type as ts.TypeLiteralNode).members) if (!docOf(m)) missing.push(`budget.${m.name!.getText(file)}`);
+    expect(missing).toEqual([]);
+  });
+});
+
 describe("the recovery pairs in examples/recover", () => {
   it("each hold fails.ts and fixed.ts with their header lines, and a run.json with its cause", () => {
     expect(pairs.length).toBeGreaterThan(0);
