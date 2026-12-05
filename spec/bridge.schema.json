@@ -202,6 +202,7 @@
       "properties": {
         "explain": {
           "type": "object",
+          "description": "The optimizer's estimate and plan. The prelude gives this object to the script as the value of q.explain().",
           "required": ["estimatedRows", "plan"],
           "additionalProperties": false,
           "properties": {
@@ -219,6 +220,7 @@
       "properties": {
         "change": {
           "type": "object",
+          "description": "The proposed change. The prelude gives this object to the script as the value of propose(q), and the script passes it to apply(change).",
           "required": ["token", "source", "verb", "table", "statement", "params", "affected", "sample", "approved"],
           "additionalProperties": false,
           "properties": {
@@ -252,6 +254,7 @@
       "properties": {
         "applied": {
           "type": "object",
+          "description": "The committed change. The prelude gives this object to the script as the value of apply(change).",
           "required": ["token", "affected", "committed"],
           "additionalProperties": false,
           "properties": {
@@ -282,6 +285,7 @@
       "properties": {
         "error": {
           "type": "object",
+          "description": "The error. The prelude copies its fields onto the error it throws, so the script can read code, ref and the rest.",
           "required": ["code", "message", "stop"],
           "additionalProperties": false,
           "properties": {
@@ -302,6 +306,7 @@
       "items": { "$ref": "#/$defs/part" }
     },
     "part": {
+      "description": "One part of a statement: a string of text, a value to bind, or a fragment. A fragment names its function in f and carries its arguments in args.",
       "oneOf": [
         { "type": "string", "description": "Text, as the script wrote it in the template." },
         {
@@ -317,7 +322,7 @@
           "required": ["f", "args"],
           "additionalProperties": false,
           "properties": {
-            "f": { "const": "id" },
+            "f": { "const": "id", "description": "The fragment: a name." },
             "args": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The names, such as [\"public\", \"orders\"]." }
           }
         },
@@ -327,8 +332,8 @@
           "required": ["f", "args"],
           "additionalProperties": false,
           "properties": {
-            "f": { "const": "limit" },
-            "args": { "type": "array", "prefixItems": [{ "type": "integer", "minimum": 0, "description": "The number of rows." }], "minItems": 1, "maxItems": 1 }
+            "f": { "const": "limit", "description": "The fragment: a row limit." },
+            "args": { "type": "array", "description": "One argument: the number of rows.", "prefixItems": [{ "type": "integer", "minimum": 0, "description": "The number of rows." }], "minItems": 1, "maxItems": 1 }
           }
         },
         {
@@ -337,9 +342,10 @@
           "required": ["f", "args"],
           "additionalProperties": false,
           "properties": {
-            "f": { "const": "bucket" },
+            "f": { "const": "bucket", "description": "The fragment: a date bucket." },
             "args": {
               "type": "array",
+              "description": "Two arguments: the unit, then the expression as parts.",
               "prefixItems": [
                 { "enum": ["year", "month", "day"], "description": "The unit." },
                 { "$ref": "#/$defs/parts", "description": "The expression." }
@@ -355,9 +361,10 @@
           "required": ["f", "args"],
           "additionalProperties": false,
           "properties": {
-            "f": { "const": "decimal" },
+            "f": { "const": "decimal", "description": "The fragment: a fixed-scale decimal." },
             "args": {
               "type": "array",
+              "description": "Two arguments: the expression as parts, then the scale.",
               "prefixItems": [
                 { "$ref": "#/$defs/parts", "description": "The expression." },
                 { "type": "integer", "minimum": 0, "maximum": 38, "description": "The scale." }
@@ -381,6 +388,7 @@
     },
     "meter": {
       "type": "object",
+      "description": "One budget meter: its ceiling and what the run has used.",
       "required": ["total", "spent"],
       "additionalProperties": false,
       "properties": {

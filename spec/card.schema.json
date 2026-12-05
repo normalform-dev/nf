@@ -20,6 +20,7 @@
     },
     "parameters": {
       "type": "object",
+      "description": "How a statement carries its parameters.",
       "required": ["style"],
       "additionalProperties": false,
       "properties": {
@@ -28,6 +29,7 @@
     },
     "identifiers": {
       "type": "object",
+      "description": "How the engine quotes and folds names, which decides what sql.id renders as.",
       "required": ["quote", "unquotedFold"],
       "additionalProperties": false,
       "properties": {
@@ -39,6 +41,7 @@
     "catalog": { "type": "string", "description": "Where the engine keeps its own catalog, in words." },
     "features": {
       "type": "object",
+      "description": "What the engine can do, which decides the calls and checks the runtime offers on it.",
       "required": ["describe", "describeExpressionTypes", "exactDecimal", "rowEstimate", "returning", "readOnly", "concurrentStatements"],
       "additionalProperties": false,
       "properties": {

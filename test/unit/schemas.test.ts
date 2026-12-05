@@ -49,6 +49,8 @@ describe("card.schema.json", () => {
   it("accepts the PostgreSQL adapter's cards, with and without a writer", async () => {
     for (const writer of [undefined, { user: "writer", password: "unused" }]) {
       const adapter = await connectPostgres({ name: "pg", host: "127.0.0.1", ...(writer ? { writer } : {}) });
+      // The stand-in answered, not a server that happens to listen on 127.0.0.1.
+      expect([adapter.identity.user, adapter.card.version]).toEqual(["reader", "17.2"]);
       expect(adapter.card.level).toBe(writer ? 3 : 2);
       expect(validateCard(adapter.card), errors(validateCard)).toBe(true);
       await adapter.close();
