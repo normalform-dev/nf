@@ -5,3 +5,4 @@ dist/
 .env
 .claude/
 bench/data/
+eval/harness/data/
