@@ -118,7 +118,7 @@ Go projects already ship code mode on QuickJS compiled to WebAssembly under `waz
 
 This proposal leans toward **QuickJS-NG on `wazero`**, because it needs no cgo, gives a memory limit through WebAssembly, puts a second isolation boundary around the interpreter, and runs the same engine family as Normal Form, so a script would behave the same in both. It costs Toolbox a small amount of glue code to own. `goja` is the simpler choice if ES5.1 with some later features is enough. The choice is left to the maintainers in the open questions.
 
-Scripts in Normal Form are TypeScript with erasable types only, which Normal Form strips with Node's built-in type stripping. Toolbox would need its own way to strip types, or could accept plain JavaScript. esbuild, which is written in Go, is one candidate that was not checked for this draft.
+Scripts in Normal Form are TypeScript with erasable types only, which Normal Form strips with Node's built-in type stripping. Toolbox would need its own way to strip types, or could accept plain JavaScript.
 
 ### The security model
 
@@ -200,4 +200,5 @@ The draft specification of scripts, adapters, the bridge and the result envelope
 - The rendered pages on mcp-toolbox.dev were not fetched. Quotes come from the Markdown sources on `main`, which may be ahead of the published v1.19.0 site.
 - The memory and interrupt APIs of `goja`, `buke/quickjs-go` and `modernc.org/quickjs`, and `goja`'s support for newer JavaScript, were read from their READMEs only.
 - No maintainer has commented on #3510, so the team's position on running user-supplied code inside Toolbox is unknown. The only objection on record comes from a community contributor.
+- The search for earlier code-mode proposals reviewed every hit for "code mode" but only the first 10 of 43 hits for "execute code", and one search batch hit GitHub's rate limit before it was rerun. An earlier proposal in other words could have been missed.
 - The count of 47 other Toolbox source types in the design guide was not checked against `internal/sources`.
