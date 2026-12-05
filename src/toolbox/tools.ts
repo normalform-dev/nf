@@ -4,7 +4,7 @@
 // budgets and the journal. Verified claims live only in this closure: the sandbox never sees them, and the evidence
 // holds a claim's value only where a parameter binds it.
 import type { JWTPayload } from "jose";
-import type { Adapter, DialectCard } from "../../spec/adapter.js";
+import type { CatalogColumn, CatalogTable, DialectCard } from "../../spec/adapter.js";
 import { StopError, UsageError } from "../runtime/errors.js";
 import { render } from "../runtime/render.js";
 import { verifyToken } from "./auth.js";
@@ -17,6 +17,15 @@ export interface BindOptions {
   toolset?: string;
   /** The run's sources. A tool whose source the run does not have is not offered. */
   sources: string[];
+}
+
+/**
+ * The catalog reads that check a template parameter. The bridge gives each call one that counts every read
+ * against the run's statement budget, checks the time budget, and holds the source's concurrency slot while it reads.
+ */
+export interface CatalogReader {
+  tables(): Promise<CatalogTable[]>;
+  columns(table: string): Promise<CatalogColumn[]>;
 }
 
 export interface PreparedTool {
@@ -32,10 +41,10 @@ export interface BoundTools {
   /** Things to report in the envelope, such as an authorization server reached over plain HTTP. */
   warnings: string[];
   /**
-   * The statement and values of one call. `adapter` is the source's adapter, used to check template parameters
-   * against the catalog; a replay has none and skips that check, because it sends nothing.
+   * The statement and values of one call. `catalog` reads the source's catalog to check template parameters; a
+   * replay has none and skips that check, because it sends nothing.
    */
-  prepare(name: string, source: string, values: unknown, card: DialectCard, adapter: Adapter | undefined): Promise<PreparedTool>;
+  prepare(name: string, source: string, values: unknown, card: DialectCard, catalog: CatalogReader | undefined): Promise<PreparedTool>;
 }
 
 const badArgs = (tool: string, message: string): never => {
@@ -54,34 +63,45 @@ export function toolsetTools(tb: Toolbox, toolset?: string): NamedTool[] {
 }
 
 /**
+ * The tools a run offers its script: those of the toolset, or every tool, whose source the run has. The run reads
+ * the script's meta with the same list, so that a script may read a tool at module scope.
+ */
+export function offeredTools(tb: Toolbox, opts: { toolset?: string; sources: string[] }): NamedTool[] {
+  return toolsetTools(tb, opts.toolset).filter((t) => opts.sources.includes(t.source));
+}
+
+/** A check a value fails: `rule` names the check without the value, and `message` says what is wrong with the value. */
+type Problem = { rule: string; message: string };
+
+/**
  * Whether a value passes allowedValues and excludedValues. An entry matches a value equal to it, or, read as a
  * regular expression, the whole value. An allowed list admits only matching values, and an excluded list refuses them.
  */
-function listProblem(p: { allowedValues?: string[]; excludedValues?: string[] }, v: unknown): string | null {
+function listProblem(p: { allowedValues?: string[]; excludedValues?: string[] }, v: unknown): Problem | null {
   const text = typeof v === "string" ? v : JSON.stringify(v);
   const matches = (entry: string) => entry === text || new RegExp(`^(?:${entry})$`).test(text);
-  if (p.allowedValues && !p.allowedValues.some(matches)) return `${JSON.stringify(v)} is not among its allowed values`;
-  if (p.excludedValues?.some(matches)) return `${JSON.stringify(v)} is among its excluded values`;
+  if (p.allowedValues && !p.allowedValues.some(matches)) return { rule: "allowedValues", message: `${JSON.stringify(v)} is not among its allowed values` };
+  if (p.excludedValues?.some(matches)) return { rule: "excludedValues", message: `${JSON.stringify(v)} is among its excluded values` };
   return null;
 }
 
-function checkValue(tool: string, p: ToolParameter, v: unknown): void {
+/** The first check of its parameter that a value fails, or null: the type, minValue, maxValue, allowedValues, excludedValues. */
+function valueProblem(p: ToolParameter, v: unknown): Problem | null {
   if (p.type === "array") {
-    if (!Array.isArray(v)) badArgs(tool, `${p.name} must be an array of ${p.items!.type}`);
-    (v as unknown[]).forEach((x, i) => {
-      if (!fitsType(p.items!.type, x)) badArgs(tool, `${p.name}[${i}] must be of type ${p.items!.type}`);
-    });
-    for (const x of v as unknown[]) {
+    if (!Array.isArray(v)) return { rule: "type array", message: `${p.name} must be an array of ${p.items!.type}` };
+    const i = v.findIndex((x) => !fitsType(p.items!.type, x));
+    if (i >= 0) return { rule: "type array", message: `${p.name}[${i}] must be of type ${p.items!.type}` };
+    for (const x of v) {
       const why = listProblem(p, x);
-      if (why) badArgs(tool, `${p.name}: ${why}`);
+      if (why) return { rule: why.rule, message: `${p.name}: ${why.message}` };
     }
-    return;
+    return null;
   }
-  if (!fitsType(p.type as BasicType, v)) badArgs(tool, `${p.name} must be of type ${p.type}, not ${JSON.stringify(v)}`);
-  if (p.minValue !== undefined && (v as number) < p.minValue) badArgs(tool, `${p.name} must be at least ${p.minValue}`);
-  if (p.maxValue !== undefined && (v as number) > p.maxValue) badArgs(tool, `${p.name} must be at most ${p.maxValue}`);
+  if (!fitsType(p.type as BasicType, v)) return { rule: `type ${p.type}`, message: `${p.name} must be of type ${p.type}, not ${JSON.stringify(v)}` };
+  if (p.minValue !== undefined && (v as number) < p.minValue) return { rule: "minValue", message: `${p.name} must be at least ${p.minValue}` };
+  if (p.maxValue !== undefined && (v as number) > p.maxValue) return { rule: "maxValue", message: `${p.name} must be at most ${p.maxValue}` };
   const why = listProblem(p, v);
-  if (why) badArgs(tool, `${p.name}: ${why}`);
+  return why ? { rule: why.rule, message: `${p.name}: ${why.message}` } : null;
 }
 
 const PLAIN = /^[A-Za-z_][A-Za-z0-9_]*$/;
@@ -94,6 +114,8 @@ function nameParts(value: string, card: DialectCard): { parts: string[]; stored:
   return { parts, stored };
 }
 
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /** Verify the run's identity and bind the toolbox's tools to the run. */
 export async function bindTools(tb: Toolbox, opts: BindOptions): Promise<BoundTools> {
   // What the files skipped when they loaded, such as a prompt, belongs in the envelope of every run that uses them.
@@ -105,42 +127,55 @@ export async function bindTools(tb: Toolbox, opts: BindOptions): Promise<BoundTo
     claims.set(service, await verifyToken(s, token));
     if (s.authorizationServer?.startsWith("http:")) warnings.push(`authService ${service}: its keys were fetched over plain HTTP from ${s.authorizationServer}`);
   }
-  const offered = toolsetTools(tb, opts.toolset).filter((t) => opts.sources.includes(t.source));
+  const offered = offeredTools(tb, opts);
   const byName = new Map(offered.map((t) => [t.name, t]));
-  /** Table and column names per source, read once per run for template parameters. */
-  const names = new Map<string, Promise<Set<string>>>();
-  const catalogNames = (source: string, adapter: Adapter) => {
-    let p = names.get(source);
+
+  // The catalog reads of template parameters, kept for the run: the tables of each source, and the column names of
+  // each table. A read that fails is not kept, so that a later call reads again.
+  const reads = new Map<string, Promise<unknown>>();
+  const once = <T>(key: string, read: () => Promise<T>): Promise<T> => {
+    let p = reads.get(key) as Promise<T> | undefined;
     if (!p) {
-      p = (async () => {
-        const out = new Set<string>();
-        for (const t of await adapter.catalog.tables()) {
-          out.add(t.name);
-          out.add(`${t.schema}.${t.name}`);
-          for (const c of await adapter.catalog.columns(`${t.schema}.${t.name}`)) out.add(c.name);
-        }
-        return out;
-      })();
-      names.set(source, p);
+      p = read();
+      reads.set(key, p);
+      p.catch(() => reads.delete(key));
     }
     return p;
   };
+  const tablesOf = (source: string, catalog: CatalogReader) => once(`${source}\0`, () => catalog.tables());
+  const columnsOf = (source: string, t: CatalogTable, catalog: CatalogReader) =>
+    once(`${source}\0${t.schema}.${t.name}`, async () => new Set((await catalog.columns(`${t.schema}.${t.name}`)).map((c) => c.name)));
 
-  const template = async (tool: NamedTool, p: TemplateParameter, v: unknown, card: DialectCard, adapter: Adapter | undefined) => {
-    if (typeof v !== "string" || !v || v.includes("\0")) return badArgs(tool.name, `${p.name} must be the name of a table or a column`);
-    const why = listProblem(p, v);
-    if (why) badArgs(tool.name, `${p.name}: ${why}`);
-    const { parts, stored } = nameParts(v, card);
-    if (parts.length > 2 || parts.some((x) => !x)) badArgs(tool.name, `${p.name}: ${JSON.stringify(v)} is not a name of a table, schema.table, or a column`);
-    if (adapter && !(await catalogNames(tool.source, adapter)).has(stored.join(".")))
-      badArgs(tool.name, `${p.name}: ${JSON.stringify(v)} is not a table or a column of source ${tool.source}`);
-    return render({ card, fragments: undefined as never }, [{ f: "id", args: parts }]).text;
+  type Given = { p: TemplateParameter; v: string; parts: string[]; stored: string };
+  /**
+   * Check the template parameters' values against the catalog with a bounded number of reads: the source's tables
+   * once, then, for a value that is not a table, the columns of the tables the call reads, which are those that a
+   * template parameter names and those whose name the statement holds. Tables are matched first, whatever order the
+   * parameters are declared in, so a column can belong to a table that another parameter names.
+   */
+  const checkNames = async (tool: NamedTool, given: Given[], catalog: CatalogReader) => {
+    const tables = await tablesOf(tool.source, catalog);
+    const read = new Set<CatalogTable>();
+    const columns: Given[] = [];
+    for (const g of given) {
+      const t = tables.find((x) => x.name === g.stored || `${x.schema}.${x.name}` === g.stored);
+      if (t) read.add(t);
+      else if (g.parts.length === 1) columns.push(g);
+      else badArgs(tool.name, `${g.p.name}: ${JSON.stringify(g.v)} is not a table of source ${tool.source}`);
+    }
+    if (!columns.length) return;
+    for (const t of tables) if (new RegExp(`(^|[^\\w$])${escapeRe(t.name)}([^\\w$]|$)`, "i").test(tool.statement)) read.add(t);
+    for (const g of columns) {
+      let found = false;
+      for (const t of read) if ((found = (await columnsOf(tool.source, t, catalog)).has(g.stored))) break;
+      if (!found) badArgs(tool.name, `${g.p.name}: ${JSON.stringify(g.v)} is not a table of source ${tool.source}, nor a column of a table the tool reads`);
+    }
   };
 
   return {
     visible: offered.map((t) => ({ name: t.name, source: t.source })),
     warnings,
-    async prepare(name, source, values, card, adapter) {
+    async prepare(name, source, values, card, catalog) {
       const tool = byName.get(name);
       if (tool && tool.source !== source) throw new UsageError(`tools.${name} runs on source ${tool.source}, not ${source}`, "SCRIPT_BAD_STATEMENT");
       if (!tool) throw new UsageError(`there is no tool ${name} in this run. Tools: ${[...byName.keys()].join(", ") || "none"}`, "SCRIPT_BAD_STATEMENT");
@@ -161,8 +196,10 @@ export async function bindTools(tb: Toolbox, opts: BindOptions): Promise<BoundTo
           if (!from) return authRequired(name, `${p.name} is filled from a token of ${p.claims.map((c) => c.service).join(" or ")}, and the run has none`);
           const v = claims.get(from.service)![from.field];
           if (v === undefined) return authRequired(name, `the token of ${from.service} has no claim ${from.field}, which fills ${p.name}`);
-          const fits = p.type === "array" ? Array.isArray(v) && v.every((x) => fitsType(p.items!.type, x)) : fitsType(p.type as BasicType, v);
-          if (!fits) return authRequired(name, `the claim ${from.field} of the token of ${from.service} is not of type ${p.type}, which ${p.name} needs`);
+          // A claim's value passes every check its parameter declares, as a value from the script does. The message
+          // names the check and not the value, which belongs to the token.
+          const why = valueProblem(p, v);
+          if (why) return authRequired(name, `the claim ${from.field} of the token of ${from.service} fails the ${why.rule} check of ${p.name}`);
           return v;
         }
         const v = args[p.name];
@@ -171,20 +208,33 @@ export async function bindTools(tb: Toolbox, opts: BindOptions): Promise<BoundTo
           if (!p.required) return null;
           return badArgs(name, `${p.name} is required`);
         }
-        checkValue(name, p, v);
+        const why = valueProblem(p, v);
+        if (why) badArgs(name, why.message);
         return v;
       });
 
-      let text = tool.statement;
+      const refs = templateRefs(tool.statement).names;
+      const names: Given[] = [];
       for (const p of tool.templateParameters) {
         let v = args[p.name];
         if (v === undefined || v === null) {
           if (p.default !== undefined) v = p.default;
-          else if (templateRefs(tool.statement).names.includes(p.name)) badArgs(name, `${p.name} is required`);
+          else if (refs.includes(p.name)) badArgs(name, `${p.name} is required`);
           else continue;
         }
-        const id = await template(tool, p, v, card, adapter);
-        text = text.replace(new RegExp(`\\{\\{\\s*\\.${p.name}\\s*\\}\\}`, "g"), () => id);
+        if (typeof v !== "string" || !v || v.includes("\0")) return badArgs(name, `${p.name} must be the name of a table or a column`);
+        const why = listProblem(p, v);
+        if (why) badArgs(name, `${p.name}: ${why.message}`);
+        const { parts, stored } = nameParts(v, card);
+        if (parts.length > 2 || parts.some((x) => !x)) badArgs(name, `${p.name}: ${JSON.stringify(v)} is not a name of a table, schema.table, or a column`);
+        names.push({ p, v, parts, stored: stored.join(".") });
+      }
+      if (catalog && names.length) await checkNames(tool, names, catalog);
+
+      let text = tool.statement;
+      for (const g of names) {
+        const id = render({ card, fragments: undefined as never }, [{ f: "id", args: g.parts }]).text;
+        text = text.replace(new RegExp(`\\{\\{\\s*\\.${g.p.name}\\s*\\}\\}`, "g"), () => id);
       }
       // One trailing semicolon, as Toolbox's examples write, is dropped: the bridge may wrap the statement.
       text = text.trim().replace(/;\s*$/, "").trimEnd();
@@ -223,9 +273,12 @@ export function listTools(tb: Toolbox, opts: { toolset?: string } = {}): ToolLis
       properties[p.name] = schema;
       if (p.required) required.push(p.name);
     }
+    // A template parameter that the statement uses needs a value to write a name in its place, so without a default
+    // it is required even when the file says required: false, as prepare() treats it.
+    const refs = templateRefs(t.statement).names;
     for (const p of t.templateParameters) {
       properties[p.name] = { type: "string", ...(p.description ? { description: p.description } : {}), ...(p.default !== undefined ? { default: p.default } : {}) };
-      if (p.required && p.default === undefined) required.push(p.name);
+      if (p.default === undefined && (p.required || refs.includes(p.name))) required.push(p.name);
     }
     const auth = [...new Set([...t.authRequired, ...t.parameters.flatMap((p) => p.claims?.map((c) => c.service) ?? [])])];
     return {

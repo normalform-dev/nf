@@ -263,6 +263,22 @@ statement: SELECT COUNT(*)::int AS n FROM orders
 authRequired: [scoped]
 ---
 kind: tool
+name: capped_count
+type: postgres-sql
+source: shop-pg
+description: Count the orders of the customer in the token, for customers 7 and 42 only.
+parameters:
+  - name: customer_id
+    type: integer
+    description: From the token.
+    maxValue: 100
+    allowedValues: ["7", "42", "500"]
+    authServices:
+      - name: scoped
+        field: customer_id
+statement: SELECT COUNT(*)::int AS n FROM orders WHERE customer_id = $1
+---
+kind: tool
 name: count_rows
 type: postgres-sql
 source: shop-pg
@@ -307,6 +323,29 @@ statement: SELECT COUNT(*) AS n FROM {{.table}}
     const without = await script(`(await tools.scoped_count())[0].n`, { identity: { scoped: await sign({ scope: "profile" }) } });
     expect(without.exit).toBe(EXIT.signOn);
     expect(without.envelope.error!.message).toMatch(/lacks the scopes orders:read/);
+  });
+
+  it("holds a claim's value to the checks its parameter declares, and names the check, not the value", async () => {
+    const as = async (customer: number) => script(`(await tools.capped_count())[0].n`, { identity: { scoped: await sign({ scope: "orders:read", customer_id: customer }) } });
+    const ok = await as(CUSTOMER);
+    expect(ok.exit, JSON.stringify(ok.envelope.error)).toBe(EXIT.ok);
+    expect(ok.envelope.result).toBe((await admin.query("SELECT COUNT(*)::int AS n FROM orders WHERE customer_id = $1", [CUSTOMER])).rows[0].n);
+    for (const [customer, rule] of [[500, "maxValue"], [8, "allowedValues"]] as const) {
+      const { exit, envelope } = await as(customer);
+      expect(exit, String(customer)).toBe(EXIT.signOn);
+      expect(envelope.error).toMatchObject({ code: "AUTH_REQUIRED" });
+      expect(envelope.error!.message).toContain(`fails the ${rule} check of customer_id`);
+      expect(envelope.error!.message).not.toContain(String(customer));
+      // Nothing was sent.
+      expect(envelope.evidence[0]).not.toHaveProperty("rows");
+    }
+  });
+
+  it("counts the catalog read of a template parameter against the statement budget", async () => {
+    const ok = await call("regions");
+    expect(ok.envelope.budget.statements.spent).toBe(2);
+    const over = await run({ script: `${META}export default async () => tools.count_rows({ table: "regions" })`, sources: toolboxSources(tt), toolbox: tt, runsDir: null, budget: { statements: 1 } });
+    expect(over.envelope.error).toMatchObject({ code: "BUDGET_EXCEEDED" });
   });
 
   it("refuses a value that is not a table or a column of the source", async () => {

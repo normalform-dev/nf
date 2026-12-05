@@ -8,6 +8,8 @@ import { runConformance } from "../conformance/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
+import { loadToolbox } from "../toolbox/load.js";
+import { toolsetTools } from "../toolbox/tools.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
 import { type ConnectorAdapter, conformancePath, connectSource } from "./connector.js";
 import { tablesDts, tsconfig } from "./typesgen.js";
@@ -170,7 +172,11 @@ async function main(argv: string[]): Promise<number> {
 
   if (cmd === "check") {
     const script = readScript(positionals[0]);
-    const meta = await readMeta(script.text);
+    // check reads no nf.yaml, so it knows the named tools of --tools-file only: a script that reads a tool at
+    // module scope loads with them.
+    const files = values["tools-file"] ?? [];
+    const tools = files.length ? toolsetTools(loadToolbox(files), values.toolset).map((t) => ({ name: t.name, source: t.source })) : undefined;
+    const meta = await readMeta(script.text, undefined, tools);
     const { schemaErrors } = await import("../runtime/meta.js");
     const problems = schemaErrors(meta.args, parseJsonArg(values.args));
     if (problems.length) throw new UsageError(`args do not match meta.args: ${problems.join("; ")}`, "BAD_ARGS");

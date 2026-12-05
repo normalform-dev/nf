@@ -43,13 +43,15 @@ A named tool from an MCP Toolbox file can take a parameter from a claim of a sig
 | What | How `nf` handles it |
 |---|---|
 | Verification | Before the script starts, `nf` checks each token's signature against the service's published keys, then its audience and expiry, and for a Google token its issuer. A token that fails any check stops the run with `AUTH_REQUIRED`, and the message says which check failed without repeating the token |
-| The claims | They stay in the `nf` process. The script never sees the token or its claims, and cannot pass a value for a claim-filled parameter: `nf` refuses one with `BAD_ARGS` |
+| The claims | They stay in the `nf` process. The script never sees the token or its claims, and cannot pass a value for a claim-filled parameter: `nf` refuses one with `BAD_ARGS`. A claim's value must pass the checks its parameter declares, such as `allowedValues` and `maxValue`, and one that fails stops the run with `AUTH_REQUIRED`, in a message that names the check and not the value |
 | The envelope and the journal | They hold a claim's value only where a parameter binds it, in that call's `params`, because the evidence records what was sent. The token and the other claims, such as the subject, appear nowhere |
 | Replays | A call's journal key includes the values a token filled, so a resumed or replayed run answers a tool call from the journal only under a token with the same claims. A replay therefore verifies the token again, which reaches the authorization server |
 
+A claim-filled parameter and `--toolset` limit only what the named tools read. They do not limit what the script reads, because every run's script also has `sql` and `catalog` on the same sources, and those read whatever the source's reading identity may read. In MCP Toolbox a tool is a client's only way to the data, so a tool that filters rows by the signed-in user keeps each user to their own rows; in `nf` it does not, since the script can send its own `SELECT` without that filter. To keep a user to their own rows, give the source a reading identity whose grants, or row-level security policies, allow only those rows.
+
 Keep token files readable only by you, and pass them by file rather than on the command line, where other users of the machine could see them in the process list. An `authorizationServer` with `http://` lets anyone on the network path replace the keys and forge tokens, so use `https://` outside a test; the envelope warns about `http://`.
 
-A tool's statement is checked when the file loads: `nf` refuses one that writes, such as an `INSERT` or a data-modifying `WITH`. That check reads the statement's text, so the reading identity and the engine's read-only session remain what stops a write, as for any `sql` call. A Toolbox template parameter, which Toolbox pastes into the statement's text, is accepted only as the name of a table or a column that the catalog has, and `nf` quotes it.
+A tool's statement is checked when the file loads: `nf` refuses one that writes, such as an `INSERT` or a data-modifying `WITH`. That check reads the statement's text, so the reading identity and the engine's read-only session remain what stops a write, as for any `sql` call. A Toolbox template parameter, which Toolbox pastes into the statement's text, is accepted only as the name of a table that the catalog has, or of a column of a table the call reads, and `nf` quotes it.
 
 ## Connectors
 

@@ -418,12 +418,15 @@ export function loadToolbox(paths: string[], env: NodeJS.ProcessEnv = process.en
           ? `the document uses the older format with a ${old}: map. nf reads Toolbox's flat format, one document per resource with kind and name; Toolbox's migrate command converts a file`
           : "a document has no kind");
       }
-      const kind = str(file, "kind", d.kind)!;
+      // Toolbox fills in ${VAR} before it reads anything, so the kind and the name are filled in before they are
+      // checked. The rest of a document is filled in only when nf uses it, so that a variable in a skipped prompt
+      // need not be set.
+      const kind = expandEnv(str(file, "kind", d.kind)!, file, env) as string;
       if (SKIPPED_KINDS.has(kind)) {
         tb.warnings.push(`${file}: skipped the ${kind} ${JSON.stringify(d.name ?? "")}: nf does not use kind ${kind}`);
         continue;
       }
-      const name = str(file, `a ${kind}'s name`, d.name)!;
+      const name = expandEnv(str(file, `a ${kind}'s name`, d.name)!, file, env) as string;
       if (!NAME.test(name)) bad(file, `${kind} ${JSON.stringify(name)}: a name holds 1 to 128 letters, digits, _, - and dots`);
       const e = expandEnv(d, file, env) as Record<string, unknown>;
       const once = (map: Record<string, unknown>, what: string) => {

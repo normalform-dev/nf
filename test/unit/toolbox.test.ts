@@ -1,6 +1,7 @@
 // Reading MCP Toolbox's tools.yaml: what maps, what is refused with BAD_CONFIG, what is skipped with a warning,
 // and a named tool's call through the bridge against the fake adapter. The gate itself, against PostgreSQL and a
 // local authorization server, is test/pg/toolbox.test.ts.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -65,6 +66,18 @@ describe("environment variables", () => {
 
   it("ignores a reference in a YAML comment", () => {
     expect(load(`# \${NOT_SET}\n${SOURCE}`).sources.db).toBeDefined();
+  });
+
+  it("fills in a name before it checks it, as Toolbox does, and leaves a skipped document alone", () => {
+    const tb = load(`${tool("SELECT 1").replace("name: db", "name: ${SRC_NAME:db}").replace("name: t", "name: ${TOOL_NAME}")}---
+kind: prompt
+name: p
+description: \${NOT_SET}
+`, { TOOL_NAME: "count-all" });
+    expect(Object.keys(tb.sources)).toEqual(["db"]);
+    expect(tb.tools["count-all"]).toMatchObject({ name: "count-all", source: "db" });
+    // Two names that are the same once filled in are one name defined twice.
+    expect(refusal(`${SOURCE}---\n${SOURCE.replace("name: db", "name: ${SRC:db}")}`)).toMatch(/source db is defined twice/);
   });
 });
 
@@ -186,6 +199,11 @@ describe("what is refused at load with BAD_CONFIG", () => {
     expect(refusal(tool("SELECT * FROM {{.other}}", "templateParameters:\n  - name: table\n    type: string\n    description: t\n"))).toMatch(/no template parameter other/);
   });
 
+  it("lists a template parameter the statement uses as required when it has no default, whatever required says", () => {
+    const tb = load(tool("SELECT * FROM {{.tbl}}", "templateParameters:\n  - name: tbl\n    type: string\n    description: t\n    required: false\n  - name: spare\n    type: string\n    description: s\n    required: false\n"));
+    expect(listTools(tb)[0]!.parameters.required).toEqual(["tbl"]);
+  });
+
   it("refuses references to things the files do not define", () => {
     expect(refusal(tool("SELECT 1").replace("source: db", "source: nowhere"))).toMatch(/source nowhere is not defined/);
     expect(refusal(tool("SELECT 1", "authRequired: [nobody]\n"))).toMatch(/nobody, which is not an authService/);
@@ -226,9 +244,111 @@ describe("a named tool through the bridge", () => {
     expect(envelope.error!.message).toMatch(/no tool t in this run. Tools: none/);
   });
 
+  it("offers the run's tools while it reads the meta, so a script may read a tool at module scope", async () => {
+    const db = fakeAdapter("db", [orders]);
+    const script = `const t = tools.t;\nexport const meta = { name: "m", description: "m" };\nexport default async () => (await t({ status: "open" })).length;`;
+    const { exit, envelope } = await run(opts(script, db, { toolbox: tb }));
+    expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+    expect(envelope.result).toBe(1);
+  });
+
+  it("lets nf check read a tool at module scope from the tools of --tools-file", () => {
+    const file = join(tmp, `tools-${++n}.yaml`);
+    writeFileSync(file, tool("SELECT 1"));
+    const script = join(tmp, "module-scope.ts");
+    writeFileSync(script, `const t = tools.t;\nexport const meta = { name: "m", description: "m" };\nexport default async () => t();\n`);
+    const cli = join(new URL("../..", import.meta.url).pathname, "dist", "src", "cli", "main.js");
+    const check = (...extra: string[]) => spawnSync(process.execPath, [cli, "check", script, ...extra], { cwd: tmp, encoding: "utf8" });
+    expect(check("--tools-file", file).status).toBe(EXIT.ok);
+    // Without the file, the tool is not offered, as in a run without it.
+    const without = check();
+    expect(without.status).toBe(EXIT.usage);
+    expect(JSON.parse(without.stdout).error.message).toMatch(/no tool t in this run/);
+  });
+
   it("refuses an identity for a service the files do not define", async () => {
     const { exit, envelope } = await run(opts(`export default async () => 1`, fakeAdapter("db", []), { toolbox: tb, identity: { nobody: "x" } }));
     expect(exit).toBe(EXIT.usage);
     expect(envelope.error!.message).toMatch(/nobody, which is not an authService/);
+  });
+});
+
+describe("template parameters and the catalog", () => {
+  const tb = load(`${tool("SELECT COUNT(*) AS n FROM {{.tbl}}", "templateParameters:\n  - name: tbl\n    type: string\n    description: A table.\n")}---
+kind: tool
+name: col
+type: postgres-sql
+source: db
+description: The distinct values of one column of orders.
+templateParameters:
+  - name: c
+    type: string
+    description: A column.
+statement: SELECT DISTINCT {{.c}} AS v FROM orders
+---
+kind: tool
+name: pair
+type: postgres-sql
+source: db
+description: One column of one table, the column declared first.
+templateParameters:
+  - name: c
+    type: string
+    description: A column.
+  - name: tbl
+    type: string
+    description: A table.
+statement: SELECT {{.c}} AS v FROM {{.tbl}}
+`);
+  /** A source of many tables, each with the columns id and t<i>_note, whose catalog counts its reads. */
+  const wide = () => {
+    const db = fakeAdapter("db", [{ match: /^SELECT/, rows: [{ n: 1, v: 1 }] }]);
+    const reads: string[] = [];
+    const names = ["orders", ...Array.from({ length: 40 }, (_, i) => `t${i}`)];
+    db.catalog = {
+      ...db.catalog,
+      tables: async () => (reads.push("tables"), names.map((name) => ({ schema: "public", name, kind: "table" as const, rows: 1 }))),
+      columns: async (table: string) => {
+        reads.push(`columns ${table}`);
+        const name = table.split(".").pop()!;
+        return ["id", `${name}_note`].map((c, i) => ({ schema: "public", table: name, name: c, position: i + 1, type: "integer" as const, nativeType: "integer", scale: null, nullable: false, default: null, primaryKey: i === 0 }));
+      },
+    };
+    return { db, reads };
+  };
+
+  it("checks a table with one catalog read, which spends a statement of the budget", async () => {
+    const { db, reads } = wide();
+    const ok = await run(opts(`export default async () => { await tools.t({ tbl: "t7" }); return (await tools.t({ tbl: "orders" }))[0].n; }`, db, { toolbox: tb }));
+    expect(ok.exit, JSON.stringify(ok.envelope.error)).toBe(EXIT.ok);
+    // The tables are read once for the run, and each tool call sends its statement.
+    expect(reads).toEqual(["tables"]);
+    expect(ok.envelope.budget.statements.spent).toBe(3);
+    const { db: db2 } = wide();
+    const over = await run(opts(`export default async () => tools.t({ tbl: "t7" })`, db2, { toolbox: tb, budget: { statements: 1 } }));
+    expect(over.envelope.error).toMatchObject({ code: "BUDGET_EXCEEDED" });
+    expect(over.envelope.budget.statements.spent).toBe(1);
+  });
+
+  it("checks a column against the tables the statement reads only", async () => {
+    const { db, reads } = wide();
+    const ok = await run(opts(`export default async () => (await tools.col({ c: "orders_note" }))[0].v`, db, { toolbox: tb }));
+    expect(ok.exit, JSON.stringify(ok.envelope.error)).toBe(EXIT.ok);
+    expect(reads).toEqual(["tables", "columns public.orders"]);
+    expect(db.sent).toEqual(['SELECT DISTINCT "orders_note" AS v FROM orders']);
+    // A column of another table is not one the tool reads.
+    const { db: db2, reads: reads2 } = wide();
+    const bad = await run(opts(`export default async () => tools.col({ c: "t3_note" })`, db2, { toolbox: tb }));
+    expect(bad.envelope.error).toMatchObject({ code: "BAD_ARGS" });
+    expect(bad.envelope.error!.message).toMatch(/not a table of source db, nor a column of a table the tool reads/);
+    expect(reads2).toEqual(["tables", "columns public.orders"]);
+  });
+
+  it("checks a column against a table another parameter names, whatever their order", async () => {
+    const { db, reads } = wide();
+    const ok = await run(opts(`export default async () => (await tools.pair({ c: "t5_note", tbl: "t5" }))[0].v`, db, { toolbox: tb }));
+    expect(ok.exit, JSON.stringify(ok.envelope.error)).toBe(EXIT.ok);
+    expect(reads).toEqual(["tables", "columns public.t5"]);
+    expect(db.sent).toEqual(['SELECT "t5_note" AS v FROM "t5"']);
   });
 });

@@ -134,6 +134,8 @@ nf run my-orders.ts --tools-file tools.yaml --auth shop-auth=token.jwt
 
 Before the script starts, `nf` checks the token's signature against the keys that the provider's discovery document names, then its audience and expiry, as Toolbox does. In the script, `tools.my_orders()` takes no `customer_id`: `nf` binds the token's `customer_id` claim. A script that passes `customer_id` itself is stopped with `BAD_ARGS`, a call without a token for `shop-auth` is stopped with `AUTH_REQUIRED` (exit 5), and a token that fails a check stops the run with `AUTH_REQUIRED` before the script starts. [Security](security.md#tokens-and-claims) says what the script and the envelope learn about the token.
 
+The token limits what `tools.my_orders` reads, but not what the script reads. The same script can also send `` sql`SELECT * FROM orders` `` on the same source, which returns every customer's orders that the reading identity may read. To keep a run to one user's rows, limit the reading identity itself, with grants or row-level security, as [Security](security.md#tokens-and-claims) explains.
+
 A library caller passes the same tokens as `run({ ..., toolbox, identity: { "shop-auth": token } })`.
 
 ## Limit a run to a toolset
@@ -144,7 +146,7 @@ A toolset in the file limits which tools a run offers:
 nf run my-orders.ts --tools-file tools.yaml --toolset customer --auth shop-auth=token.jwt
 ```
 
-A script that reads a tool outside the toolset gets an error that lists the tools it may call.
+A script that reads a tool outside the toolset gets an error that lists the tools it may call. A toolset limits only the named tools: the script still has `sql` and `catalog` on the same sources, so the reading identity's grants are what limit the data a run can read.
 
 ## Next steps
 

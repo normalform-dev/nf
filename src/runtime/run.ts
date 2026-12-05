@@ -11,7 +11,7 @@ import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "
 import { render, type Rendered } from "./render.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
 import type { Toolbox } from "../toolbox/load.js";
-import { bindTools, type BoundTools } from "../toolbox/tools.js";
+import { bindTools, type BoundTools, type CatalogReader, offeredTools } from "../toolbox/tools.js";
 
 export type Mode = "observe" | "propose" | "apply";
 
@@ -189,12 +189,15 @@ export function checkContract(source: string, contract: unknown): void {
   if (Number(m[1]) !== CONTRACT_MAJOR) throw new UsageError(`source ${source}: the adapter implements contract ${contract}, and ${supported}`, "ADAPTER_CONTRACT");
 }
 
-/** Read and check a script's meta without connecting to anything. Every call is refused. */
-export async function readMeta(script: string, sourceNames: string[] = ["default"]): Promise<Meta> {
+/**
+ * Read and check a script's meta without connecting to anything. Every call is refused. `tools` are the named tools
+ * the run offers, so that a script that reads one at module scope loads as it will when it runs.
+ */
+export async function readMeta(script: string, sourceNames: string[] = ["default"], tools?: { name: string; source: string }[]): Promise<Meta> {
   const js = strip(script);
   const refuse = async () => ({ error: { code: "REFUSED", message: "reading meta: no call is sent", stop: true } });
   const sandbox = await createSandbox(js, {
-    info: { defaultSource: sourceNames[0], sources: sourceNames.map((name) => ({ name, card: null })) },
+    info: { defaultSource: sourceNames[0], sources: sourceNames.map((name) => ({ name, card: null })), ...(tools ? { tools } : {}) },
     call: refuse,
     budget: () => ({}),
     phase: () => {},
@@ -423,7 +426,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const defaultSource = opts.defaultSource ?? sourceNames[0]!;
     if (!sourceNames.includes(defaultSource)) throw new UsageError(`default source ${defaultSource} is not configured`);
 
-    meta = await readMeta(opts.script, sourceNames);
+    // The tools the run offers depend on the toolset and the sources only, so the meta is read with them before
+    // the identity is verified, which may reach an authorization server.
+    const offered = opts.toolbox ? offeredTools(opts.toolbox, { ...(opts.toolset !== undefined ? { toolset: opts.toolset } : {}), sources: sourceNames }).map((t) => ({ name: t.name, source: t.source })) : undefined;
+    meta = await readMeta(opts.script, sourceNames, offered);
     const argErrors = schemaErrors(meta.args, opts.args ?? {});
     if (argErrors.length) throw new UsageError(`args do not match meta.args: ${argErrors.join("; ")}`, "BAD_ARGS");
     if (meta.sources !== "many" && sourceNames.length > 1)
@@ -515,6 +521,26 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
     };
 
+    /**
+     * The catalog reads that check a named tool's template parameters. They are not evidence, but each spends one
+     * statement of the budget, as a catalog call does, after the time budget is checked, and holds the source's slot.
+     */
+    const catalogReader = (adapter: Adapter, sourceName: string): CatalogReader => {
+      const read = async <T>(f: () => Promise<T>): Promise<T> => {
+        if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+        if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
+        takeStatements(1);
+        const sem = semaphores.get(sourceName)!;
+        await sem.acquire();
+        try {
+          return await f();
+        } finally {
+          sem.release();
+        }
+      };
+      return { tables: () => read(() => adapter.catalog.tables()), columns: (table) => read(() => adapter.catalog.columns(table)) };
+    };
+
     const reply = (ev: EvidenceEntry, res: ExecuteResult, cached: boolean, elapsedMs: number) => ({
       ref: ev.ref, label: ev.label, columns: res.columns, rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached,
     });
@@ -561,7 +587,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         } else if (kind === "tool") {
           if (!tools) throw new UsageError("this run has no named tools", "SCRIPT_BAD_STATEMENT");
           ev.tool = String(c.tool);
-          const prepared = await tools.prepare(ev.tool, sourceName, c.args, cards.get(sourceName)!, adapter);
+          const prepared = await tools.prepare(ev.tool, sourceName, c.args, cards.get(sourceName)!, adapter ? catalogReader(adapter, sourceName) : undefined);
           r = { text: prepared.text, canonical: prepared.text, params: prepared.params };
           Object.assign(ev, { statement: r.text, params: r.params });
           ev.label ||= `tools.${ev.tool}`;
