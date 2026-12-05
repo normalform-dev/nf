@@ -19,6 +19,7 @@ We'll do this in two parts: first install and run the SQLite example, then write
 Build the `nf` command and pack the two packages from the repository root:
 
 ```bash
+mkdir -p ~/shop-project
 npm run build
 (cd packages/adapter-kit && npm pack --pack-destination ~/shop-project)
 (cd examples/connectors/sqlite && npm pack --pack-destination ~/shop-project)

@@ -69,6 +69,9 @@ describe("defineAdapter", () => {
     await expect(a.execute("q", [], { maxRows: 1, timeoutMs: 30, callId: "q7" })).rejects.toMatchObject({ code: "TIMEOUT" });
     expect(cancelled).toEqual(["q7"]);
     expect(signal?.aborted).toBe(true);
+    // A call without an id still cancels only itself: cancel() with no id would stop every statement.
+    await expect(a.execute("q", [], { maxRows: 1, timeoutMs: 30 })).rejects.toMatchObject({ code: "TIMEOUT" });
+    expect(cancelled[1]).toEqual(expect.any(String));
   });
 
   it("checks the deadline between rows of a synchronous driver", async () => {
@@ -145,6 +148,33 @@ describe("defineAdapter", () => {
   it("refuses a result with two columns of one name", async () => {
     const a = define({ execute: () => ({ columns: [{ name: "x" }, { name: "x" }], rows: [[1, 2]] }) });
     await expect(a.execute("q", [], OPTS)).rejects.toMatchObject({ code: "OTHER", message: expect.stringContaining("more than one column named x") });
+  });
+
+  it("converts rows on the write path, maps driver errors, and passes the runtime's own errors through", async () => {
+    const runtimeError = new Error("the runtime's refusal");
+    const committed: boolean[] = [];
+    const a = define({
+      card: card(3),
+      describe: () => [],
+      explain: async () => ({ estimatedRows: null, plan: "" }),
+      cancel: () => {},
+      async transaction(fn, { commit }) {
+        const out = await fn({
+          execute: (text) => {
+            if (text === "bad") throw Object.assign(new Error("duplicate key"), { sqlstate: "23505" });
+            return { columns: [{ name: "id", type: "integer" }], rows: [[5n]], affectedRows: 1 };
+          },
+        });
+        committed.push(commit);
+        return out;
+      },
+    });
+    expect(await a.transaction!((tx) => tx.execute("UPDATE t SET x = 1 RETURNING id", []), { commit: true, timeoutMs: 1000 })).toEqual({
+      rows: [{ id: 5 }], columns: [{ name: "id", type: "integer", nativeType: null }], truncated: false, affectedRows: 1,
+    });
+    expect(committed).toEqual([true]);
+    await expect(a.transaction!((tx) => tx.execute("bad", []), { commit: false, timeoutMs: 1000 })).rejects.toMatchObject({ code: "OTHER", sqlstate: "23505" });
+    await expect(a.transaction!(async () => { throw runtimeError; }, { commit: false, timeoutMs: 1000 })).rejects.toBe(runtimeError);
   });
 
   it("refuses a card that claims a level its functions do not reach", () => {
@@ -278,6 +308,27 @@ export default async function connect(options) {
     expect(doc.error.code).toBe("BAD_CONFIG");
     expect(doc.error.message).toMatch(/readOnlyAccount: true/);
     expect(nf(tmp, "run", join(dir, "s.ts"), "--config", join(dir, "level1-declared.yaml"), "--no-journal", "--quiet").doc.result).toEqual([1, 2]);
+  });
+
+  it("turns a connector's errors on the write path into DbError, and leaves the runtime's own errors alone", async () => {
+    const { connectSource } = await import("../../src/cli/connector.js");
+    const { DbError } = await import("../../src/runtime/errors.js");
+    writeFileSync(join(dir, "adapters", "tx.js"), `
+import connectX from "./x.js";
+export default async function connect(options) {
+  const a = await connectX({ ...options, level: 3 });
+  return { ...a, card: { ...a.card, level: 3 }, async transaction(fn) {
+    return fn({ async execute(text) { throw Object.assign(new Error("bad value"), { code: "TYPE", sqlstate: "22P02" }); } });
+  } };
+}
+`);
+    const a = await connectSource({ name: "db", type: "module", module: "./adapters/tx.js" } as never, join(dir, "nf.yaml"));
+    const failure = await a.transaction!((tx) => tx.execute("UPDATE t SET x = 1", []), { commit: false, timeoutMs: 1000 }).catch((e: unknown) => e);
+    expect(failure).toBeInstanceOf(DbError);
+    expect(failure).toMatchObject({ code: "TYPE", sqlstate: "22P02" });
+    const own = new Error("the runtime's refusal");
+    await expect(a.transaction!(async () => { throw own; }, { commit: false, timeoutMs: 1000 })).rejects.toBe(own);
+    await a.close();
   });
 
   it("reports a module it cannot find as BAD_CONFIG", () => {

@@ -41,6 +41,8 @@ export interface DriverResult {
 
 /** The options the kit passes to a connector's `execute`. */
 export interface DriverExecuteOptions extends ExecuteOptions {
+  /** The runtime's call id, or one the kit made for a call that came without one. `cancel` receives the same id. */
+  callId: string;
   /** Aborted when the statement reaches its deadline or is cancelled. Pass it to a driver that takes one, such as fetch. */
   signal: AbortSignal;
 }
@@ -316,6 +318,7 @@ export function defineAdapter(def: AdapterDefinition): Adapter {
 
   async function execute(text: string, params: unknown[], options: ExecuteOptions): Promise<ExecuteResult> {
     const controller = new AbortController();
+    // A call without an id gets one, so that its deadline cancels it alone: cancel() with no id stops everything.
     const key = options.callId ?? `#${++unnamed}`;
     inflight.set(key, controller);
     const deadline = performance.now() + options.timeoutMs;
@@ -327,7 +330,7 @@ export function defineAdapter(def: AdapterDefinition): Adapter {
     const timer = setTimeout(() => {
       timedOut = true;
       controller.abort();
-      if (def.cancel) Promise.resolve().then(() => def.cancel!(options.callId)).catch(() => {});
+      if (def.cancel) Promise.resolve().then(() => def.cancel!(key)).catch(() => {});
     }, Math.max(0, options.timeoutMs));
     const stopped = new Promise<never>((_, no) => controller.signal.addEventListener("abort", () => no(failure()), { once: true }));
     stopped.catch(() => {});
@@ -339,7 +342,7 @@ export function defineAdapter(def: AdapterDefinition): Adapter {
       if (controller.signal.aborted) throw failure();
     };
     try {
-      const running = Promise.resolve().then(() => def.execute(text, params, { ...options, signal: controller.signal }));
+      const running = Promise.resolve().then(() => def.execute(text, params, { ...options, callId: key, signal: controller.signal }));
       running.catch(() => {});
       const result = await Promise.race([running, stopped]);
       return await Promise.race([collect(result, options.maxRows, check), stopped]);
