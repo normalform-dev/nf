@@ -94,7 +94,7 @@ The script prints three parts:
 
 - **Settings**: the model, effort, turn limit, seed, harness commit, Node and PostgreSQL versions of the two runs, with a `*` beside each one that differs or that a file does not record. The files that the harness wrote before it recorded the seed and its version, such as the baseline of 5 December 2026, show "not recorded" there.
 - **Accuracy**: for each arm, overall and per dataset, the share of questions answered correctly and correctly as a set, on the questions both files answered, and your accuracy minus the original's in percentage points. A question that ended in a harness or API error in either file is counted under `errors` and left out.
-- **The kill criterion**: each file's verdict on BEAVER, which decides, and on BIRD, which is reported beside it, and whether the two verdicts agree.
+- **The kill criterion**: each file's verdict on BEAVER, which decides, and on BIRD, which is reported beside it, and whether the two verdicts agree. When either file is partial, or records no verdict, the script says it cannot compare them, because a partial run reached no decision.
 
 A model's answers vary from run to run, so expect each arm's accuracy to differ by a few points. How much it varies has not been measured, which is one reason a rerun is useful. A disagreement in the BEAVER verdict matters more than any single accuracy figure, because the verdict decides whether catalog content and field notes stay on by default.
 

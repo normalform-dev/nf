@@ -30,6 +30,9 @@ export function verdict(k) {
   return k.c_beats_b ? "C beats B" : "C does not beat B";
 }
 
+/** Whether a verdict is a decision, which a missing or partial one is not. */
+const decided = (v) => v === "C beats B" || v === "C does not beat B";
+
 /** The accuracy of one file's records on a list of question ids, in order and as a set, and how many were reused. */
 function accuracy(byId, ids) {
   if (!ids.length) return { accuracy: null, accuracy_set: null, reused: 0 };
@@ -76,7 +79,8 @@ function compareArm(a, b, arm, dataset) {
  * Compare two results files, `first` (such as the original) and `second` (such as a rerun). Returns the settings
  * side by side, one accuracy row per arm and dataset (dataset "all" first), with the second file's accuracy minus
  * the first's, and the kill-criterion verdict of each file per dataset, with whether the two agree. `agrees` is
- * null when either file records no verdict for the dataset, so a missing verdict never counts as agreement.
+ * null when either file records no verdict for the dataset or records a partial one, because a partial run reached no
+ * decision: neither a missing nor a partial verdict ever counts as agreement or disagreement.
  */
 export function compareResults(first, second) {
   for (const [label, doc] of [["first", first], ["second", second]])
@@ -95,7 +99,7 @@ export function compareResults(first, second) {
     const ks = second.kill_criterion?.[dataset];
     const vf = verdict(kf);
     const vs = verdict(ks);
-    return { dataset, first: vf, second: vs, p_first: kf?.p ?? null, p_second: ks?.p ?? null, agrees: vf === null || vs === null ? null : vf === vs };
+    return { dataset, first: vf, second: vs, p_first: kf?.p ?? null, p_second: ks?.p ?? null, agrees: decided(vf) && decided(vs) ? vf === vs : null };
   });
   return { settings, rows, kill };
 }
@@ -130,7 +134,14 @@ export function formatComparison(cmp, labels = ["first", "second"]) {
     out.push("The kill criterion (BEAVER decides; BIRD is reported beside it):");
     for (const k of cmp.kill) {
       const side = (v, p) => (v === null ? "not recorded" : `${v}${p === null ? "" : ` (p = ${p.toPrecision(3)})`}`);
-      const agree = k.agrees === null ? "cannot compare, because a file records no verdict" : k.agrees ? "the verdicts agree" : "the verdicts DISAGREE";
+      const agree =
+        k.agrees !== null
+          ? k.agrees
+            ? "the verdicts agree"
+            : "the verdicts DISAGREE"
+          : k.first === null || k.second === null
+            ? "cannot compare, because a file records no verdict"
+            : "cannot compare, because a partial run gives no verdict";
       out.push(`  ${k.dataset}: ${l1} ${side(k.first, k.p_first)}; ${l2} ${side(k.second, k.p_second)}; ${agree}.`);
     }
   }

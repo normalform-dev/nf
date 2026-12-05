@@ -752,18 +752,25 @@ describe("comparing a rerun with the original", () => {
     expect(compareResults(original, withReuse).rows.find((r) => r.arm === "A" && r.dataset === "all")?.second.reused).toBe(1);
   });
 
-  it("says whether the kill-criterion verdicts agree, and never calls a missing verdict agreement", () => {
+  it("says whether the kill-criterion verdicts agree, and never compares a missing or partial verdict", () => {
     expect(verdict(undefined)).toBe(null);
     expect(verdict({ complete: false, c_beats_b: false })).toBe("partial");
     expect(verdict({ complete: true, c_beats_b: true })).toBe("C beats B");
     expect(verdict({ complete: true, c_beats_b: false })).toBe("C does not beat B");
     const cmp = compareResults(original, rerun);
     expect(cmp.kill).toEqual([
-      { dataset: "beaver", first: "C beats B", second: "partial", p_first: 0.031, p_second: 0.2, agrees: false },
+      { dataset: "beaver", first: "C beats B", second: "partial", p_first: 0.031, p_second: 0.2, agrees: null },
       { dataset: "bird", first: "C does not beat B", second: null, p_first: 0.5, p_second: null, agrees: null },
     ]);
     const same = compareResults(original, { ...rerun, kill_criterion: { beaver: { complete: true, c_beats_b: true, p: 0.08 } } });
     expect(same.kill[0]).toMatchObject({ dataset: "beaver", agrees: true });
+    const differ = compareResults(original, { ...rerun, kill_criterion: { beaver: { complete: true, c_beats_b: false, p: 0.4 } } });
+    expect(differ.kill[0]).toMatchObject({ dataset: "beaver", agrees: false });
+    // Two runs that --max-spend stopped reached no decision, so their verdicts neither agree nor disagree.
+    const stopped = (p: number) => ({ results: [], kill_criterion: { beaver: { complete: false, c_beats_b: false, p } } });
+    const bothPartial = compareResults(stopped(0.4), stopped(0.9));
+    expect(bothPartial.kill[0]).toMatchObject({ first: "partial", second: "partial", agrees: null });
+    expect(formatComparison(bothPartial)).toMatch(/beaver: first partial \(p = 0\.400\); second partial \(p = 0\.900\); cannot compare, because a partial run gives no verdict\./);
     expect(compareResults({ results: [] }, { results: [] }).kill).toEqual([]);
   });
 
@@ -776,7 +783,7 @@ describe("comparing a rerun with the original", () => {
     expect(s("harness commit")).toMatchObject({ first: null, second: "abc", same: false });
     const text = formatComparison(cmp, ["original", "rerun"]);
     expect(text).toMatch(/\*\s+harness commit\s+not recorded\s+abc/);
-    expect(text).toMatch(/beaver: original C beats B \(p = 0\.0310\); rerun partial \(p = 0\.200\); the verdicts DISAGREE\./);
+    expect(text).toMatch(/beaver: original C beats B \(p = 0\.0310\); rerun partial \(p = 0\.200\); cannot compare, because a partial run gives no verdict\./);
     expect(text).toMatch(/bird: original C does not beat B \(p = 0\.500\); rerun not recorded; cannot compare/);
     expect(text).toMatch(/^A\s+bird\s+2\s+1\s+1\s+0\s+50\.0%\s+100\.0%\s+\+50\.0/m);
   });
@@ -794,7 +801,7 @@ describe("comparing a rerun with the original", () => {
     const ok = spawnSync(process.execPath, [script, a, b], { encoding: "utf8" });
     expect(ok.status).toBe(0);
     expect(ok.stdout).toMatch(/^original: .*original\.json \(full-x-measure\)/);
-    expect(ok.stdout).toMatch(/the verdicts DISAGREE/);
+    expect(ok.stdout).toMatch(/cannot compare, because a partial run gives no verdict/);
     const bad = spawnSync(process.execPath, [script, a], { encoding: "utf8" });
     expect(bad.status).toBe(2);
     expect(bad.stderr).toMatch(/^usage: node bench\/compare\.mjs/);

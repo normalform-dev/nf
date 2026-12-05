@@ -264,6 +264,10 @@ if (opt.resume && existsSync(progressFile)) {
   for (const k of Object.keys(settings))
     if (head?.settings?.[k] !== settings[k]) throw new Error(`--resume: ${progressFile} was run with ${k} ${head?.settings?.[k]}, not ${settings[k]}`);
   if (phase && head?.seed !== seed) throw new Error(`--resume: ${progressFile} was run with --seed ${head?.seed}, not ${seed}`);
+  // A measure phase resumed with the other --no-reuse setting would drop its fresh records of arms A, B and nf for the
+  // baseline's, or ask afresh what it reused. A file without the field predates it and was run with reuse.
+  if ((phase === "measure" || phase === "full") && Boolean(head?.no_reuse) !== opt["no-reuse"])
+    throw new Error(`--resume: ${progressFile} was run ${head?.no_reuse ? "with" : "without"} --no-reuse, so resume it ${head?.no_reuse ? "with" : "without"} it too`);
   const wanted = new Set(tasks.map((t) => `${t.q.id}|${t.a}`));
   const kept = new Map();
   for (const r of lines) {
@@ -274,7 +278,7 @@ if (opt.resume && existsSync(progressFile)) {
   say(`resuming ${progressFile}: ${records.length} runs done, $${spent.toFixed(2)} spent so far`);
 } else {
   mkdirSync(runsDir, { recursive: true });
-  writeFileSync(progressFile, JSON.stringify({ settings, name, ...(phase ? { phase, seed } : {}), started: new Date().toISOString() }) + "\n");
+  writeFileSync(progressFile, JSON.stringify({ settings, name, ...(phase ? { phase, seed, no_reuse: opt["no-reuse"] } : {}), started: new Date().toISOString() }) + "\n");
 }
 const done = new Set(records.map((r) => `${r.id}|${r.arm}`));
 
@@ -530,7 +534,7 @@ const doc = {
   name,
   date: new Date().toISOString(),
   mode: estimate !== undefined ? "estimate" : "run",
-  ...(phase ? { phase } : {}),
+  ...(phase ? { phase, no_reuse: opt["no-reuse"] } : {}),
   seed,
   model: opt.model,
   effort: opt.effort,
