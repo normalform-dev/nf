@@ -58,7 +58,7 @@ describe("nf command line", () => {
       const { stdout, exit } = nf(empty, ["help", "run"]);
       expect(exit).toBe(0);
       const text = stdout.replace(/\s+/g, " ");
-      expect(text).toContain("--config <file> The configuration file. (default: $NF_CONFIG, then ./nf.yaml, then ./nf.yml; env NF_CONFIG)");
+      expect(text).toContain("--config <file> The configuration file. (default: $NF_CONFIG, then the nearest nf.yaml or nf.yml from the current folder up to the repository root; env NF_CONFIG)");
       expect(text).toContain("(default: $NF_RUNS_DIR, then runsDir in nf.yaml, then ~/.nf/runs; env NF_RUNS_DIR)");
     });
 

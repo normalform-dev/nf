@@ -8,6 +8,7 @@ import { runConformance } from "../conformance/index.js";
 import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
+import { ensureNfDir, ensureNfDirHolding } from "../runtime/nf-dir.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { loadToolbox } from "../toolbox/load.js";
 import { toolsetTools } from "../toolbox/tools.js";
@@ -213,7 +214,8 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
 
-  const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [] });
+  // nf mcp reads nf.yaml from the folder it starts in and no further, because the MCP client chooses that folder.
+  const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [], walk: cmd !== "mcp" });
   const names =values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
 
   if (cmd === "sources") {
@@ -251,6 +253,8 @@ async function main(argv: string[]): Promise<number> {
     if (runsDir) {
       try {
         mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+        // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
+        ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
       } catch (e) {
         throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
       }
@@ -291,6 +295,8 @@ async function main(argv: string[]): Promise<number> {
     if (runsDir) {
       try {
         mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+        // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
+        ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
       } catch (e) {
         throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
       }
@@ -373,6 +379,7 @@ async function main(argv: string[]): Promise<number> {
     const doc = { source: name, connector: connector ? { package: connector.package, version: connector.version } : null, ...report };
     const file = conformancePath(dirname(cfg.path), name);
     try {
+      ensureNfDir(join(dirname(cfg.path), ".nf"));
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
     } catch (e) {
@@ -395,13 +402,18 @@ async function main(argv: string[]): Promise<number> {
         else out({ source: adapter.name, card: adapter.card, identity: adapter.identity, schemas: await adapter.catalog.schemas(), tables: await adapter.catalog.tables(values.schema) });
         return EXIT.ok;
       }
-      const dir = resolve(values.out ?? join(".nf", "types"));
+      // The defaults sit beside nf.yaml, so that they agree with nf scripts about where scripts/ is. A value on
+      // the command line is relative to the current folder, as every path there is.
+      const nfDir = join(dirname(cfg.path), ".nf");
+      const dir = resolve(values.out ?? join(nfDir, "types"));
+      const scripts = resolve(values.scripts ?? join(dirname(cfg.path), "scripts"));
       const tables = await tablesDts(adapter, values.schema);
       try {
         mkdirSync(dir, { recursive: true });
+        ensureNfDirHolding(nfDir, dir);
         writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));
         writeFileSync(join(dir, "tables.d.ts"), tables);
-        writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, resolve(values.scripts ?? "scripts")) || "."), null, 2) + "\n");
+        writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, scripts) || "."), null, 2) + "\n");
       } catch (e) {
         throw new UsageError(`cannot write the types to ${dir}: ${(e as Error).message}`);
       }

@@ -154,7 +154,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "mcp",
     usage: "nf mcp [--mode observe|propose] [options]",
     summary:
-      "Serves the sources to an MCP client over stdin and stdout until the client closes stdin, with the tools `search`, `describe`, `run` and `guide`, and one tool for each named tool and saved script. Each tool call is one run with its own run folder. It refuses with `USAGE` an option that the options table does not list for `mcp`, such as `--source`, because the server offers every source, or `--auth`, because it reads tokens from `NF_AUTH_<SERVICE>`. [Use nf from an MCP client](mcp.md) shows how to add it to a client, and [The MCP server](#the-mcp-server) describes the tools",
+      "Serves the sources to an MCP client over stdin and stdout until the client closes stdin, with the tools `search`, `describe`, `run` and `guide`, and one tool for each named tool and saved script. Each tool call is one run with its own run folder. It refuses with `USAGE` an option that the options table does not list for `mcp`, such as `--source`, because the server offers every source, or `--auth`, because it reads tokens from `NF_AUTH_<SERVICE>`. Without `--config` or `NF_CONFIG` it reads `nf.yaml` only in the folder it starts in, not its parents, so register it with `--config` and an absolute path. [Use nf from an MCP client](mcp.md) shows how to add it to a client, and [The MCP server](#the-mcp-server) describes the tools",
     prints:
       "Only MCP protocol messages. Progress lines and errors go to stderr, and a failure at start exits with the exit code of its error code, such as 5 for `AUTH_REQUIRED`",
     example: "nf mcp --config /path/to/nf.yaml",
@@ -193,10 +193,10 @@ export const OPTIONS = [
     type: "string",
     arg: "<file>",
     commands: ["run", "catalog", "types", "adapter test", "sources", "runs", "runs show", "scripts", "scripts save", ...NOTES, "mcp", "guide"],
-    default: "`$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml`",
+    default: "`$NF_CONFIG`, then the nearest `nf.yaml` or `nf.yml` from the current folder up to the repository root",
     env: "NF_CONFIG",
     meaning:
-      "The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml`",
+      "The configuration file. `--config` wins over `NF_CONFIG`, and both turn off the search that [Where nf finds nf.yaml](#where-nf-finds-nfyaml) describes. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to a file it finds. `nf mcp` reads `nf.yaml` only in the folder it starts in, not its parents",
   },
   {
     name: "source",
@@ -329,16 +329,16 @@ export const OPTIONS = [
     type: "string",
     arg: "<dir>",
     commands: ["types"],
-    default: "`.nf/types`",
-    meaning: "Where `nf types` writes its three files",
+    default: "`.nf/types` in the folder that holds `nf.yaml`",
+    meaning: "Where `nf types` writes its three files. A value you give is relative to the current folder",
   },
   {
     name: "scripts",
     type: "string",
     arg: "<dir>",
     commands: ["types"],
-    default: "`scripts`",
-    meaning: "The folder of scripts that the generated `tsconfig.json` checks",
+    default: "`scripts` in the folder that holds `nf.yaml`, the folder that `nf scripts` reads",
+    meaning: "The folder of scripts that the generated `tsconfig.json` checks. A value you give is relative to the current folder",
   },
   {
     name: "tools-file",
@@ -347,7 +347,7 @@ export const OPTIONS = [
     multiple: true,
     commands: ["run", "check", "catalog", "types", "adapter test", "sources", "scripts", "scripts save", ...NOTES, "mcp", "guide"],
     meaning:
-      "An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use. Repeat it for several files. When neither `--config` nor `NF_CONFIG` names a file and the current folder has no `nf.yaml` or `nf.yml`, the Toolbox files are the whole configuration, and the default source is their first source. `nf check` uses only the files' tools, so that it reads `meta` with the tools a run would offer",
+      "An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use. Repeat it for several files. When neither `--config` nor `NF_CONFIG` names a file and no `nf.yaml` or `nf.yml` is found, the Toolbox files are the whole configuration, and the default source is their first source. `nf check` uses only the files' tools, so that it reads `meta` with the tools a run would offer",
   },
   {
     name: "toolset",
