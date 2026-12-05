@@ -3,8 +3,10 @@
 // the mode of the run, the budgets, the evidence and the journal all live here, the same for every engine.
 import { createHash, randomBytes } from "node:crypto";
 import type { Adapter, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
-import { type Code, DbError, EXIT, type Exit, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
+import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
+import { guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
+import { Ledger, type LedgerLine } from "./ledger.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
 import { render, type Rendered } from "./render.js";
 import { createSandbox, type Host, type Sandbox, type ScriptFailure, strip } from "./sandbox.js";
@@ -49,6 +51,13 @@ export interface RunOptions {
   progress?: (line: string) => void;
 }
 
+/** The package and version of a custom connector, which src/cli/connector.ts records on its adapter. */
+function connectorOf(adapter: Adapter): { connector?: { package: string | null; version: string | null } } {
+  const c = (adapter as { connector?: { package?: unknown; version?: unknown } }).connector;
+  if (!c) return {};
+  return { connector: { package: typeof c.package === "string" ? c.package : null, version: typeof c.version === "string" ? c.version : null } };
+}
+
 export interface EnvelopeError {
   code: string;
   message: string;
@@ -86,9 +95,14 @@ export interface Envelope {
   script: { name: string | null; sha256: string; path: string | null };
   run: { id: string; mode: Mode; elapsed_ms: number; resumed_from: string | null; replay: boolean };
   sources: {
-    name: string; engine: string; version: string; level: 1 | 2 | 3; identity: { user: string; can_write: boolean }; read_only: string[];
+    name: string; engine: string; version: string; level: 1 | 2 | 3;
+    /** The version of the adapter contract that the source's adapter implements, "MAJOR.MINOR". */
+    contract: string;
+    identity: { user: string; can_write: boolean }; read_only: string[];
     /** The identity the write path signed on as. Present only when a propose or apply ran on this source. */
     writer?: { user: string };
+    /** The custom connector that served this source: its package and version, both null for a connector named by a path. */
+    connector?: { package: string | null; version: string | null };
   }[];
   result?: unknown;
   error?: EnvelopeError;
@@ -122,6 +136,23 @@ const SAMPLE = 3;
 const KEY_CHUNK = 1000;
 /** One statement may run past the run's deadline by this much before the adapter cancels it. */
 const MIN_STATEMENT_MS = 1;
+/**
+ * How long after a call's deadline the runtime cancels the call itself, with cancel(callId). The adapter
+ * cancels a statement at its deadline on its own; this is the backstop for one that does not.
+ */
+const CALL_CANCEL_GRACE_MS = 1000;
+/** The major version of the adapter contract (spec/adapter.d.ts) that this runtime supports, with any minor version. */
+export const CONTRACT_MAJOR = 1;
+
+/** Refuse an adapter whose contract version this runtime does not support. */
+function checkContract(source: string, contract: unknown): void {
+  const supported = `nf supports contract ${CONTRACT_MAJOR}.x`;
+  if (contract === undefined || contract === null || contract === "")
+    throw new UsageError(`source ${source}: the adapter's card states no contract version, and ${supported}`, "ADAPTER_CONTRACT");
+  const m = typeof contract === "string" ? /^(\d+)\.(\d+)$/.exec(contract) : null;
+  if (!m) throw new UsageError(`source ${source}: the adapter's contract version ${JSON.stringify(contract)} is not MAJOR.MINOR, and ${supported}`, "ADAPTER_CONTRACT");
+  if (Number(m[1]) !== CONTRACT_MAJOR) throw new UsageError(`source ${source}: the adapter implements contract ${contract}, and ${supported}`, "ADAPTER_CONTRACT");
+}
 
 /** Read and check a script's meta without connecting to anything. Every call is refused. */
 export async function readMeta(script: string, sourceNames: string[] = ["default"]): Promise<Meta> {
@@ -268,6 +299,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   let meta: Meta | undefined;
   let limits: Limits = resolveLimits(opts.budget, undefined);
   let folder: RunFolder | null = null;
+  /** The ledger of applied tokens, kept in the runs directory. A run with no runs directory keeps none. */
+  const ledger = opts.runsDir ? new Ledger(opts.runsDir) : null;
   let earlier: EarlierRun | undefined;
   const adapters = new Map<string, Adapter>();
   const cards = new Map<string, DialectCard>();
@@ -374,7 +407,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       for (const s of earlier!.sources) {
         cards.set(s.name, s.card as DialectCard);
         const recorded = (s as { envelope?: Envelope["sources"][number] }).envelope;
-        if (recorded) envSources.push(recorded);
+        // A run recorded before the envelope carried the contract version has it only in its card.
+        const contract = (s.card as Partial<DialectCard> | null)?.contract;
+        if (recorded) envSources.push(recorded.contract || !contract ? recorded : { ...recorded, contract });
       }
     } else {
       for (const name of sourceNames) {
@@ -382,15 +417,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         const adapter = await spec.connect();
         adapters.set(name, adapter);
         cards.set(name, adapter.card);
+        checkContract(name, adapter.card?.contract);
         const id: Identity = adapter.identity;
         if (!id.safe) throw new SignOnError(name, `source ${name}: the identity ${id.user} can bypass read-only mode (${id.reasons.join(", ")}). Sign on as a role without these privileges`, "IDENTITY_UNSAFE");
         if (id.canWrite && !spec.allowWritableReader)
           throw new SignOnError(name, `source ${name}: the reading identity ${id.user} may write (${id.reasons.join(", ") || "it holds a write privilege"}). Sign on as a read-only role, or set allowWritableReader for this source to rely on the engine's read-only session alone`, "IDENTITY_MAY_WRITE");
         if (id.canWrite) warnings.push(`source ${name}: the reading identity ${id.user} may write; only the engine's read-only ${adapter.card.features.readOnly} guards the read path`);
         envSources.push({
-          name, engine: adapter.card.engine, version: adapter.card.version, level: adapter.card.level,
+          name, engine: adapter.card.engine, version: adapter.card.version, level: adapter.card.level, contract: adapter.card.contract,
           identity: { user: id.user, can_write: id.canWrite },
           read_only: [...(id.canWrite ? [] : ["identity"]), adapter.card.features.readOnly].filter((v, i, a) => a.indexOf(v) === i),
+          ...connectorOf(adapter),
         });
         semaphores.set(name, new Semaphore(concurrency));
       }
@@ -484,6 +521,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         ev.label ||= kind === "catalog" ? ev.statement! : kind === "apply" ? `apply ${ev.token}` : (r?.canonical ?? "").replace(/\s+/g, " ").slice(0, 60);
         key = keyOf(keyParts);
 
+        // The guard of observe mode: a statement that calls a routine with side effects, or that is a
+        // session statement, from the card's lists is refused before it is sent. A replay sends nothing and
+        // gets the refusal from the journal, where the original run recorded it.
+        if (kind === "sql" && mode === "observe" && !opts.replay) {
+          const refusal = guardRefusal(cards.get(sourceName)!, r!.text);
+          if (refusal) throw new GuardError(refusalMessage(refusal));
+        }
+
         // Replay: nothing is sent.
         if (opts.replay) {
           const e = replayed.get(key);
@@ -568,7 +613,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
               const rows = (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
               maxRows = Math.max(0, limits.rows - spent.rows - reservedRows);
               res = { rows: rows.slice(0, maxRows), columns: columnsOf(rows), truncated: rows.length > maxRows };
-            } else res = await adapter!.execute(r!.text, r!.params, { maxRows, timeoutMs: remainingMs() });
+            } else {
+              // The call's evidence ref is its call id. Past the call's deadline the runtime cancels this
+              // call only; a halt of the whole run cancels everything with cancel() instead.
+              const timeoutMs = remainingMs();
+              const timer = setTimeout(() => void adapter!.cancel(ref).catch(() => {}), timeoutMs + CALL_CANCEL_GRACE_MS);
+              try {
+                res = await adapter!.execute(r!.text, r!.params, { maxRows, timeoutMs, callId: ref });
+              } finally {
+                clearTimeout(timer);
+              }
+            }
           } finally {
             sem.release();
           }
@@ -734,20 +789,47 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // failed may have failed after its commit, so its token is not tried again in this run.
       if (claimed.has(token)) stop("APPROVAL_REQUIRED", `change ${token} was already applied, or tried, in this run: an approval applies a change once`);
       claimed.add(token);
+      // The ledger refuses a token that an earlier run applied, or may have applied. Its check and the
+      // "applying" line below are written in one synchronous step, with no await between them.
+      if (ledger) {
+        let last: LedgerLine | undefined;
+        try {
+          last = ledger.latest(token);
+        } catch (e) {
+          stop("APPROVAL_REQUIRED", `apply: the ledger of applied tokens cannot be read: ${(e as Error).message}. Fix the file before applying`);
+        }
+        if (last?.state === "applied") stop("APPROVAL_REQUIRED", `change ${token} was already applied in run ${last.run}`);
+        if (last?.state === "applying")
+          stop("APPROVAL_REQUIRED", `change ${token} was already applied in run ${last.run}, or may have been: that run did not record whether its commit succeeded, so the token stays refused until a person checks the data and removes that line from ${ledger.path}`);
+      }
       // The write, and for an UPDATE read by key, the reads and the second write.
       takeStatements(p!.verb === "UPDATE" && p!.pk.length && p!.affected ? Math.ceil(p!.affected / KEY_CHUNK) + 2 : 1);
-      const affected = await writerTx(
-        adapter,
-        ev.source,
-        async (tx) => {
-          const out = await touch(tx, adapter, p!, p!.affected);
-          if (out.affected !== p!.affected) stop("CHANGE_DRIFTED", `the change touched ${out.affected} rows and ${p!.affected} were proposed; it was rolled back`);
-          if (p!.pre !== null && rowsDigest(out.before) !== p!.pre) stop("CHANGE_DRIFTED", "the rows the change touches have changed since it was proposed; it was rolled back");
-          if (p!.post !== null && rowsDigest(out.after) !== p!.post) stop("CHANGE_DRIFTED", "the change leaves its rows other than it did when it was proposed; it was rolled back");
-          return out.affected;
-        },
-        true,
-      );
+      ledger?.append({ token, run: runId, source: ev.source, state: "applying" });
+      /** Set once the transaction's work is done and the adapter is about to commit. */
+      let committing = false;
+      let affected: number;
+      try {
+        affected = await writerTx(
+          adapter,
+          ev.source,
+          async (tx) => {
+            const out = await touch(tx, adapter, p!, p!.affected);
+            if (out.affected !== p!.affected) stop("CHANGE_DRIFTED", `the change touched ${out.affected} rows and ${p!.affected} were proposed; it was rolled back`);
+            if (p!.pre !== null && rowsDigest(out.before) !== p!.pre) stop("CHANGE_DRIFTED", "the rows the change touches have changed since it was proposed; it was rolled back");
+            if (p!.post !== null && rowsDigest(out.after) !== p!.post) stop("CHANGE_DRIFTED", "the change leaves its rows other than it did when it was proposed; it was rolled back");
+            committing = true;
+            return out.affected;
+          },
+          true,
+        );
+      } catch (e) {
+        // Before the commit, a failure rolls the change back, so the token may be tried again. A failure of
+        // the commit itself leaves its outcome unknown, so the ledger keeps the token as applying.
+        if (!committing) ledger?.append({ token, run: runId, source: ev.source, state: "rolled_back" });
+        else if (ledger) warnings.push(`${ev.ref}: the commit of change ${token} failed and may have taken effect, so ${ledger.path} keeps it as applying and refuses it until a person checks the data and removes that line`);
+        throw e;
+      }
+      ledger?.append({ token, run: runId, source: ev.source, state: "applied" });
       const applied = { token, affected, committed: true as const };
       changes.find((x) => x.token === token)!.applied = true;
       const ranAt = new Date().toISOString();
@@ -771,6 +853,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       } else if (e instanceof StopError) {
         err = { code: e.code, message: e.message };
         isStop = true;
+        // The guard refused the statement and sent nothing. The refusal is journaled so that a replay ends with it too.
+        if (e instanceof GuardError && key && !opts.replay)
+          folder?.append({ key, ref: ev.ref, kind: ev.kind, source: ev.source, statement: ev.statement, params: ev.params, error: err as unknown as Record<string, unknown> });
       } else if (e instanceof UsageError || e instanceof SignOnError) {
         err = { code: e.code, message: e.message };
         isStop = true;

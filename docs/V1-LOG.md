@@ -50,3 +50,30 @@ These rules hold throughout: the repositories stay private, nothing is published
 - *The roadmap session was archived.* The session "Normal Form adapter drivers and JSON-RPC protocol", which owned `ROADMAP.md`, was archived after phase 0 was pushed. From here, this build session edits the roadmap itself and records each edit in this log.
 
 **Failed and redone.** The first launch of phase 1's wave 1 started before PR #2 merged, so its agents would have branched from a `main` without the contract. It was stopped within a minute, its worktrees and branches were removed, and it was launched again after the merge.
+
+### The Mapepire client (PR #4) and its place in CI (PR #9)
+
+**What changed.** `src/adapters/mapepire/client.ts` starts the Mapepire server from `normalform-dev/mapepire-jdbc` as a child process in its `--single` mode and speaks its protocol over standard input and output. The session "Fork Mapepire server and prototype general JDBC" wrote it, a review agent found 11 defects, and that session fixed them, two of them in the server (mapepire-jdbc PRs #2 and #3). `scripts/build-mapepire.sh` builds the server jar and fetches pgjdbc and jt400 with strict checksums into `.nf/mapepire/`.
+
+**Decisions.**
+
+- *A client of our own, not a fork of `mapepire-js`.* `nf` needs only the child-process transport, so a small client is less to maintain than a fork that tracks upstream's WebSocket and TLS code. A Mapepire server already running on the IBM i can be reached later through upstream `mapepire-js`.
+- *Rows as arrays in column order.* Two result columns can share a name, and drivers spell catalog column names in different cases, so position is the only reliable key.
+- *Exact numbers on by default*, because the adapter contract requires decimals and large integers as strings.
+- *One child process per JDBC connection.* A source with a writer starts a second client for the write path.
+- *The adapter keeps its own deadline.* The server's timeout is in whole seconds, and under memory pressure the server can stop answering without an error, so the adapter closes the client when its deadline passes.
+- *Db2 for i sets ISO date and time formats*, because jt400 otherwise returns a date in the job's format, such as `01/31/25`.
+- *No CI secret was created.* CI's own token cannot read the private `mapepire-jdbc` repository. CI runs the protocol tests, which need neither Java nor a database, with the unit tests. The tests through pgjdbc run in CI only when the repository has a secret `MAPEPIRE_REPO_TOKEN` that can read `mapepire-jdbc`. **Until Adam adds that secret, those tests run only locally.** The alternative of making `mapepire-jdbc` public was ruled out, because the repositories stay private.
+
+**Tested.** 16 protocol tests run in CI. 18 PostgreSQL tests through pgjdbc and 11 IBM i tests through jt400 passed locally, run by the fork session.
+
+**Fixed along the way.** Agent worktrees live under `.claude/` inside the checkout, and vitest's path filter picked up their copies of the tests. `vitest.config.ts` now excludes `.claude/`.
+
+### Phase 1: the guard of observe mode
+
+**Decisions.**
+
+- *`DO` is on the PostgreSQL card's `sessionStatements`, against the first draft of phase1.md, which kept the list empty.* A probe showed that `DO $$ BEGIN PERFORM pg_advisory_lock(1); END $$` runs as the reader in the read-only transaction and leaves a session lock after the rollback. The guard skips dollar-quoted strings by design, so without the entry a `DO` block would hide every routine on the list. Leaving the list empty and documenting the bypass was rejected because it makes the guard trivial to avoid, and reading the body was rejected because `EXECUTE` can build a routine's name at run time. phase1.md now says that the list holds `DO`.
+- *A listed name after a dot counts as a call, with or without a parenthesis.* A review found that PostgreSQL reads `(777::bigint).pg_advisory_lock` as `pg_advisory_lock(777::bigint)`, which the first guard missed because it looked only for a `(` after the name. Counting only names after `)` was rejected because the same notation can follow other expressions; counting every name after a dot costs only a refusal of a column or table that shares a listed routine's name.
+- *The lexer skips only PostgreSQL's white space.* The first lexer used JavaScript's `\s`, which also matches characters such as U+00A0. PostgreSQL reads those as name characters, so `AS <U+00A0>$q$, pg_advisory_lock(1) AS b$q$` hid a real call inside what the lexer took for a dollar-quoted string.
+- *`connectby` from tablefunc is on the list.* It pastes its text arguments into a query unquoted, so a subquery given as the table name runs a call that the guard does not see. The first list left it out on the wrong belief that it takes only a table name.

@@ -34,13 +34,14 @@
       "type": "array",
       "items": {
         "type": "object",
-        "required": ["name", "engine", "version", "level", "identity", "read_only"],
+        "required": ["name", "engine", "version", "level", "contract", "identity", "read_only"],
         "additionalProperties": false,
         "properties": {
           "name": { "type": "string" },
           "engine": { "type": "string" },
           "version": { "type": "string" },
           "level": { "enum": [1, 2, 3] },
+          "contract": { "type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "The version of the adapter contract (spec/adapter.d.ts) that the source's adapter implements, MAJOR.MINOR" },
           "identity": {
             "type": "object",
             "required": ["user", "can_write"],
@@ -61,6 +62,13 @@
             "required": ["user"],
             "additionalProperties": false,
             "properties": { "user": { "type": "string" } }
+          },
+          "connector": {
+            "type": "object",
+            "description": "The custom connector that served this source (type: module). package and version are null for a connector named by a path",
+            "required": ["package", "version"],
+            "additionalProperties": false,
+            "properties": { "package": { "type": ["string", "null"] }, "version": { "type": ["string", "null"] } }
           }
         }
       }

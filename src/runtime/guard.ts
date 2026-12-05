@@ -1,0 +1,52 @@
+// The guard of observe mode: the routines with side effects and the session statements that a source's
+// card lists, checked against a statement before it reaches the adapter. See the card's `guard` in
+// spec/adapter.d.ts for what each list means.
+import type { DialectCard } from "../../spec/adapter.js";
+import { leadingKeywords, lex, routineCalls } from "./lexer.js";
+
+export type Refusal = { kind: "routine"; entry: string } | { kind: "statement"; entry: string };
+
+/**
+ * The first entry of the card's guard lists that the statement uses, or null.
+ *
+ * An unquoted name is folded the way the engine folds it, and so is each list entry, so that a list written
+ * in lower case also serves an engine that folds to upper case. On an engine that does not fold, an unquoted
+ * name compares without regard to case, which refuses more rather than less. A quoted name compares exactly.
+ * An unqualified entry matches the routine's own name whatever qualifies it; a qualified entry matches only
+ * a call whose last parts are those names.
+ */
+export function guardRefusal(card: DialectCard, text: string): Refusal | null {
+  const { sideEffectRoutines, sessionStatements } = card.guard;
+  if (!sideEffectRoutines.length && !sessionStatements.length) return null;
+  const tokens = lex(text, { quote: card.identifiers.quote, dollarQuotes: card.parameters.style === "numbered" });
+
+  const fold = card.identifiers.unquotedFold;
+  const foldEntry = (s: string) => (fold === "upper" ? s.toUpperCase() : fold === "lower" ? s.toLowerCase() : s);
+  const same = (part: { text: string; quoted: boolean }, entry: string) =>
+    part.quoted ? part.text === foldEntry(entry) : fold === "none" ? part.text.toLowerCase() === entry.toLowerCase() : foldEntry(part.text) === foldEntry(entry);
+
+  if (sideEffectRoutines.length) {
+    const entries = sideEffectRoutines.map((e) => ({ entry: e, parts: e.split(".") }));
+    for (const call of routineCalls(tokens)) {
+      for (const { entry, parts } of entries) {
+        if (parts.length > call.parts.length) continue;
+        const tail = call.parts.slice(call.parts.length - parts.length);
+        if (parts.every((p, i) => same(tail[i]!, p))) return { kind: "routine", entry };
+      }
+    }
+  }
+  if (sessionStatements.length) {
+    const entries = sessionStatements.map((e) => ({ entry: e, words: e.trim().toUpperCase().split(/\s+/) }));
+    for (const lead of leadingKeywords(tokens)) {
+      for (const { entry, words } of entries) if (words.length <= lead.length && words.every((w, i) => lead[i] === w)) return { kind: "statement", entry };
+    }
+  }
+  return null;
+}
+
+/** The message of a refusal, as the envelope carries it. */
+export function refusalMessage(r: Refusal): string {
+  return r.kind === "routine"
+    ? `${r.entry} is on the source's list of routines with side effects, which observe mode refuses`
+    : `${r.entry} is on the source's list of session statements, which observe mode refuses`;
+}
