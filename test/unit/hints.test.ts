@@ -117,6 +117,30 @@ describe("next and see in the envelope", () => {
     expect(again.envelope.error).toMatchObject({ next: CODE_DOCS.UNKNOWN_COLUMN.next, see: "nf guide UNKNOWN_COLUMN" });
     expect(again.envelope.evidence[0]!.error).toMatchObject({ next: CODE_DOCS.UNKNOWN_COLUMN.next, see: "nf guide UNKNOWN_COLUMN" });
   });
+
+  it("are never journaled for a journaled refusal that has a raise site's own next", async () => {
+    const dir = runsDir();
+    const script = "export default async () => { const r = await sql`SELECT id FROM orders`; await notes.propose({ table: 'orders', text: 'x', evidence: [r.ref] }); }";
+    const first = await run(opts(script, fakeAdapter("db", [good]), { runsDir: dir }));
+    expect(first.exit).toBe(4);
+    expect(first.envelope.error).toMatchObject({ code: "REFUSED", see: "nf guide REFUSED" });
+    expect(first.envelope.error!.next).toMatch(/notes\.propose/);
+    const entries = readFileSync(join(dir, first.envelope.run.id, "journal.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; error?: object });
+    const refusal = entries.find((e) => e.kind === "note");
+    expect(Object.keys(refusal!.error!).sort()).toEqual(["code", "message"]);
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: first.envelope.run.id });
+    expect({ exit: again.exit, code: again.envelope.error?.code, message: again.envelope.error?.message }).toEqual({
+      exit: first.exit, code: first.envelope.error?.code, message: first.envelope.error?.message,
+    });
+  });
+
+  it("point a workspace refusal to local.table and local.sql", async () => {
+    const { exit, envelope } = await run(opts("export default async () => local.sql`CREATE TABLE t (id INTEGER)`", fakeAdapter("db", [])));
+    expect(exit).toBe(4);
+    expect(envelope.error!.code).toBe("READ_ONLY");
+    expect(envelope.error!.next).toMatch(/local\.table.*local\.sql/);
+    expect(envelope.error!.next).not.toMatch(/propose/);
+  });
 });
 
 describe("the resume hint", () => {
@@ -167,6 +191,10 @@ describe("the warning for a result cut at the default limit", () => {
     const limited = await run(opts("export default async () => (await sql`SELECT id FROM big`.opts({ limit: 5 })).length", fakeAdapter("db", [big])));
     expect(limited.envelope.evidence[0]!.truncated).toBe(true);
     expect(limited.envelope.warnings).toEqual([]);
+
+    // A null limit is the default limit, so the warning names it.
+    const nullLimit = await run(opts("export default async () => (await sql`SELECT id FROM big`.opts({ limit: null })).length", fakeAdapter("db", [big])));
+    expect(nullLimit.envelope.warnings).toEqual([cut("q1", "SELECT id FROM big")]);
 
     const sampled = await run(opts("export default async () => (await catalog.sample('orders', 5)).length", fakeAdapter("db", [{ match: /orders/, rows: big.rows }])));
     expect(sampled.envelope.result).toBe(5);
@@ -226,11 +254,17 @@ describe("NO_CONFIG", () => {
 
   it("gives a minimal nf.yaml for one PostgreSQL source when no file was named", () => {
     delete process.env.NF_CONFIG;
+    // An empty folder outside any repository, so that no nf.yaml is found in it or above it.
+    const empty = mkdtempSync(join(tmpdir(), "nf-hints-noconfig-"));
+    const cwd = process.cwd();
     let error: unknown;
     try {
+      process.chdir(empty);
       findConfig();
     } catch (e) {
       error = e;
+    } finally {
+      process.chdir(cwd);
     }
     expect(error).toBeInstanceOf(UsageError);
     const e = error as UsageError;

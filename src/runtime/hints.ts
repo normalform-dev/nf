@@ -192,9 +192,9 @@ export const CODE_DOCS = {
     next: "Pass arguments that match meta.args, or fix the call's options or parameters as the message says.",
   },
   BAD_CONFIG: {
-    meaning: "nf.yaml or a file it names is invalid.",
+    meaning: "nf.yaml or a file it names is invalid, or a variable it reads is unset or empty and has no default.",
     owner: "operator",
-    next: `${STOP} nf.yaml needs fixing, which a script cannot do.`,
+    next: `${STOP} nf.yaml, a file it names or an environment variable it reads needs fixing, which a script cannot do.`,
   },
   NO_CONFIG: {
     meaning: "nf cannot find nf.yaml.",

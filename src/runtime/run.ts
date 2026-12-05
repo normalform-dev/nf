@@ -209,6 +209,7 @@ const NEXT = {
   rows: "Read fewer rows: aggregate or filter in SQL, or set a smaller .opts({ limit }). If the question needs more, run it again with a larger --budget rows=<n>.",
   load: "Load fewer rows: filter or aggregate the query in SQL before local.table loads it. If the question needs more, run it again with a larger --budget rows=<n>.",
   propose: "Give propose() one INSERT, UPDATE or DELETE on one table, written as the message says.",
+  workspace: "The workspace runs one SELECT per call and reads no files or URLs: make a table with local.table from a query or from rows the script holds, and read it with local.sql.",
 } as const;
 /** The kinds of call that --resume answers from the journal when they succeeded; propose and apply always run again. */
 const RESUMABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
@@ -774,7 +775,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // Only a string reaches the evidence: a phase or label of another type is refused below.
       const ev: EvidenceEntry = { ref, phase: typeof options.phase === "string" ? options.phase : null, label: typeof options.label === "string" ? options.label : "", kind: KINDS.has(kind) ? kind : "sql", source: sourceName };
       evidence.push(ev);
-      if (isSql && !internal.load && options.limit === undefined) defaultCut.add(ref);
+      if (isSql && !internal.load && options.limit == null) defaultCut.add(ref);
       let adapter: Adapter | undefined;
       let r: Rendered | undefined;
       let key = "";
@@ -1248,7 +1249,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
       Object.assign(ev, { elapsed_ms: Math.round(performance.now() - t), error: err });
       // The raise site's own advice stays on the host: the journal and the sandbox get the error without it.
-      const next = e instanceof StopError || e instanceof UsageError || e instanceof SignOnError ? e.next : undefined;
+      // On the workspace, READ_ONLY and DENIED come from DuckDB's own limits, not from a guard or an identity.
+      const next =
+        (e instanceof StopError || e instanceof UsageError || e instanceof SignOnError ? e.next : undefined) ??
+        (ev.source === WORKSPACE && (err.code === "READ_ONLY" || err.code === "DENIED") ? NEXT.workspace : undefined);
       if (next) siteNext.set(ev.ref, next);
       // A failed call is journaled under its key, so that a replay gives the same failure. A resume runs it again.
       if (key && e instanceof DbError && !opts.replay)
