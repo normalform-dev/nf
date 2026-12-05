@@ -243,7 +243,7 @@ If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file
 
 ## Next steps
 
-- [examples/scripts/README.md](examples/scripts/README.md) lists more than 25 example scripts, ordered from a first query to proposing a change, each with the question it answers and the features it uses, and [examples/recover](examples/scripts/README.md#recovery-pairs) holds a failing script and its fix for each error code a script can cause.
+- [examples/scripts/README.md](examples/scripts/README.md) lists more than 25 example scripts, ordered from a first query to proposing a change, each with the question it answers and the features it uses, and [examples/recover](examples/recover) holds a failing script and its fix for each error code a script can cause.
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code. Its [field notes](docs/reference.md#field-notes) section explains how a script proposes a note about a table or column, and how a person accepts it with `nf notes` so that later runs see it.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
