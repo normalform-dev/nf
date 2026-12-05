@@ -21,7 +21,7 @@ The agent's answer is its final text, and the table it answers with is the resul
 
 ## The tasks
 
-[tasks.json](tasks.json) holds 37 tasks, each with a reference solution and, where it needs one, an oracle query that the harness runs when it scores.
+[tasks.json](tasks.json) holds 37 tasks, each with a reference solution and, where it needs one, an oracle query that the harness runs once, before the first transcript of the task lets an agent act, and scores every transcript of the task against.
 
 The 20 accuracy questions come from the BIRD Mini-Dev databases `formula_1` and `student_club`, ten from each, and their gold queries return between 1 and 20 rows. The `--seed` option shuffles each database's questions, and the first five of each become the tuning questions while the other five are held out. Prompts are tuned against the tuning questions only, and the held-out questions decide the accuracy criterion.
 
@@ -149,4 +149,4 @@ Always pass `--arms cold` with a variant. The `pasted` arm does not run `nf`, so
 
 ## Data and licence
 
-The accuracy questions, their gold queries and the `formula_1` and `student_club` databases come from BIRD Mini-Dev ([birdsql/bird_mini_dev](https://huggingface.co/datasets/birdsql/bird_mini_dev)), which is published under CC BY-SA 4.0. `tasks.json` copies the questions and gold queries it uses under that licence. The feature tasks F1 to F5 and F7 ask new questions of the same databases.
+The accuracy questions, their gold queries and the `formula_1` and `student_club` databases come from BIRD Mini-Dev ([birdsql/bird_mini_dev](https://huggingface.co/datasets/birdsql/bird_mini_dev)), which is published under CC BY-SA 4.0. `tasks.json` copies the questions and gold queries it uses under that licence. The feature tasks F1 to F3, F5 and F7 ask new questions of the same databases.
