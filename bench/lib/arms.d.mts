@@ -7,7 +7,7 @@ export interface ArmStats {
 }
 export declare const ARMS: string[];
 export declare const BASELINE_ARMS: string[];
-export declare function countEvidence(stats: ArmStats, envelope: { evidence: readonly { kind: string; source?: string; error?: { code: string } }[] }): void;
+export declare function countEvidence(stats: ArmStats, envelope: { evidence: readonly { kind: string; source?: string; statement?: string; error?: { code: string } }[] }): void;
 export interface Arm {
   system: string;
   tools: { name: string }[];

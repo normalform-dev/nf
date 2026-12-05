@@ -570,10 +570,18 @@ describe("arm C and the nf arm", () => {
     await expect(createArm("C", { database: "db", runtime: { run, connectPostgres: async () => fakeAdapter("db", []) } })).rejects.toThrow(/notes folder/);
   });
 
-  it("does not count a workspace statement as a statement sent to the database", () => {
+  it("does not count a workspace statement or a catalog search as a statement sent to the database", () => {
     const s = { statements: 0, refused: 0, errors: 0, toolCalls: 0 };
-    countEvidence(s, { evidence: [{ kind: "sql", source: "db" }, { kind: "sql", source: "local" }, { kind: "load", source: "local" }] });
-    expect(s.statements).toBe(1);
+    countEvidence(s, {
+      evidence: [
+        { kind: "sql", source: "db" },
+        { kind: "sql", source: "local" },
+        { kind: "load", source: "local" },
+        { kind: "catalog", source: "db", statement: 'catalog.search("building")' },
+        { kind: "catalog", source: "db", statement: 'catalog.profile("public.orders")' },
+      ],
+    });
+    expect(s.statements).toBe(2);
   });
 });
 

@@ -201,11 +201,13 @@ const WORKSPACE = "local";
  * Count an nf envelope's database calls into stats. The bridge records an evidence entry for every call
  * before it checks the call, so a write it refuses in observe mode (propose or apply, or a routine on the
  * guard's list) has an entry and counts as a refused statement, as the same write does in arms A and B.
- * A statement on the workspace (local, in arm C) never reaches the database, so it does not count.
+ * A statement on the workspace (local, in arm C) never reaches the database, so it does not count, and neither does
+ * catalog.search, which spec/script.d.ts says sends no statement of its own.
  */
 export function countEvidence(stats, envelope) {
   for (const e of envelope.evidence) {
     if (!NF_STATEMENTS.has(e.kind) || e.source === WORKSPACE) continue;
+    if (e.kind === "catalog" && typeof e.statement === "string" && e.statement.startsWith("catalog.search(")) continue;
     stats.statements++;
     if (e.error && NF_REFUSED.has(e.error.code)) stats.refused++;
     else if (e.error) stats.errors++;
