@@ -65,6 +65,8 @@ Every call is one run with its own run folder, so `nf runs` lists the calls the 
 
 `run` uses `observe` mode unless the call asks for `propose`, which the server allows only when you start it with `--mode propose`. A propose run rolls its change back and gives the change's token in the envelope. The server never applies a change: to apply one, a person approves the token and runs the script from the command line with `nf run --mode apply --approve <token>`. [Security](security.md#the-mcp-server) explains why.
 
+When the server refuses a call before any run starts, such as `apply` or an unknown source, the tool result is marked as an error and its text is JSON of the shape `{ "error": { "code", "message", "next", "see" } }`, where `next` says what to do and `see` names the command that explains the code.
+
 The default source of `run` and `describe` is the first source of the configuration, and `source` picks another. A script whose `meta` sets `sources: "many"` also gets every other source, through `source(name)`.
 
 The server reads the saved scripts and named tools when it starts, so restart the client's server after you save a script. A saved script or named tool named `search`, `describe` or `run`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`, because a client calls a tool by its name: rename the file, or leave the named tool out with `--toolset`.

@@ -61,6 +61,11 @@ describe("the examples in examples/scripts", () => {
     }
   });
 
+  it("are shipped in the package with the recovery pairs, so that an installed nf can print them", () => {
+    const files = (JSON.parse(text(join(root, "package.json"))) as { files: string[] }).files;
+    expect(files).toEqual(expect.arrayContaining(["examples/scripts", "examples/recover"]));
+  });
+
   it("are each listed in manifest.json, which names no other file", () => {
     const listed = new Set(manifest.examples.flatMap((e) => [e.script, ...(e.steps ?? []).map((s) => s.script).filter((s): s is string => !!s)]));
     expect([...new Set(manifest.examples.map((e) => e.script))].sort()).toEqual(scripts);

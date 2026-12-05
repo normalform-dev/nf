@@ -32,10 +32,10 @@ Apart from `--help` and `nf mcp`, every command prints exactly one JSON document
 When `check`, `catalog`, `types`, `adapter test`, `sources`, `runs`, `scripts` or `notes` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, a `--script` name with no saved script, a saved script whose comment has a malformed `@param` line, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
 
 ```json
-{ "ok": false, "error": { "code": "USAGE", "message": "..." } }
+{ "ok": false, "error": { "code": "USAGE", "message": "...", "next": "...", "see": "nf guide USAGE" } }
 ```
 
-Its `error` has the shape of the envelope's `error`, except that it does not yet carry `next` and `see`, and the document has no other envelope fields. From reading `meta` onward, `run` prints a full envelope even when it fails before the script starts, for example with `BAD_META`, `TOO_MANY_SOURCES`, `NO_SUCH_RUN` or a sign-on error.
+Its `error` has the shape of the envelope's `error`, but the document has no other envelope fields. `next` says what to do, in one or two sentences, and `see` is the command that explains the code in full. For `NO_CONFIG` without `--config` or `NF_CONFIG`, `next` says where `nf` looks for `nf.yaml` and holds a minimal `nf.yaml` for one PostgreSQL source. From reading `meta` onward, `run` prints a full envelope even when it fails before the script starts, for example with `BAD_META`, `TOO_MANY_SOURCES`, `NO_SUCH_RUN` or a sign-on error.
 
 ## Options
 
@@ -621,7 +621,7 @@ The run of `describe` without a statement is the exception to the budgets. It re
 | `<named tool>` | The tool's parameters, as `listTools` gives them | Runs the named tool through `invokeTool`, with the identity of the `NF_AUTH_<SERVICE>` variables, and returns the run's envelope, whose `result` is the rows. The input schema leaves out a parameter that a token claim fills, and does not accept one |
 | `<saved script>` | The script's `@param` arguments, or its `meta.args` | Runs the saved script in `observe` mode through `runSavedScript` and returns the run's envelope |
 
-A tool result is marked with `isError: true` when the run's exit code is not 0, and its text is then the envelope with the run's `error`. The server checks each call's arguments before a run starts: the SDK checks them against the tool's input schema, and `nf` refuses an empty `text`, `script` or `statement`, an empty `tables` list, an unknown `source` and a `mode` it does not allow. A refused call returns `isError: true` with a message, and no run folder exists for it. A saved script that cannot be read is left out with a line on stderr, as `nf scripts` lists it with its error. A named tool or saved script whose name is `search`, `describe` or `run`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`.
+A tool result is marked with `isError: true` when the run's exit code is not 0, and its text is then the envelope with the run's `error`. The server checks each call's arguments before a run starts: the SDK checks them against the tool's input schema, and `nf` refuses an empty `text`, `script` or `statement`, an empty `tables` list, an unknown `source` and a `mode` it does not allow. A refused call returns `isError: true`, and no run folder exists for it. Its text is JSON of the shape `{ "error": { "code", "message", "next", "see" } }`, with `BAD_ARGS` for a bad argument, `NO_SOURCE` for an unknown source, and `REFUSED` for `apply`, or for `propose` on a server started for `observe`. A saved script that cannot be read is left out with a line on stderr, as `nf scripts` lists it with its error. A named tool or saved script whose name is `search`, `describe` or `run`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`.
 
 ## Run folders
 

@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
 import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
 import type { Limits } from "../runtime/meta.js";
 import { ensureNfDir, ensureNfDirHolding } from "../runtime/nf-dir.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
@@ -468,9 +469,14 @@ main(process.argv.slice(2)).then(
     else if (e instanceof SignOnError) [code, exit] = [e.code, EXIT.signOn];
     else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
     else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.script];
+    const message = (e as Error).message;
+    // A raise site may carry its own advice in next; otherwise the code's entry gives it.
+    const { next, see } = hintOf(code, (e as { next?: unknown }).next as string | undefined);
     // stdout of nf mcp carries only the protocol, so its failures go to stderr.
-    if (process.argv[2] === "mcp") err(`nf mcp: ${code}: ${(e as Error).message}`);
-    else out({ ok: false, error: { code, message: (e as Error).message } });
+    if (process.argv[2] === "mcp") {
+      err(`nf mcp: ${code}: ${message}`);
+      err(`nf mcp: next: ${next}`);
+    } else out({ ok: false, error: { code, message, next, see } });
     process.exit(exit);
   },
 );

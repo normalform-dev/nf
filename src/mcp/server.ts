@@ -7,7 +7,8 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod";
 import type { Adapter, CatalogColumn, CatalogKey, CatalogTable } from "../../spec/adapter.js";
 import { tablesDts } from "../cli/typesgen.js";
-import { EXIT, UsageError } from "../runtime/errors.js";
+import { type Code, EXIT, UsageError } from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
 import type { Limits } from "../runtime/meta.js";
 import { type Mode, readMeta, run, type RunOptions, type RunOutcome, type SourceSpec } from "../runtime/run.js";
 import { listSavedScripts, loadSavedScript, runSavedScript, type SavedScript } from "../scripts/index.js";
@@ -41,8 +42,11 @@ export interface McpOptions {
 
 type Json = Record<string, unknown>;
 const text = (doc: unknown, isError = false): CallToolResult => ({ content: [{ type: "text", text: typeof doc === "string" ? doc : JSON.stringify(doc, null, 2) }], ...(isError ? { isError: true } : {}) });
-/** A call that was refused before any run started: no run folder exists for it. */
-const refuse = (message: string): CallToolResult => text(message, true);
+/**
+ * A call that was refused before any run started: no run folder exists for it. Its text is JSON with the error's
+ * code and message, and the next step and the guide topic that an envelope's error carries.
+ */
+const refuse = (code: Code, message: string, next?: string): CallToolResult => text({ error: { code, message, ...hintOf(code, next) } }, true);
 /** The envelope of a run as the tool's result, an error when the run did not exit 0. */
 const envelopeResult = (o: RunOutcome): CallToolResult => text(o.envelope, o.exit !== EXIT.ok);
 
@@ -155,7 +159,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   const isSource = (s: string) => Object.hasOwn(o.sources, s);
   /** The options of a run that reads a whole catalog: those of every run, with CATALOG_LIMITS. */
   const catalogRun = (): Omit<RunOptions, "script" | "sources"> => ({ ...common(), budget: { ...o.budget, ...CATALOG_LIMITS } });
-  const unknownSource = (s: string) => refuse(`there is no source ${s}. Sources: ${names.join(", ")}`);
+  const unknownSource = (s: string) => refuse("NO_SOURCE", `there is no source ${s}. Sources: ${names.join(", ")}`, `Pick one of these sources: ${names.join(", ")}.`);
   /** The sources of a script's run: the default one, and every other one too when its meta says sources: "many". */
   async function sourcesFor(script: string, first: string): Promise<{ sources: Record<string, SourceSpec>; defaultSource: string }> {
     let many = false;
@@ -177,7 +181,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     },
     async ({ text: t }) => {
       const needle = t.trim().toLowerCase();
-      if (!needle) return refuse("search: give the text to look for in text");
+      if (!needle) return refuse("BAD_ARGS", "search: give the text to look for in text");
       const out = await run({ ...common(), script: SEARCH_SCRIPT, args: { text: t.trim() }, sources: o.sources, defaultSource: names[0]! });
       if (out.exit !== EXIT.ok) return envelopeResult(out);
       return text({
@@ -202,14 +206,14 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     async ({ source, tables, statement }) => {
       const name = source ?? names[0]!;
       if (!isSource(name)) return unknownSource(name);
-      if (statement !== undefined && tables !== undefined) return refuse("describe takes tables or a statement, not both");
+      if (statement !== undefined && tables !== undefined) return refuse("BAD_ARGS", "describe takes tables or a statement, not both");
       if (statement !== undefined) {
-        if (!statement.trim()) return refuse("describe: the statement is empty");
+        if (!statement.trim()) return refuse("BAD_ARGS", "describe: the statement is empty");
         const out = await run({ ...common(), script: DESCRIBE_STATEMENT_SCRIPT, args: { statement }, sources: pick([name]) });
         if (out.exit !== EXIT.ok) return envelopeResult(out);
         return text({ run: out.envelope.run.id, source: name, columns: out.envelope.result });
       }
-      if (tables !== undefined && !tables.length) return refuse("describe: tables is empty; leave it out for every table");
+      if (tables !== undefined && !tables.length) return refuse("BAD_ARGS", "describe: tables is empty; leave it out for every table");
       // The adapter the run connects is kept, because nf types names a row's keys by its rowKey, which the mapepire
       // adapter has and the contract does not.
       let adapter: Adapter | undefined;
@@ -241,10 +245,12 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     },
     async ({ script, args, mode, source }) => {
       const m = mode ?? "observe";
-      if (m === "apply") return refuse("run: this server never applies a change. Apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token that a propose run gave");
-      if (m !== "observe" && m !== "propose") return refuse(`run: mode ${m}: use observe or propose`);
-      if (m === "propose" && maxMode === "observe") return refuse("run: this server was started for observe mode only; start it with nf mcp --mode propose to propose changes");
-      if (!script.trim()) return refuse("run: the script is empty");
+      if (m === "apply")
+        return refuse("REFUSED", "run: this server never applies a change. Apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token that a propose run gave", "Stop and give the person the change's token, its affected rows and its sample from the propose run; only the person applies it.");
+      if (m !== "observe" && m !== "propose") return refuse("BAD_ARGS", `run: mode ${m}: use observe or propose`);
+      if (m === "propose" && maxMode === "observe")
+        return refuse("REFUSED", "run: this server was started for observe mode only; start it with nf mcp --mode propose to propose changes", "Stop and tell the person that proposing a change needs the server started with nf mcp --mode propose.");
+      if (!script.trim()) return refuse("BAD_ARGS", "run: the script is empty");
       const first = source ?? names[0]!;
       if (!isSource(first)) return unknownSource(first);
       const out = await run({ ...common(), script, args: args ?? {}, mode: m as Mode, ...(await sourcesFor(script, first)) });
