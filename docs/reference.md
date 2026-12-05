@@ -65,7 +65,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 
 | Field | Default | Interpolated | Meaning |
 |---|---|---|---|
-| `sources.<name>` | None | | One source. The name may hold letters, digits, `_` and `-`, and starts with a letter or `_` |
+| `sources.<name>` | None | | One source. The name may hold letters, digits, `_` and `-`, and starts with a letter or `_`. It may not be `local`, which is the run's [workspace](#workspace) |
 | `sources.<name>.type` | None | No | `postgres` for the PostgreSQL adapter, `mapepire` for a database reached through a JDBC driver and the Mapepire server, or `module` for a custom connector. The fields from `url` to `connectTimeoutMs` below belong to `postgres`, and the `mapepire` fields follow them |
 | `sources.<name>.url` | None | Yes | A PostgreSQL connection URL. After its variables are filled in, it must start with `postgres://` or `postgresql://` in any letter case, or the command stops with `BAD_CONFIG` before it signs on. An empty value, such as one that `${URL:-}` gives, counts as no URL, and a socket path is not accepted. The separate fields below win over the matching parts of the URL, and the parts they leave out come from the URL. A URL with the right scheme that cannot be parsed stops the command with `SIGN_ON_FAILED` |
 | `sources.<name>.host`, `port`, `database` | None | Yes | Where the database is |
@@ -160,7 +160,7 @@ The keys come in the order the design gives, `nf_run` before `nf_ref`. The sqlco
 | Key | Default | What it counts |
 |---|---|---|
 | `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. A named tool call costs 1 like a `sql` call, and the catalog reads that check its [template parameters](#mcp-toolbox-files) cost 1 each, once per run. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`, except when the `propose` warned that the `UPDATE` alters the primary key: `apply` then costs 1, because it does not read the rows by key. A call answered from the journal costs nothing |
-| `rows` | 100000 | Rows read across the run by `sql` and `catalog` calls. A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. When the rows that other calls hold leave a call less than that, it waits for those calls to finish and checks again. A call stops with `BUDGET_EXCEEDED` only when the rows already read leave none, or when its statement has more rows than were left. Rows that `propose` and `apply` touch are not counted |
+| `rows` | 100000 | Rows read across the run by `sql` and `catalog` calls, and rows that `local.table` copies into the [workspace](#workspace). A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. When the rows that other calls hold leave a call less than that, it waits for those calls to finish and checks again. A call stops with `BUDGET_EXCEEDED` only when the rows already read leave none, or when its statement has more rows than were left. Rows that `propose` and `apply` touch are not counted |
 | `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements in flight on the server. Each statement is given the time left as its deadline, and the source cancels a statement that reaches it. If a statement is still running a second after its deadline, `nf` asks the source to cancel that statement alone, by its evidence ref |
 | `estimatedRows` | None | Refuses a `sql` call whose optimizer estimate is larger, before it runs |
 | `resultBytes` | 1000000 | The size of the returned value as JSON |
@@ -216,6 +216,68 @@ A connector built with the adapter kit gives a column the type its driver report
 
 The canonical form is the statement with each fragment written as above and each parameter as `?`. It is the same on every engine, and the envelope shows it as `portable` when it differs from the statement sent. In its text, `nf` puts a backslash before each `\`, `{`, `}` and `?`, so a `jsonb` `?` operator appears as `\?`. Journal keys and change tokens are computed from the canonical form.
 
+## Workspace
+
+Every run has a workspace of its own, `local`, which is an in-memory DuckDB database. A script loads rows into it from one or more sources, joins them there with SQL, and returns only the result, so the rows never pass through the script or the model. The run opens the workspace on the first `local` call and deletes it when the run ends, so a run that never uses it never loads DuckDB.
+
+In this script, customers come from a PostgreSQL source and revenue from a SQLite source. Neither query is awaited, so the rows go from each source straight to the workspace:
+
+```ts
+export const meta = { name: "revenue-by-region", description: "Revenue by region across two databases", sources: "many" } satisfies ScriptMeta;
+
+export default async function () {
+  const pg = source("pg"), lite = source("lite");
+
+  const customers = pg.sql`
+    SELECT c.id, c.name, r.name AS region
+    FROM customers c JOIN regions r ON r.id = c.region_id`;
+  const revenue = lite.sql`
+    SELECT o.customer_id, ${lite.sql.decimal(lite.sql`SUM(l.amount)`, 2)} AS revenue
+    FROM order_lines l JOIN orders o ON o.id = l.order_id
+    GROUP BY 1`;
+
+  // Neither query is awaited. The rows go from each source to the workspace.
+  await parallel([
+    () => local.table("customers", customers),
+    () => local.table("revenue", revenue),
+  ]);
+
+  return local.sql`
+    SELECT c.region, SUM(CAST(v.revenue AS DECIMAL(18, 2))) AS revenue
+    FROM revenue v JOIN customers c ON c.id = v.customer_id
+    GROUP BY 1 ORDER BY 1`;
+}
+```
+
+| Call | What happens |
+|---|---|
+| `local.table(name, query)` with a query that was not awaited | `nf` runs the query on its own source and copies the rows into a new workspace table on the host side. The rows never enter the sandbox. The call returns `{ table, rows, columns, ref }`: the table's name, its row count, its columns with their portable and workspace types, and the ref of the load's evidence entry |
+| `local.table(name, rows)` | `nf` loads an array of objects that the script already holds. When the rows are, unchanged, the result of a call, that call's columns give the workspace types; otherwise a column whose values are all whole numbers becomes `BIGINT`, and any other column `VARCHAR` |
+| `local.table(name, local.sql\`...\`)` | `nf` makes a derived table from a workspace query. This is a load like any other |
+| `local.sql` | The same tag as a source's `sql`, with the same fragments, budgets and evidence. Its evidence entries name the source `local` |
+
+`local.table` takes a table name of letters, digits and `_` that starts with a letter or `_`, at most 63 characters long. It refuses a name the workspace already has, compared without regard to case, and rows that are, unchanged, the result of a call that was cut at its row limit, with `BAD_ARGS`, which ends the run. `nf` recognises such rows by comparing them with what each call returned, so a copy of a cut result is refused too, but rows the script took from a cut result and changed, or a part of it, are loaded as rows the script built. Two loads started at once with the same name are refused the same way. A load of a query has no row limit of its own: it may read every row the `rows` budget has left, and it stops with `BUDGET_EXCEEDED` instead of loading a cut result, so a workspace table always holds every row its query returned. Because each such load holds the rest of the budget while it runs, loads of queries that a script starts in parallel run one after another. A `.opts({ limit })` on a query passed to `local.table` does not apply to the load.
+
+Each column gets its workspace type from the portable type of the column it came from:
+
+| Portable type | Workspace type |
+|---|---|
+| `decimal` with a scale | `DECIMAL(38, scale)` |
+| `integer` | `BIGINT` |
+| `date` | `DATE` |
+| `timestamp` | `TIMESTAMP`, in UTC. A value with an offset, such as `timestamptz`'s `Z`, is converted to UTC and loses the offset |
+| Anything else, a `decimal` without a scale included | `VARCHAR`. Cast it in SQL when you need another type, or use `sql.decimal` in the source query so that the column has a scale |
+
+A [restricted column](#restricted-columns) reaches the workspace as tokens, whether a query or the rows of a call load it, and its workspace type is `VARCHAR` whatever its type on the source. Equal values get equal tokens on every source, so a join, a `GROUP BY` or a `count(DISTINCT ...)` on the tokens gives the answer it would give on the values. `nf` checks a load at the point where its rows enter the workspace, with the source and the statement of the call that returned them, and refuses it with `RESTRICTED` as it would refuse that statement.
+
+Every row copied into the workspace counts against the `rows` budget, whether it came from a query or from the script. A load of a query is two evidence entries: one of kind `sql` on the query's source, as for any statement, and one of kind `load` on `local`, whose `table` names the workspace table and whose `from` gives the ref of the `sql` entry. A load of rows that the script holds is one `load` entry. `nf` compares those rows with what each call of the run returned, and when they equal a call's result, the entry's `from` gives that call's ref. When the script built the rows or changed any value of them, `from` is absent, and the entry says nothing about where the values came from.
+
+`local.sql` is read-only in every mode, not only in `observe`. DuckDB's own parser classifies each statement, and `nf` runs it only when it is a single `SELECT`. It refuses any other statement, such as `CREATE`, `INSERT`, `UPDATE`, `SET`, `PRAGMA`, `ATTACH`, `COPY` or `INSTALL`, with `READ_ONLY` and exit 4. The [guard](#the-guard-of-observe-mode) also checks every `local.sql` statement in every mode, against the workspace card's lists of file-reading table functions, such as `read_csv` and `read_text`, and of statements that change the session or reach outside it. `propose` and `apply` refuse a workspace statement with `REFUSED`, because the workspace has no writer. The workspace reads no file, URL or extension; [docs/security.md](security.md#the-workspace) explains how.
+
+In DuckDB, names compare without regard to case, quoted or not, and keep the case they were created with. A `DECIMAL` arrives as a string with its scale, a `BIGINT` or `HUGEINT` that does not fit a JavaScript number as a string, a `TIMESTAMP` with no zone and a `TIMESTAMP WITH TIME ZONE` in UTC with a `Z`. A list, struct, map, interval or time arrives in its JSON form, with the type `unknown`. A source query cannot be spliced into `local.sql`, and a workspace query cannot be spliced into a source's.
+
+On `--replay`, `nf` answers workspace statements from the journal and never opens DuckDB. On `--resume`, `nf` answers the source queries of loads from the journal and loads their rows again, charging them to the `rows` budget as it loads them, and runs every `local.sql` statement again, because its answer depends on the tables of the resumed run.
+
 ## Propose and apply
 
 | Rule | Detail |
@@ -245,7 +307,7 @@ An `applying` line with no line after it means that the run stopped between the 
 
 ## The guard of observe mode
 
-In `observe` mode, `nf` reads the text of each `sql` statement before it sends it, and refuses a statement that calls a routine on the source's list of routines with side effects, or that is a statement on its list of session statements. The refusal ends the run with `READ_ONLY` and exit 4, and the statement's evidence entry records the refusal with no rows, because nothing was sent. `describe()`, `explain()`, `catalog` calls and runs in `propose` or `apply` mode are not checked.
+In `observe` mode, `nf` reads the text of each `sql` statement before it sends it, and refuses a statement that calls a routine on the source's list of routines with side effects, or that is a statement on its list of session statements. The refusal ends the run with `READ_ONLY` and exit 4, and the statement's evidence entry records the refusal with no rows, because nothing was sent. `describe()`, `explain()`, `catalog` calls and runs in `propose` or `apply` mode are not checked, except that a `local.sql` statement is checked in every mode, against the lists of the [workspace](#workspace)'s card.
 
 `nf` skips string literals, quoted names, comments and dollar-quoted strings while it reads, so a routine's name in a string such as `'pg_advisory_lock(1)'` is not refused. A call counts with or without a schema, with white space or comments before its parenthesis, and in any case of letters, because PostgreSQL folds an unquoted name to lower case. A listed name after a dot counts too, with or without a parenthesis, because PostgreSQL reads `(777::bigint).pg_advisory_lock` as the call `pg_advisory_lock(777::bigint)`; this also refuses a column or table that happens to share a listed routine's name, such as `t.dblink`. `nf` treats only the white space characters that PostgreSQL treats as white space (space, tab, line feed, carriage return, form feed and vertical tab) as white space, and reads any other character above code point 127, such as a non-breaking space, as part of a name, as PostgreSQL does. A quoted name counts only when it matches exactly, as in `"pg_advisory_lock"(1)`. The values of parameters are never read, because they cannot call anything.
 
@@ -366,9 +428,9 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `SYNTAX`, `TYPE`, `OTHER` | 3 | A syntax error, a type error, or another database error, including a result with two columns of the same name. When the engine says where in the statement it found the error, `position` gives that place, counted from 1 in Unicode code points, so that a character outside the Basic Multilingual Plane, such as an emoji, counts as one even though JavaScript stores it as two | No |
 | `TIMEOUT` | 3 | The statement reached its own deadline and was cancelled | No |
 | `REPLAY_MISS` | 3 | A replay met a call its journal does not have | Yes |
-| `REFUSED` | 4 | The run mode does not allow the call, the source has no writer, `propose` was given a statement it does not take, `save()` was called in a run with `--no-journal`, or the script made a call after it had returned, which does not change the run's outcome | Yes |
-| `READ_ONLY` | 4 | The engine refused a write on the read path, or the [guard of observe mode](#the-guard-of-observe-mode) refused a statement that calls a routine with side effects or is a session statement, before sending it. A Db2 for i source refuses those statements in every mode | Yes |
-| `DENIED` | 4 | The identity lacks the privilege | Yes |
+| `REFUSED` | 4 | The run mode does not allow the call, the source has no writer, `propose` or `apply` was given a workspace statement, `propose` was given a statement it does not take, `save()` was called in a run with `--no-journal`, or the script made a call after it had returned, which does not change the run's outcome | Yes |
+| `READ_ONLY` | 4 | The engine refused a write on the read path, the [guard of observe mode](#the-guard-of-observe-mode) refused a statement that calls a routine with side effects or is a session statement, before sending it, or the [workspace](#workspace) refused a statement that is not a single `SELECT`. A Db2 for i source and the workspace refuse those statements in every mode | Yes |
+| `DENIED` | 4 | The identity lacks the privilege, or the workspace refused to read a file | Yes |
 | `RESTRICTED` | 4 | A statement exposed to a [restricted column](#restricted-columns) returned a column that is not a plain reference to a table's column, such as an expression, a count, a whole row or a column of a view. The statement ran, but `nf` passed none of its rows on, and its evidence entry records the refusal with no rows | Yes |
 | `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, its `url` cannot be parsed, or a connector's `connect` threw. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
 | `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files`, or on Db2 for i a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` on a source without `allowSpecialAuthorities` | Before the script starts |
@@ -388,8 +450,8 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded. A CPU limit reached while it loaded is `SCRIPT_CPU_LIMIT` instead. A [saved script](#saved-scripts) whose comment has a malformed `@param` line, an unknown type or a name given twice fails with it too | Before the script starts |
 | `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
 | `BAD_META` | 2 | `meta` is missing or invalid. A CPU limit reached while `nf` reads it, in a getter or a `toJSON`, is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
-| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args` or a saved script's `@param` lines. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase. A [named tool](#mcp-toolbox-files) call also ends the run with `BAD_ARGS` before anything is sent when its parameters are not one object, name a parameter the tool does not have, pass a parameter that the run's identity fills, leave out a required parameter, or give a value of the wrong type or outside its `allowedValues`, `excludedValues`, `minValue` or `maxValue`, and when a template parameter is not a table of the source or a column of a table the call reads | Yes |
-| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, a level 1 connector whose source does not set `readOnlyAccount: true`, a `restricted` entry that is not `schema.table.column` or names a column the catalog does not have, a source with restricted columns whose adapter's card does not state `features.columnOrigin`, a token key file that is not 64 hexadecimal digits, and a Toolbox file that `nf` refuses, as [MCP Toolbox files](#mcp-toolbox-files) lists | Before the script starts |
+| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args` or a saved script's `@param` lines. While the script runs, a call whose `.opts()` gives a `phase` that is neither a string nor `null`, or a `label` that is not a string, ends the run with `BAD_ARGS` before anything is sent, and its evidence entry shows no phase. A [named tool](#mcp-toolbox-files) call also ends the run with `BAD_ARGS` before anything is sent when its parameters are not one object, name a parameter the tool does not have, pass a parameter that the run's identity fills, leave out a required parameter, or give a value of the wrong type or outside its `allowedValues`, `excludedValues`, `minValue` or `maxValue`, and when a template parameter is not a table of the source or a column of a table the call reads. So does a `local.table` call with a name that is not plain or that the workspace already has, rows that are not objects, or rows that are, unchanged, the result of a call that was cut at its limit | Yes |
+| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, a source named `local`, a level 1 connector whose source does not set `readOnlyAccount: true`, a `restricted` entry that is not `schema.table.column` or names a column the catalog does not have, a source with restricted columns whose adapter's card does not state `features.columnOrigin`, a token key file that is not 64 hexadecimal digits, and a Toolbox file that `nf` refuses, as [MCP Toolbox files](#mcp-toolbox-files) lists | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
 | `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume`, `--replay`, `nf runs show` or `nf scripts save --from-run` is malformed or not in the runs folder, or `nf runs show` found the run without an envelope | Before the script starts |
 | `NOT_SEEDED` | 2 | `nf adapter test` found that the source's database does not hold the seeded shop, so it sent nothing that could write. The message lists what differs, such as a table's row count or the status of order 7 | Before the suite's cases start |
@@ -408,7 +470,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
 | `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `"proven"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `"declared"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name |
 | `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
-| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: "tool"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included |
+| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: "tool"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
 | `artifacts` | Files the script saved with `save()` |
 | `warnings` | Things the caller should know, such as a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run |
@@ -462,7 +524,7 @@ The contracts live in `spec/`. Two of them are TypeScript declarations: [spec/sc
 |---|---|
 | [spec/envelope.schema.json](../spec/envelope.schema.json) | The envelope that every run prints and keeps as `result.json` |
 | [spec/card.schema.json](../spec/card.schema.json) | A dialect card, which is `DialectCard` in `adapter.d.ts`: the engine's contract version, conformance level, parameter style, quoting, features, guard lists, the `exposing` lists of contract 1.1 and engine-specific extensions. A script reads it as `source(name).card`, and a run folder keeps each source's card in `sources.json` |
-| [spec/bridge.schema.json](../spec/bridge.schema.json) | The messages between the script's prelude, which runs inside the sandbox, and the host: the request of each kind of call (`sql`, `catalog`, `describe`, `explain`, `propose`, `apply` and `save`) with its answer or error, and the `info`, `budget`, `phase` and `log` messages. A second language binding of the script API is written against this file |
+| [spec/bridge.schema.json](../spec/bridge.schema.json) | The messages between the script's prelude, which runs inside the sandbox, and the host: the request of each kind of call (`sql`, `catalog`, `describe`, `explain`, `propose`, `apply`, `tool`, `load` and `save`) with its answer or error, and the `info`, `budget`, `phase` and `log` messages. A second language binding of the script API is written against this file |
 | [spec/note.schema.json](../spec/note.schema.json) | A field note: what a run learned about one table or column, the evidence refs behind it, its status (`proposed`, `accepted`, `rejected` or `stale`), the run that proposed it, who accepted it and when, and a digest of the subject's columns that marks the note stale when they change. No command writes notes yet |
 
 The tests check the fake and PostgreSQL adapters' cards against `card.schema.json`, and every message that passes between the prelude and the host, in the unit tests and the PostgreSQL tests alike, against `bridge.schema.json`.

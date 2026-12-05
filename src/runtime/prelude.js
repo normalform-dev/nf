@@ -51,6 +51,7 @@
     return Object.freeze({
       __parts: call.parts,
       __source: call.source,
+      __options: options,
       opts: (o) => query(call, { ...options, ...o }),
       describe: () => send({ ...call, kind: "describe" }, options).then((r) => r.columns),
       explain: () => send({ ...call, kind: "explain" }, options).then((r) => r.explain),
@@ -162,6 +163,21 @@
     sql: first?.sql,
     catalog: first?.catalog,
     sources: all,
+    /**
+     * The run's workspace. local.sql is the same tag as any source's and is read-only. local.table(name, q) with a
+     * query that has not been awaited copies its rows into a new table on the host, so they never enter the
+     * sandbox; local.table(name, rows) loads rows the script holds.
+     */
+    local: Object.freeze({
+      sql: makeSql("local"),
+      table: (name, from) => {
+        if (isQuery(from)) return send({ kind: "load", name, source: from.__source, parts: from.__parts }, from.__options);
+        if (!Array.isArray(from)) throw new TypeError("local.table: pass a query that has not been awaited, such as sql`SELECT ...`, or an array of rows");
+        // Rows a call returned carry its ref. The host takes it only as a hint: it compares the rows with what that
+        // call returned before it trusts the ref, the call's columns or whether the call was cut.
+        return send({ kind: "load", name, rows: from, ...(typeof from.ref === "string" ? { ref: from.ref } : {}) });
+      },
+    }),
     tools: toolsApi,
     source: (name) => {
       const s = all.find((x) => x.name === name);

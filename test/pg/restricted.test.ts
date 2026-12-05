@@ -48,9 +48,9 @@ const leaks = (text: string) => {
 };
 
 /** Run a script with customers.name restricted, check that no raw value leaves, and return the outcome. */
-async function attempt(text: string, extra: Partial<RunOptions> = {}) {
+async function attempt(text: string, extra: Partial<RunOptions> = {}, meta = META) {
   const out = await run({
-    script: META + text,
+    script: meta + text,
     sources: { shop: { connect: () => connectPostgres(shop), restricted: RESTRICTED } },
     runsDir,
     tokenKeyFile,
@@ -264,9 +264,65 @@ describe("the attempts of the gate, each of which returns tokens or is refused",
     expect(out.envelope.result).toBe(20000);
   });
 
-  // These attempts need the workspace and catalog content, which other parts of phase 3 add. Their loads,
-  // samples and profiles must call restrictResult from src/runtime/restricted.ts.
-  it.todo("a load into the workspace holds tokens");
+  it("a load into the workspace holds tokens, from a query and from rows the script holds", async () => {
+    const out = await attempt(`export default async () => {
+      const q = await local.table("c", sql\`SELECT id, name FROM customers\`);
+      const h = await local.table("h", await sql\`SELECT id, name FROM customers WHERE id <= 10 ORDER BY id\`);
+      const names = [...await local.sql\`SELECT name FROM c ORDER BY id LIMIT 5\`].map((r) => r.name);
+      const same = (await local.sql\`SELECT count(*) AS n FROM c JOIN h ON h.id = c.id AND h.name = c.name\`)[0].n;
+      const distinct = (await local.sql\`SELECT count(DISTINCT name) AS n FROM c\`)[0].n;
+      return { columns: [q.columns, h.columns], names, same, distinct };
+    }`);
+    expect(out.exit, JSON.stringify(out.envelope.error)).toBe(EXIT.ok);
+    const r = out.envelope.result as { columns: { name: string; type: string; nativeType: string }[][]; names: string[]; same: number; distinct: number };
+    // The restricted column is text in the workspace, whatever its type on the source; id keeps its type.
+    for (const cols of r.columns) expect(cols).toEqual([expect.objectContaining({ name: "id", nativeType: "BIGINT" }), expect.objectContaining({ name: "name", type: "text", nativeType: "VARCHAR" })]);
+    expect(r.names).toHaveLength(5);
+    for (const n of r.names) expect(n).toMatch(TOKEN);
+    // Both loads hold the same tokens for the same rows, so neither load tokenized the other's tokens again.
+    expect(r.same).toBe(10);
+    expect(r.distinct).toBe(new Set(raw).size);
+    const loads = out.envelope.evidence.filter((e) => e.kind === "load");
+    expect(loads.map((e) => [e.table, e.rows])).toEqual([["c", 2000], ["h", 10]]);
+  });
+
+  it("a load refuses an exposed query that returns a column with no origin, and loads nothing", async () => {
+    const out = await attempt(`export default async () => { await local.table("c", sql\`SELECT lower(name) AS n FROM customers\`); return 1; }`);
+    refused(out);
+    expect(out.envelope.evidence.some((e) => e.kind === "load" && e.rows !== undefined)).toBe(false);
+  });
+
+  it("a join on tokens in the workspace works across two sources: equal values get equal tokens", async () => {
+    // customers.region_id is restricted on one source and regions.id on another, so both join keys reach the
+    // workspace as tokens, and the join must give the same region counts as the raw join on the server.
+    const many = `export const meta = { name: "pg-restricted-join", description: "a join on tokens across sources", sources: "many" };\n`;
+    const out = await attempt(
+      `export default async () => {
+        const c = await local.table("c", source("crm").sql\`SELECT id, region_id FROM customers\`);
+        const r = await local.table("r", source("books").sql\`SELECT id, name FROM regions\`);
+        const keys = [...await local.sql\`SELECT region_id FROM c ORDER BY id LIMIT 3\`].map((x) => x.region_id);
+        const counts = [...await local.sql\`SELECT r.name AS region, count(*) AS n FROM c JOIN r ON r.id = c.region_id GROUP BY 1 ORDER BY 1\`];
+        return { types: [c.columns.find((x) => x.name === "region_id").nativeType, r.columns.find((x) => x.name === "id").nativeType], keys, counts };
+      }`,
+      {
+        sources: {
+          crm: { connect: () => connectPostgres({ ...shop, name: "crm" }), restricted: [...RESTRICTED, "public.customers.region_id"] },
+          books: { connect: () => connectPostgres({ ...shop, name: "books" }), restricted: ["public.regions.id"] },
+        },
+      },
+      many,
+    );
+    expect(out.exit, JSON.stringify(out.envelope.error)).toBe(EXIT.ok);
+    const r = out.envelope.result as { types: string[]; keys: string[]; counts: { region: string; n: number }[] };
+    expect(r.types).toEqual(["VARCHAR", "VARCHAR"]);
+    for (const k of r.keys) expect(k).toMatch(TOKEN);
+    const oracle = (await admin.query("SELECT r.name AS region, count(*)::int AS n FROM customers c JOIN regions r ON r.id = c.region_id GROUP BY 1 ORDER BY 1")).rows;
+    expect(r.counts).toEqual(oracle);
+    expect(r.counts.reduce((a, x) => a + x.n, 0)).toBe(2000);
+  });
+
+  // These attempts need catalog content, which another part of phase 3 adds. Its samples and profiles must call
+  // restrictResult from src/runtime/restricted.ts.
   it.todo("catalog.sample returns tokens");
   it.todo("catalog.profile gives a restricted column only its distinct count and share of nulls");
 });

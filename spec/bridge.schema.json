@@ -85,6 +85,7 @@
         { "$ref": "#/$defs/explainRequest" },
         { "$ref": "#/$defs/proposeRequest" },
         { "$ref": "#/$defs/applyRequest" },
+        { "$ref": "#/$defs/loadRequest" },
         { "$ref": "#/$defs/toolRequest" }
       ]
     },
@@ -169,6 +170,22 @@
         "token": { "type": "string", "description": "The change's token." },
         "options": { "$ref": "#/$defs/options" }
       }
+    },
+    "loadRequest": {
+      "type": "object",
+      "description": "A call of kind load: the script called local.table(name, from) to fill a table of the run's workspace. When from is a query the script has not awaited, the request carries its source and parts: the host runs it on that source as a call of kind sql with no row limit but the rows budget left, keeps its rows on the host and loads them. When from is an array of rows, the request carries the rows, and the ref of the call that returned them when the array still carries it. The host compares the rows with what each call returned, and takes their origin, columns and truncated flag from its own record of the call whose result they equal. The host answers with loadAnswer or errorAnswer; it refuses a name that is not a plain name, a name the workspace already has, and rows that equal the result of a call that was cut, with BAD_ARGS.",
+      "required": ["kind", "name", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "load", "description": "The kind of call." },
+        "name": { "description": "The table's name, as the script passed it. The host accepts letters, digits and _, starting with a letter or _, at most 63 characters." },
+        "source": { "type": "string", "description": "For a query: the source it runs on, which may be local itself for a derived table." },
+        "parts": { "$ref": "#/$defs/parts", "description": "For a query: the statement as the sql tag built it." },
+        "rows": { "type": "array", "description": "For rows: the rows the script passed." },
+        "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "For rows: the evidence ref of the call that returned them, when the array still carries it. The host takes it only as a hint, and names a call as the rows' origin only when the rows equal what that call returned." },
+        "options": { "$ref": "#/$defs/options" }
+      },
+      "oneOf": [{ "required": ["source", "parts"] }, { "required": ["rows"] }]
     },
     "toolRequest": {
       "type": "object",
@@ -291,6 +308,18 @@
             "committed": { "const": true, "description": "Always true: a change that was not committed answers with errorAnswer." }
           }
         }
+      }
+    },
+    "loadAnswer": {
+      "type": "object",
+      "description": "The answer to a call of kind load: the workspace table that was filled. The loaded rows themselves never cross the bridge.",
+      "required": ["table", "rows", "columns", "ref"],
+      "additionalProperties": false,
+      "properties": {
+        "table": { "type": "string", "description": "The table's name in the workspace." },
+        "rows": { "type": "integer", "minimum": 0, "description": "How many rows the table holds." },
+        "columns": { "type": "array", "items": { "$ref": "#/$defs/column" }, "description": "The table's columns, with the portable type and the workspace's own type of each." },
+        "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "The evidence ref of the load entry." }
       }
     },
     "saveAnswer": {

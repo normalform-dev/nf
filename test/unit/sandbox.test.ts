@@ -119,11 +119,12 @@ describe("runaway jobs and deep recursion", () => {
   it("a chain of jobs that QuickJS cannot free still ends with an envelope, and the next run still works", async () => {
     // Each promise waits on the next, so the chain usually fills the memory limit before the CPU slice
     // ends: the chain's promise rejects with null, which the script never awaits, and QuickJS asserts
-    // when the runtime is freed. On a slow machine the CPU limit comes first. Either way the run ends.
+    // when the runtime is freed. On a slow machine the CPU limit comes first. When the memory runs out in a job
+    // that QuickJS cannot recover from, the run ends with the memory limit. Either way the run ends.
     const { envelope, ms } = await timed(`export default async () => { const f = () => Promise.resolve().then(f); f(); return 1; };`);
     expect(envelope.run.id).toMatch(/^run_/);
     if (envelope.ok) expect(envelope.result).toBe(1);
-    else expect(envelope.error?.code).toBe("SCRIPT_CPU_LIMIT");
+    else expect(["SCRIPT_CPU_LIMIT", "SCRIPT_MEMORY_LIMIT"]).toContain(envelope.error?.code);
     expect(ms).toBeLessThan(LIMIT);
     const next = await timed(`export default async () => 2;`);
     expect(next.envelope.result).toBe(2);
