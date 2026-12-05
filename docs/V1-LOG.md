@@ -261,3 +261,34 @@ The first wave of phase 3 (field notes, restricted columns, the workspace and th
 - *A name clash stops the server.* A named tool or saved script called `search`, `describe` or `run`, or a saved script with a named tool's name, fails at start with `BAD_CONFIG` rather than being renamed or skipped.
 - *Tokens come from `NF_AUTH_<SERVICE>`* and are verified once at start; a bad token stops the server with exit 5 and nothing on stdout.
 - *Not verified:* no real Claude Code or Claude Desktop session has used the server; the tests use the SDK's own client.
+
+### Phase 3: catalog content (PR #28)
+
+**What landed.** Scripts can call `catalog.search(text)`, `catalog.sample(table, n)` and `catalog.profile(table)`, as docs/design/phase3.md defines them. A search matches table names, column names and the text of accepted field notes on every source of the run and returns at most 50 rows. A sample is a `SELECT *` with the card's row limit, sent through the ordinary `sql` path. A profile sends one portable statement per column and gives each column its row count, share of nulls, distinct count, smallest and largest values and five most common values. A restricted column gets only its counts.
+
+**Decisions.**
+- *The runtime marks the profile statements it builds* through an internal argument that no script can set, and checks them with their own restricted-column step. That step still refuses a profile of a view on a source with restricted columns. Recognising built statements by their text was rejected, because a script could copy the text.
+- *A search costs one statement, and its catalog reads cost none.* The review found that the first version charged one statement per table read, so a search ended with `BUDGET_EXCEEDED` on a schema with more tables than the budget. The reads still count against the time budget.
+- *A search covers each source's default schema only.* Searching every schema would cost one catalog read per schema and per table; it is deferred, together with a bulk column read in the adapter contract that would make a search one read per source.
+- *`--resume` runs a search again* against the cached catalog instead of answering it from the journal, because a note may have been accepted or gone stale since. `--replay` still answers it from the journal.
+- *A database error on one column of a profile* becomes that column's `error` field rather than failing the whole profile; budget and guard stops still end the run.
+- *Only numbers, dates, timestamps and strings get a smallest and largest value*; JSON, bytes, large objects and unknown types get counts only. PostgreSQL has no `MIN` for `uuid`, which a test found.
+
+**Not verified.** When a script runs several samples or profiles in parallel, the refs of their evidence entries may differ between a run and its replay, although the rows are the same. Db2 for i names stored in lower case have not been tried through `mapepire`.
+
+### Phase 3: the full benchmark's harness (PR #29)
+
+**What landed.** Arm C, the warm-up split, the notes policy, reuse of the baseline's records and the kill criterion, as `bench/README.md` ("The full benchmark of phase 3") describes. The harness was tested without the API, against a stand-in for the Messages API on the local machine, and its review found four real problems, all fixed: a warm-up narrowed by `--limit` could supply the notes, a profile's own evidence entry was counted as a statement, nothing stopped arm C on a build that lacks catalog content, and the README left out the $80 go/no-go rule.
+
+**Decisions.**
+- *The `nf` arm keeps the baseline's prompt.* `bench/lib/script-api-baseline.d.ts` is `spec/script.d.ts` as the baseline saw it, so a fresh `nf` run asks the same question of the model as a reused one. Showing `nf` today's API, with the workspace, notes and named tools, would make fresh and reused `nf` records two different arms.
+- *Reuse.* For arms A, B and `nf`, a baseline record is reused unless the BEAVER check changed its question's gold query or its run ended in a harness or API error. The 37 questions whose gold changed are asked again in all four arms, because the baseline kept no answers to score again. Where the BEAVER check found a gold's row order undetermined, a reused record's verdict is taken from its set comparison; that changes one record, `nf` on dw-113.
+- *The split is per database*, seeded by `--seed` and the database's name, so it depends only on the seed and that database's questions. With seed 1 the warm-up has 181 questions and the measure phase 418.
+- *The policy accepts a note only when a recorded warm-up run proposed it and every evidence ref it cites is in that run's envelope*, and it accepts through the same function as `nf notes accept`, which refuses a stale note. It does not run after a spend stop, an error or a narrowed warm-up.
+- *The kill criterion needs every measured BEAVER question paired.* A run that `--max-spend` stopped or that `--questions` narrowed is reported as partial, with no verdict.
+- *The rows budget of arms `nf` and C is 1,000,000,000*, because the PostgreSQL adapter passed a larger count to `pg-cursor`, which refuses anything above 2^32 − 1. The adapter itself is being fixed in the cross-feature review's pull request.
+
+### Phase 3: the full benchmark's estimate
+
+**Estimate.** `node bench/run.mjs --phase full --estimate 3` on main at 9182621 sampled three questions per arm and projected **$36.15** for the whole run: $30.69 for arm C's 599 runs (500 BIRD and 99 BEAVER), and $1.54 to $2.30 for each of arms A, B and `nf`, which are asked only on the 24 measured BEAVER questions whose gold changed. The 1,182 other records of those arms come from the baseline. The projection is under the design's $80 limit, so the run goes ahead, with `--max-spend 100` over both phases. The estimate itself cost $0.85. The model is `claude-sonnet-5-5` at effort `medium`, as in the baseline.
+
