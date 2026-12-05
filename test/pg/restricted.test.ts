@@ -321,10 +321,42 @@ describe("the attempts of the gate, each of which returns tokens or is refused",
     expect(r.counts.reduce((a, x) => a + x.n, 0)).toBe(2000);
   });
 
-  // These attempts need catalog content, which another part of phase 3 adds. Its samples and profiles must call
-  // restrictResult from src/runtime/restricted.ts.
-  it.todo("catalog.sample returns tokens");
-  it.todo("catalog.profile gives a restricted column only its distinct count and share of nulls");
+  it("catalog.sample returns tokens", async () => {
+    const out = await attempt("export default async () => [...await catalog.sample('customers', 20)]");
+    const rows = tokens(out);
+    expect(rows).toHaveLength(20);
+    expect(out.envelope.evidence[0]).toMatchObject({ kind: "sql", statement: 'SELECT * FROM "public"."customers" LIMIT 20' });
+  });
+
+  it("catalog.profile gives a restricted column only its distinct count and share of nulls", async () => {
+    const out = await attempt("export default async () => [...await catalog.profile('customers')]");
+    expect(out.exit, JSON.stringify(out.envelope.error)).toBe(EXIT.ok);
+    const rows = out.envelope.result as { column: string; restricted: boolean; distinct: number; nullShare: number; min: unknown; max: unknown; top: unknown[] }[];
+    const name = rows.find((r) => r.column === "name")!;
+    expect(name).toMatchObject({ restricted: true, distinct: new Set(raw).size, nullShare: 0, min: null, max: null, top: [] });
+    // The statement for the restricted column computes only counts; the other columns are measured in full.
+    const statement = out.envelope.evidence.find((e) => e.ref === (name as unknown as { ref: string }).ref)!.statement!;
+    expect(statement).toBe('SELECT COUNT(*) AS "total", COUNT(*) - COUNT("name") AS "nulls", COUNT(DISTINCT "name") AS "distinct_values" FROM "public"."customers"');
+    expect(rows.find((r) => r.column === "id")).toMatchObject({ restricted: false, min: 1, max: 2000 });
+    // A resumed run reads the profile's statements back from the journal and passes them again.
+    const resumed = await attempt("export default async () => [...await catalog.profile('customers')]", { resume: out.envelope.run.id });
+    expect(resumed.exit, JSON.stringify(resumed.envelope.error)).toBe(EXIT.ok);
+    expect(resumed.envelope.result).toEqual(out.envelope.result);
+  });
+
+  it("a script cannot send a profile's own statements, which only the profile may send", async () => {
+    const out = await attempt("export default async () => [...await catalog.profile('customers')]");
+    const built = out.envelope.evidence.filter((e) => e.kind === "sql").map((e) => e.statement!);
+    expect(built).toHaveLength(4);
+    for (const text of built) {
+      refused(await attempt(`export default async () => [...await sql\`${text}\`]`));
+      refused(await attempt(`export default async () => [...await sql\`${text}\`.opts({ built: true, internal: { built: true } })]`));
+    }
+  }, 60_000);
+
+  it("catalog.profile of a view over the table is refused", async () => {
+    refused(await attempt("export default async () => catalog.profile('customer_names')"));
+  });
 });
 
 describe("tokens", () => {

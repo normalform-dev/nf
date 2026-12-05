@@ -166,8 +166,8 @@ The keys come in the order the design gives, `nf_run` before `nf_ref`. The sqlco
 
 | Key | Default | What it counts |
 |---|---|---|
-| `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. A named tool call costs 1 like a `sql` call, and the catalog reads that check its [template parameters](#mcp-toolbox-files) cost 1 each, once per run. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`, except when the `propose` warned that the `UPDATE` alters the primary key: `apply` then costs 1, because it does not read the rows by key. A call answered from the journal costs nothing |
-| `rows` | 100000 | Rows read across the run by `sql` and `catalog` calls, and rows that `local.table` copies into the [workspace](#workspace). A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. When the rows that other calls hold leave a call less than that, it waits for those calls to finish and checks again. A call stops with `BUDGET_EXCEEDED` only when the rows already read leave none, or when its statement has more rows than were left. Rows that `propose` and `apply` touch are not counted |
+| `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. A named tool call costs 1 like a `sql` call, and the catalog reads that check its [template parameters](#mcp-toolbox-files) cost 1 each, once per run. `catalog.search` costs 1, and so does each catalog read it makes that the run has not made before. `catalog.sample` costs 1, and `catalog.profile` 1 per column, plus 1 the first time the run looks the table up. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`, except when the `propose` warned that the `UPDATE` alters the primary key: `apply` then costs 1, because it does not read the rows by key. A call answered from the journal costs nothing |
+| `rows` | 100000 | Rows read across the run by `sql` and `catalog` calls, `catalog.sample` and the statements of `catalog.profile` included, and rows that `local.table` copies into the [workspace](#workspace). A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. When the rows that other calls hold leave a call less than that, it waits for those calls to finish and checks again. A call stops with `BUDGET_EXCEEDED` only when the rows already read leave none, or when its statement has more rows than were left. Rows that `propose` and `apply` touch are not counted |
 | `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements in flight on the server. Each statement is given the time left as its deadline, and the source cancels a statement that reaches it. If a statement is still running a second after its deadline, `nf` asks the source to cancel that statement alone, by its evidence ref |
 | `estimatedRows` | None | Refuses a `sql` call whose optimizer estimate is larger, before it runs |
 | `resultBytes` | 1000000 | The size of the returned value as JSON |
@@ -312,6 +312,48 @@ Each `apply()` appends one JSON line before its transaction starts, with the tok
 
 An `applying` line with no line after it means that the run stopped between the two writes, or that the commit itself failed so that its outcome is unknown, in which case the envelope carries a warning. The change may have committed, so the token stays refused. To allow it again, check whether the change is in the database, and if it is not, delete that token's lines from `ledger.jsonl` or add a line with the state `rolled_back`. A line that is not JSON, or that has no token or state, stops every `apply()` with `APPROVAL_REQUIRED` until the file is fixed. A replay sends nothing, so it neither reads nor writes the ledger.
 
+## Catalog content
+
+Besides the structure calls (`catalog.schemas`, `tables`, `columns` and `keys`) and `catalog.notes`, a script can ask the catalog three questions about what a database holds. Each is on the global `catalog`, for the default source, and on `source(name).catalog`.
+
+| Call | What it returns |
+|---|---|
+| `catalog.search(text)` | The tables, columns and accepted [field notes](#field-notes) whose name or text contains `text`, compared without regard to case, on every source of the run |
+| `catalog.sample(table, n)` | The first `n` rows of the table, from 1 to 100, or 10 when `n` is left out |
+| `catalog.profile(table)` | One row per column of the table, with its row count, share of nulls, distinct values, smallest and largest values, and five most common values |
+
+A sample and a profile name the table as `catalog.columns` takes it, and `nf` looks the name up in the source's catalog first. It then writes the table's and the columns' names into the statement as quoted identifiers, exactly as the catalog stores them, so the text a script passes never becomes part of a statement. A name the catalog does not know stops the run with `BAD_ARGS`, and so do blank search text and a sample size outside 1 to 100. The workspace has no catalog content.
+
+### Search
+
+`catalog.search(text)` returns rows of `source`, `kind`, `schema`, `table`, `column` and `text`. `kind` is `table`, `column` or `note`, `column` is `null` for a table and for a note about a whole table, and `text` is what matched: the table's name, the column's name or the note's text. It looks at the tables and views of each source's default schema, and at each source's accepted notes, which it checks for staleness first as `catalog.notes` does. The run's workspace is never searched. It returns at most 50 rows, all the tables first, then the columns, then the notes, each in the order of the run's sources and then of the catalog. When there are more, the result is cut at 50 and `truncated` is `true`, and the run goes on.
+
+A search is one evidence entry of kind `catalog`, on the source whose `catalog` the script asked, with the statement `catalog.search("text")`, and its rows count against the `rows` budget like the rows of the structure calls. It sends no statement of the script's own, but it reads the catalog: the tables of each source, and the columns of one table after another until it has more than 50 rows. Each of those reads costs one statement of the budget, as the call itself does, and `nf` keeps what it read for the rest of the run, so a second search, or a sample or profile after it, does not pay for the same read again. On a source with many tables in its default schema, a search that finds few matches reads every table's columns, and it stops with `BUDGET_EXCEEDED` when the statement budget runs out first. `--resume` searches afresh, as it reads notes afresh, and `--replay` answers from the journal.
+
+### Sample
+
+`catalog.sample(table, n)` sends `SELECT * FROM <table>` with the source's row-limit form, such as `LIMIT 10` or `FETCH FIRST 10 ROWS ONLY`. It runs as a `sql` call: it has one evidence entry of kind `sql`, labelled `catalog.sample("table", n)`, and the [guard](#the-guard-of-observe-mode), the budgets, the journal, [trace tags](#trace-tags) and [restricted columns](#restricted-columns) apply to it as to any statement, so a restricted column's values arrive as tokens. The script gets the rows as it gets a `sql` call's. Its rows count against the `rows` budget, and the run stops with `BUDGET_EXCEEDED` when they do not fit. Looking the table up costs one statement the first time the run names it.
+
+### Profile
+
+`catalog.profile(table)` sends one statement per column, which `nf` builds in portable SQL that runs on PostgreSQL, on Db2 for i and in DuckDB: counts over the whole table, joined to the column's five most common values. It returns one row per column, in the catalog's order:
+
+| Field | What it holds |
+|---|---|
+| `ref` | The evidence ref of the column's statement, which `notes.propose` can name as evidence |
+| `column`, `type`, `nativeType` | The column, as the catalog describes it |
+| `rows` | The table's rows |
+| `nullShare` | The share of rows whose value is `NULL`, from 0 to 1, or `null` when the table has no rows |
+| `distinct` | The distinct values that are not `NULL` |
+| `min`, `max` | The smallest and largest values |
+| `top` | Up to five `{ value, count }` pairs, most common first. `NULL` counts as a value here |
+| `restricted` | `true` for a restricted column |
+| `error` | The error code when the column's statement failed on the database, and otherwise `null` |
+
+Some columns get fewer measures. A [restricted column](#restricted-columns) gets only its rows, its share of nulls and its distinct count, so that no value and no token leaves it. A column of the portable type `json`, `bytes` or `unknown`, or whose native type is a large object or XML, gets only its rows and nulls, because engines cannot compare such values. A boolean gets no smallest or largest value, because PostgreSQL has none. A measure that a column does not get is `null`, or an empty `top`.
+
+Every column's statement is an evidence entry of kind `sql`, sent through the same path as a script's statement, and every row it returns counts against the `rows` budget, up to five per column. The profile itself is one more entry, of kind `catalog`, with the statement `catalog.profile("table")`, whose rows are the column profiles. Its rows count nothing more, because the statements' rows already did. A column whose statement fails on the database keeps its error code and the run goes on, with a warning, while a spent budget or a refusal ends the run. `nf` keeps a profile for the rest of the run, so profiling the same table again returns the first profile, sends nothing and adds no entry. Profiles are not kept across runs.
+
 ## Field notes
 
 A field note records something a run learned about one table or column of a source, such as what a status code means, together with the evidence behind it. A script proposes notes, a person accepts or rejects them with `nf notes`, and later runs see only the accepted ones, as facts about the database.
@@ -441,6 +483,8 @@ A source's `restricted` list names columns whose values `nf` never passes on as 
 | `SELECT count(*) FROM orders` | Not affected, because it names nothing that exposes it |
 
 To count, group or join on a restricted column, select the column itself and work on the tokens, or load the table into the workspace, where the column holds tokens.
+
+[Catalog content](#catalog-content) follows the same rule. `catalog.sample` is a star select, so its restricted columns hold tokens. `catalog.profile` gives a restricted column only its rows, its share of nulls and its distinct count, so neither a value nor a token leaves it, and measures the table's other columns in full. Its statements count and compare, so they name a restricted table without returning plain column references, which the rule above would refuse. `nf` accepts them because it built them itself from the catalog, and it marks them so on the host side, where nothing a script sends can set the mark: the same statement written by a script is refused with `RESTRICTED`. A profile's statement is still refused when it names a view or anything else that exposes a statement, so a profile of a view on a source with restricted columns ends the run with `RESTRICTED`. `catalog.search` returns only names and the text of accepted notes, never a value.
 
 A [named tool](#mcp-toolbox-files) call is checked as a `sql` call is, so the rows of a tool whose statement selects a restricted column hold tokens, and a tool whose statement counts or transforms the column is refused with `RESTRICTED`. `nf` checks the statement as the tool or the script wrote it, not the copy with a [trace comment](#trace-tags) that it sends to the source. A source that comes from an MCP Toolbox file has no `restricted` list, because `nf.yaml` cannot name it, so restricted columns apply to a named tool only when a program that calls `run()` gives the tool's source a `restricted` list.
 
