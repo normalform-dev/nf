@@ -75,7 +75,7 @@ describe("USAGE errors", () => {
       [["notes", "reject", "zzz", "--by", "adam"], "notes reject", "by"],
       [["notes", "check", "--status", "proposed"], "notes check", "status"],
       [["scripts", "--from-run", "run_aaaaaaaaaaaa"], "scripts", "from-run"],
-      [["scripts", "save", "x", "--from-run", "run_aaaaaaaaaaaa", "--tools-file", "t.yaml"], "scripts save", "tools-file"],
+      [["notes", "accept", "zzz", "--by", "adam", "--status", "proposed"], "notes accept", "status"],
     ] as const) {
       const r = nf(...args, "--config", "/nonexistent/nf.yaml");
       expect(r.status, args.join(" ")).toBe(2);

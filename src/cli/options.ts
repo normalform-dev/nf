@@ -345,7 +345,7 @@ export const OPTIONS = [
     type: "string",
     arg: "<file>",
     multiple: true,
-    commands: ["run", "check", "catalog", "types", "adapter test", "sources", "scripts", ...NOTES, "mcp", "guide"],
+    commands: ["run", "check", "catalog", "types", "adapter test", "sources", "scripts", "scripts save", ...NOTES, "mcp", "guide"],
     meaning:
       "An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use. Repeat it for several files. When neither `--config` nor `NF_CONFIG` names a file and the current folder has no `nf.yaml` or `nf.yml`, the Toolbox files are the whole configuration, and the default source is their first source. `nf check` uses only the files' tools, so that it reads `meta` with the tools a run would offer",
   },
