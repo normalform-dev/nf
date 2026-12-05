@@ -138,31 +138,13 @@ export function readScriptApi(text: string): { globals: GlobalDoc[]; meta: Surfa
 }
 
 /** The envelope's fields, from the schema's descriptions. */
-// Temporary: the schema has no description on these top-level fields yet, and spec/ belongs to another change. Each
-// text is the whole row the reference carried by hand before it was generated, so the reference loses nothing; a
-// description in the schema replaces it.
-const ENVELOPE_FALLBACK: Record<string, string> = {
-  script: "The script's name, its SHA-256 and the path of the copy kept in the run folder",
-  run: "The run id, mode, elapsed time, and the run it resumed or replayed",
-  sources:
-    "Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `\"proven\"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `\"declared\"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name",
-  error: "The error, with its code, message, call reference (`ref`) and script line (`at.line`). Present when ok is false",
-  evidence:
-    "One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: \"tool\"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell",
-  changes: "One entry per proposed change: its token, verb, table, affected rows and whether it was applied",
-  artifacts: "Files the script saved with `save()`",
-  warnings:
-    "Things the caller should know, such as a result cut at its row limit, a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run",
-  budget: "Each limit and how much of it the run spent, with `artifact_bytes` for `save()` and `estimated_rows` when that limit is set",
-};
-
 function readEnvelope(schema: Record<string, unknown>): Surface["envelope"] {
   const props = schema.properties as Record<string, { description?: string; $ref?: string }>;
   const required = new Set(schema.required as string[]);
   const defs = schema.$defs as Record<string, { properties?: Record<string, { description?: string }>; required?: string[] }>;
   const out: Surface["envelope"] = [];
   for (const [field, p] of Object.entries(props)) {
-    out.push({ field, required: required.has(field), description: p.description ?? ENVELOPE_FALLBACK[field] ?? "" });
+    out.push({ field, required: required.has(field), description: p.description ?? "" });
     if (field === "error") {
       const e = defs.error!;
       for (const [k, v] of Object.entries(e.properties ?? {}))
