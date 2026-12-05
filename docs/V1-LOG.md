@@ -292,3 +292,9 @@ The first wave of phase 3 (field notes, restricted columns, the workspace and th
 
 **Estimate.** `node bench/run.mjs --phase full --estimate 3` on main at 9182621 sampled three questions per arm and projected **$36.15** for the whole run: $30.69 for arm C's 599 runs (500 BIRD and 99 BEAVER), and $1.54 to $2.30 for each of arms A, B and `nf`, which are asked only on the 24 measured BEAVER questions whose gold changed. The 1,182 other records of those arms come from the baseline. The projection is under the design's $80 limit, so the run goes ahead, with `--max-spend 100` over both phases. The estimate itself cost $0.85. The model is `claude-sonnet-5-5` at effort `medium`, as in the baseline.
 
+### The product's name in the docs: NormalForm (`nf`)
+
+**What changed.** Adam asked, relayed through a side session, for the README's header to read "NormalForm (`nf`)" ("also rename the the header is readme NormalForm (`nf`)"). The README's header and first sentence, and the three mentions in docs/security.md and docs/connectors.md, now say NormalForm.
+
+**Decision.** The one-word spelling is the product's name in every user-facing page, and the usage docs suite and agent skills use it from the start, with `nf` as the command. I read the request about the header as a choice of name rather than of typography, because a reader who meets "NormalForm" in the header and "Normal Form" in the next sentence would wonder whether they are two things. This log, the roadmap, the design notes and docs/name-check.md keep "Normal Form" for now: they record history, and docs/name-check.md is about the two-word trademark search, which this does not change. The roadmap and design notes take the new spelling when the docs suite rewrites them. I did not change the repository's CLAUDE.md.
+
