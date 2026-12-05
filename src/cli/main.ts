@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { connectPostgres } from "../adapters/postgres/index.js";
-import { EXIT, SignOnError, UsageError } from "../runtime/errors.js";
+import { DbError, EXIT, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
@@ -28,7 +28,8 @@ Options of run:
   --args <json|@file>    Arguments, checked against meta.args
   --mode <mode>          observe (default), propose or apply
   --approve <t1,t2>      Approved change tokens (apply mode)
-  --budget <k=v,...>     Set limits (only lower than nf.yaml sets): statements, rows, seconds, estimatedRows, resultBytes
+  --budget <k=v,...>     Set limits (only lower than nf.yaml sets): statements, rows, seconds, estimatedRows, resultBytes,
+                         artifactBytes. Seconds may be fractional; the others are whole numbers
   --resume <run id>      Answer unchanged calls from an earlier run's journal
   --replay <run id>      Send nothing: answer every call from an earlier run's journal
   --runs-dir <dir>       Where run folders are kept (default: ~/.nf/runs, or runsDir in the config)
@@ -53,7 +54,14 @@ function readScript(file: string | undefined): { text: string; path: string } {
 
 function parseJsonArg(v: string | undefined): unknown {
   if (v === undefined) return {};
-  const text = v.startsWith("@") ? readFileSync(v.slice(1), "utf8") : v;
+  let text = v;
+  if (v.startsWith("@")) {
+    try {
+      text = readFileSync(v.slice(1), "utf8");
+    } catch (e) {
+      throw new UsageError(`--args ${v}: cannot read the file: ${(e as Error).message}`, "BAD_ARGS");
+    }
+  }
   try {
     return JSON.parse(text);
   } catch (e) {
@@ -61,12 +69,21 @@ function parseJsonArg(v: string | undefined): unknown {
   }
 }
 
+const BUDGET_KEYS = ["statements", "rows", "seconds", "estimatedRows", "resultBytes", "artifactBytes"];
+
 function parseBudget(v: string | undefined, base?: Record<string, number>): Partial<Limits> {
   const b: Record<string, number> = { ...(base ?? {}) };
-  for (const kv of (v ?? "").split(",").filter(Boolean)) {
-    const [k, n] = kv.split("=");
+  if (v === undefined) return b;
+  for (const kv of v.split(",")) {
+    const eq = kv.indexOf("=");
+    const k = kv.slice(0, eq).trim();
+    const n = kv.slice(eq + 1).trim();
+    // Only seconds may be fractional: the other meters count statements, rows and bytes, and the envelope
+    // reports their limits as integers. A plain decimal pattern also refuses an empty value, which Number() reads as 0.
+    const pattern = k === "seconds" ? /^\d+(\.\d+)?$/ : /^\d+$/;
     const num = Number(n);
-    if (!k || !["statements", "rows", "seconds", "estimatedRows", "resultBytes"].includes(k) || !(num >= 0)) throw new UsageError(`--budget ${kv}: use statements=, rows=, seconds=, estimatedRows= or resultBytes= with a number`);
+    if (eq < 0 || !BUDGET_KEYS.includes(k) || !pattern.test(n) || !Number.isFinite(num))
+      throw new UsageError(`--budget ${kv}: use key=value with a key of ${BUDGET_KEYS.join(", ")}, and a whole number of 0 or more (seconds may be fractional)`);
     b[k] = base?.[k] !== undefined ? Math.min(base[k]!, num) : num;
   }
   return b as Partial<Limits>;
@@ -85,22 +102,31 @@ async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
   if (!cmd || cmd === "--help" || cmd === "-h" || cmd === "help") {
     err(HELP);
-    return cmd ? EXIT.ok : EXIT.usage;
+    // stdout carries one JSON document even here, so a caller that reads only stdout still sees why nf failed.
+    if (!cmd) throw new UsageError("give a command: run, check, catalog or types");
+    return EXIT.ok;
   }
   if (cmd === "--version" || cmd === "-v") {
     out({ version: VERSION });
     return EXIT.ok;
   }
-  const { values, positionals } = parseArgs({
-    args: rest,
-    allowPositionals: true,
-    options: {
-      config: { type: "string" }, source: { type: "string" }, args: { type: "string" }, mode: { type: "string" },
-      approve: { type: "string" }, budget: { type: "string" }, resume: { type: "string" }, replay: { type: "string" },
-      "runs-dir": { type: "string" }, "no-journal": { type: "boolean" }, quiet: { type: "boolean" }, compact: { type: "boolean" },
-      out: { type: "string" }, schema: { type: "string" }, scripts: { type: "string" },
-    },
-  });
+  // parseArgs throws a plain error for an unknown option or a missing value; that is a usage error, not a script failure.
+  let parsed;
+  try {
+    parsed = parseArgs({
+      args: rest,
+      allowPositionals: true,
+      options: {
+        config: { type: "string" }, source: { type: "string" }, args: { type: "string" }, mode: { type: "string" },
+        approve: { type: "string" }, budget: { type: "string" }, resume: { type: "string" }, replay: { type: "string" },
+        "runs-dir": { type: "string" }, "no-journal": { type: "boolean" }, quiet: { type: "boolean" }, compact: { type: "boolean" },
+        out: { type: "string" }, schema: { type: "string" }, scripts: { type: "string" },
+      },
+    });
+  } catch (e) {
+    throw new UsageError((e as Error).message);
+  }
+  const { values, positionals } = parsed;
 
   if (cmd === "check") {
     const script = readScript(positionals[0]);
@@ -118,17 +144,27 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "run") {
     const script = readScript(positionals[0]);
     const mode = (values.mode ?? "observe") as Mode;
+    // The flags are checked before the runs folder is created, so that a mistyped flag leaves nothing behind.
+    if (!["observe", "propose", "apply"].includes(mode)) throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
+    const args = parseJsonArg(values.args);
+    const budget = parseBudget(values.budget, cfg.budget);
     const runsDir = values["no-journal"] ? null : resolve(values["runs-dir"] ?? process.env.NF_RUNS_DIR ?? cfg.runsDir ?? join(homedir(), ".nf", "runs"));
-    if (runsDir) mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+    if (runsDir) {
+      try {
+        mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+      } catch (e) {
+        throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
+      }
+    }
     const outcome = await run({
       script: script.text,
       scriptPath: script.path,
-      args: parseJsonArg(values.args),
+      args,
       sources: values.replay ? Object.fromEntries(names.map((n) => [n, { connect: () => Promise.reject(new Error("a replay connects to nothing")) }])) : sourceSpecs(cfg, names),
       defaultSource: names[0],
       mode,
       approve: values.approve?.split(",").map((s) => s.trim()).filter(Boolean),
-      budget: parseBudget(values.budget, cfg.budget),
+      budget,
       runsDir,
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
@@ -150,10 +186,15 @@ async function main(argv: string[]): Promise<number> {
         return EXIT.ok;
       }
       const dir = resolve(values.out ?? join(".nf", "types"));
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));
-      writeFileSync(join(dir, "tables.d.ts"), await tablesDts(adapter, values.schema));
-      writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, resolve(values.scripts ?? "scripts")) || "."), null, 2) + "\n");
+      const tables = await tablesDts(adapter, values.schema);
+      try {
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));
+        writeFileSync(join(dir, "tables.d.ts"), tables);
+        writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, resolve(values.scripts ?? "scripts")) || "."), null, 2) + "\n");
+      } catch (e) {
+        throw new UsageError(`cannot write the types to ${dir}: ${(e as Error).message}`);
+      }
       out({ ok: true, wrote: ["script.d.ts", "tables.d.ts", "tsconfig.json"].map((f) => join(dir, f)) });
       return EXIT.ok;
     } finally {
@@ -166,8 +207,14 @@ async function main(argv: string[]): Promise<number> {
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
   (e) => {
-    const code = e instanceof UsageError ? EXIT.usage : e instanceof SignOnError ? EXIT.signOn : EXIT.script;
-    out({ ok: false, error: { code: (e as { code?: string }).code ?? "INTERNAL", message: (e as Error).message } });
-    process.exit(code);
+    // Only nf's own errors carry a documented code. Anything else, such as a Node system error with a code like
+    // ENOENT, is a fault in nf and is reported as INTERNAL, so that every code a caller sees is in the reference.
+    let code = "INTERNAL";
+    let exit: number = EXIT.script;
+    if (e instanceof UsageError) [code, exit] = [e.code, EXIT.usage];
+    else if (e instanceof SignOnError) [code, exit] = [e.code, EXIT.signOn];
+    else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
+    out({ ok: false, error: { code, message: (e as Error).message } });
+    process.exit(exit);
   },
 );

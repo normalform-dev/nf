@@ -2,8 +2,8 @@
 // run the script in the sandbox, and answer each call at the bridge. The bridge is the one checkpoint:
 // the mode of the run, the budgets, the evidence and the journal all live here, the same for every engine.
 import { createHash, randomBytes } from "node:crypto";
-import type { Adapter, Column, DialectCard, ExecuteResult, Identity } from "../../spec/adapter.js";
-import { DbError, EXIT, type Exit, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
+import type { Adapter, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
+import { type Code, DbError, EXIT, type Exit, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
 import { render, type Rendered } from "./render.js";
@@ -85,7 +85,11 @@ export interface Envelope {
   ok: boolean;
   script: { name: string | null; sha256: string; path: string | null };
   run: { id: string; mode: Mode; elapsed_ms: number; resumed_from: string | null; replay: boolean };
-  sources: { name: string; engine: string; version: string; level: 1 | 2 | 3; identity: { user: string; can_write: boolean }; read_only: string[] }[];
+  sources: {
+    name: string; engine: string; version: string; level: 1 | 2 | 3; identity: { user: string; can_write: boolean }; read_only: string[];
+    /** The identity the write path signed on as. Present only when a propose or apply ran on this source. */
+    writer?: { user: string };
+  }[];
   result?: unknown;
   error?: EnvelopeError;
   evidence: EvidenceEntry[];
@@ -97,6 +101,7 @@ export interface Envelope {
     rows: { total: number; spent: number };
     seconds: { total: number; spent: number };
     result_bytes: { total: number; spent: number };
+    artifact_bytes: { total: number; spent: number };
     estimated_rows?: { limit: number };
   };
 }
@@ -113,6 +118,8 @@ const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "appl
 const CACHEABLE = new Set(["sql", "describe", "explain", "catalog"]);
 const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys"]);
 const SAMPLE = 3;
+/** Keys per statement when a change reads its rows by primary key: far below any engine's parameter limit. */
+const KEY_CHUNK = 1000;
 /** One statement may run past the run's deadline by this much before the adapter cancels it. */
 const MIN_STATEMENT_MS = 1;
 
@@ -128,7 +135,15 @@ export async function readMeta(script: string, sourceNames: string[] = ["default
     log: () => {},
   });
   try {
-    const ev = sandbox.load();
+    let ev: ReturnType<Sandbox["load"]>;
+    try {
+      ev = sandbox.load();
+    } catch (e) {
+      // The module failed while it loaded, before the script started: a bad script, which is usage.
+      // SCRIPT_ERROR is kept for a script that fails while it runs, so that each code has one exit.
+      if (e instanceof UsageError && e.code === "SCRIPT_ERROR") throw new UsageError(e.message, "BAD_SCRIPT");
+      throw e;
+    }
     if (!ev.hasDefault) throw new UsageError("the script must `export default async function (args) { ... }`", "BAD_SCRIPT");
     return checkMeta(ev.meta);
   } finally {
@@ -150,9 +165,88 @@ class Semaphore {
   }
 }
 
+type Verb = "INSERT" | "UPDATE" | "DELETE";
+/**
+ * A proposed write as it is sent, with RETURNING * appended. `pk` is the primary key its rows are read
+ * by before it runs; empty when they are not (an INSERT, a DELETE, a table with no primary key).
+ */
+interface Write { source: string; text: string; params: unknown[]; verb: Verb; table: string; pk: string[] }
+
 /** Where the verb and the table of a proposed write are read from: the statement must start with its verb. */
 const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?((?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)(?:\.(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*))?)/i;
-const unquote = (name: string) => name.split(/\.(?=(?:[^"]*"[^"]*")*[^"]*$)/).map((p) => (p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : p)).join(".");
+/** A table name as the catalog stores it: a quoted part as written, an unquoted part folded the way the engine folds it. */
+const unquote = (name: string, fold: DialectCard["identifiers"]["unquotedFold"]) =>
+  name
+    .split(/\.(?=(?:[^"]*"[^"]*")*[^"]*$)/)
+    .map((p) => (p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold === "lower" ? p.toLowerCase() : fold === "upper" ? p.toUpperCase() : p))
+    .join(".");
+
+/**
+ * Read a write statement the way the engine's lexer does, skipping string literals, quoted names and
+ * comments: whether it has a RETURNING clause of its own, the text before one trailing semicolon, and
+ * whether anything but white space and comments follows that semicolon. A regular expression on the raw
+ * text cannot tell a RETURNING clause from the word in a literal or a comment.
+ */
+function scanWrite(text: string): { body: string; returning: boolean; more: boolean } {
+  let returning = false;
+  let semi = -1;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i]!;
+    if (text.startsWith("--", i)) {
+      const end = text.indexOf("\n", i);
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    if (text.startsWith("/*", i)) {
+      let depth = 0;
+      do {
+        if (text.startsWith("/*", i)) {
+          depth++;
+          i += 2;
+        } else if (text.startsWith("*/", i)) {
+          depth--;
+          i += 2;
+        } else i++;
+      } while (depth > 0 && i < text.length);
+      continue;
+    }
+    if (/\s/.test(ch)) {
+      i++;
+      continue;
+    }
+    if (semi >= 0) return { body: text.slice(0, semi), returning, more: true };
+    if (ch === "'" || ch === '"') {
+      // E'...' is the one literal with backslash escapes.
+      const escapes = ch === "'" && /[eE]/.test(text[i - 1] ?? "") && !/[\w$]/.test(text[i - 2] ?? "");
+      i++;
+      while (i < text.length) {
+        if (escapes && text[i] === "\\") i += 2;
+        else if (text[i] === ch && text[i + 1] === ch) i += 2;
+        else if (text[i++] === ch) break;
+      }
+      continue;
+    }
+    const dollar = ch === "$" ? /^\$(?:[A-Za-z_][\w]*)?\$/.exec(text.slice(i)) : null;
+    if (dollar) {
+      const end = text.indexOf(dollar[0], i + dollar[0].length);
+      i = end < 0 ? text.length : end + dollar[0].length;
+      continue;
+    }
+    if (ch === ";") {
+      semi = i++;
+      continue;
+    }
+    const word = /^[A-Za-z_][\w$]*/.exec(text.slice(i));
+    if (word) {
+      if (word[0].toUpperCase() === "RETURNING") returning = true;
+      i += word[0].length;
+      continue;
+    }
+    i++;
+  }
+  return { body: semi >= 0 ? text.slice(0, semi) : text, returning, more: false };
+}
 
 export async function run(opts: RunOptions): Promise<RunOutcome> {
   const t0 = performance.now();
@@ -175,11 +269,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const changes: Envelope["changes"] = [];
   const artifacts: Envelope["artifacts"] = [];
   const warnings: string[] = [];
-  const spent = { statements: 0, rows: 0, resultBytes: 0 };
+  const spent = { statements: 0, rows: 0, resultBytes: 0, artifactBytes: 0 };
+  /** Rows that calls in flight may still read: each holds the most its statement can return. */
+  let reservedRows = 0;
   const seen = new Map<string, number>();
   const cache = new Map<string, JournalEntry>();
   const replayed = new Map<string, JournalEntry>();
-  const pendingChanges = new Map<string, { source: string; text: string; params: unknown[]; affected: number; verb: string; table: string; state: string | null }>();
+  const pendingChanges = new Map<string, Write & { affected: number; pre: string | null; post: string | null }>();
+  /** Host calls the script has made and that have not answered yet. */
+  const inflight = new Set<Promise<unknown>>();
+  /** Set once the script has settled: from then on no new call is sent. */
+  let closed = false;
   const semaphores = new Map<string, Semaphore>();
   let fatal: { code: string; message: string; ref?: string } | undefined;
   let sandbox: Sandbox | undefined;
@@ -213,13 +313,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       budget: {
         ...meters(),
         result_bytes: { total: limits.resultBytes, spent: spent.resultBytes },
+        artifact_bytes: { total: limits.artifactBytes, spent: spent.artifactBytes },
         ...(limits.estimatedRows !== undefined ? { estimated_rows: { limit: limits.estimatedRows } } : {}),
       },
     };
     folder?.write("result.json", JSON.stringify(envelope, null, 2));
     return { exit, envelope };
   };
-  const failWith = (code: string, exit: Exit, message: string, extra: Partial<EnvelopeError> = {}) => finish({ error: { code, message, ...extra } }, exit);
+  /** End the run with an error. Its exit code comes from the one table of codes in errors.ts. */
+  const failWith = (code: Code, message: string, extra: Partial<EnvelopeError> = {}) => finish({ error: { code, message, ...extra } }, exitOf(code));
 
   // ------------------------------------------------------------------ before the script runs
   try {
@@ -287,6 +389,19 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       return `${base}:${n}`;
     };
     const remainingMs = () => Math.max(MIN_STATEMENT_MS, Math.floor(deadline - performance.now()));
+    /**
+     * Spend statements in the same synchronous step as the check, before the await they pay for, so
+     * that calls running in parallel cannot all pass the check before any of them counts.
+     */
+    const takeStatements = (n: number) => {
+      if (spent.statements + n > limits.statements) stop("BUDGET_EXCEEDED", `the statement budget of ${limits.statements} is spent`);
+      spent.statements += n;
+    };
+    /** End the run with this error, even when the script catches the exception it gets. */
+    const halt = (err: EnvelopeError) => {
+      fatal ??= { code: err.code, message: err.message, ...(err.ref ? { ref: err.ref } : {}) };
+      sandbox?.abort({ name: "StopError", message: err.message, details: { ...err } });
+    };
 
     /** The real names, for an error the engine reported without them. Not evidence: the catalog is read directly. */
     const candidatesFor = async (adapter: Adapter, code: string, text: string) => {
@@ -364,18 +479,22 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           return replayAnswer(e!, ev);
         }
 
+        // describe and explain send a statement too, unless the answer comes from the journal. A cached
+        // answer is journaled again under this run's ref, so that this run can itself be resumed or replayed.
         if (kind === "describe") {
           const hit = cache.get(key);
+          if (!hit) takeStatements(1);
           const columns = hit ? (hit.columns as Column[]) : await adapter!.describe(r!.text);
           Object.assign(ev, { columns: columns.length, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
-          if (!hit) folder?.append({ key, ref, kind, source: sourceName, statement: r!.text, columns });
+          folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, columns });
           return { columns };
         }
         if (kind === "explain") {
           const hit = cache.get(key);
+          if (!hit) takeStatements(1);
           const explain = hit ? (hit.explain as { estimatedRows: number | null; plan: string }) : await adapter!.explain(r!.text, r!.params);
           Object.assign(ev, { estimated_rows: explain.estimatedRows, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
-          if (!hit) folder?.append({ key, ref, kind, source: sourceName, statement: r!.text, explain });
+          folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, explain });
           return { explain };
         }
         if (kind === "propose") return await propose(adapter!, r!, ev, key, t);
@@ -390,100 +509,178 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           folder?.append({ ...hit, ref });
           return reply(ev, hit as unknown as ExecuteResult, true, 0);
         }
-        if (spent.statements >= limits.statements) stop("BUDGET_EXCEEDED", `the statement budget of ${limits.statements} is spent`);
-        const rowsLeft = limits.rows - spent.rows;
-        if (rowsLeft <= 0) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
-        if (kind === "sql" && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
-          const est = (await adapter!.explain(r!.text, r!.params)).estimatedRows;
-          ev.estimated_rows = est;
-          if (est !== null && est > limits.estimatedRows)
-            stop("ESTIMATE_EXCEEDED", `the optimizer expects ${est} rows; this run allows ${limits.estimatedRows} per statement. The statement was not run`);
-        }
-        spent.statements++;
-        const maxRows = Math.min(limit, rowsLeft);
-        const sem = semaphores.get(sourceName)!;
-        await sem.acquire();
-        let res: ExecuteResult;
+        let reserved = 0;
         try {
-          if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
-          if (kind === "catalog") {
-            const rows = (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
-            res = { rows: rows.slice(0, maxRows), columns: columnsOf(rows), truncated: rows.length > maxRows };
-          } else res = await adapter!.execute(r!.text, r!.params, { maxRows, timeoutMs: remainingMs() });
+          if (spent.rows >= limits.rows) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
+          if (kind === "sql" && limits.estimatedRows !== undefined && adapter!.card.features.rowEstimate) {
+            takeStatements(1);
+            const est = (await adapter!.explain(r!.text, r!.params)).estimatedRows;
+            ev.estimated_rows = est;
+            if (est !== null && est > limits.estimatedRows)
+              stop("ESTIMATE_EXCEEDED", `the optimizer expects ${est} rows; this run allows ${limits.estimatedRows} per statement. The statement was not run`);
+          }
+          const sem = semaphores.get(sourceName)!;
+          await sem.acquire();
+          let res: ExecuteResult;
+          let maxRows = 0;
+          try {
+            if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+            // A statement may read at most the rows left, less the rows the statements in flight may still
+            // read. The check, the reservation and the statement count are one synchronous step, so parallel
+            // calls cannot together pass the budget. The step comes after the semaphore, so only the
+            // statements actually running hold rows, not every call queued behind them.
+            const left = limits.rows - spent.rows - reservedRows;
+            if (left <= 0) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent, counting the rows the statements in flight may read`);
+            // A catalog call reads its rows whole, so they are counted when they arrive instead.
+            if (kind === "sql") reservedRows += maxRows = reserved = Math.min(limit, left);
+            takeStatements(1);
+            if (kind === "catalog") {
+              const rows = (await (adapter!.catalog as unknown as Record<string, (...a: unknown[]) => Promise<Record<string, unknown>[]>>)[String(c.name)]!(...((c.params as unknown[]) ?? [])));
+              maxRows = Math.max(0, limits.rows - spent.rows - reservedRows);
+              res = { rows: rows.slice(0, maxRows), columns: columnsOf(rows), truncated: rows.length > maxRows };
+            } else res = await adapter!.execute(r!.text, r!.params, { maxRows, timeoutMs: remainingMs() });
+          } finally {
+            sem.release();
+          }
+          spent.rows += res.rows.length;
+          const ranAt = new Date().toISOString();
+          const ms = Math.round(performance.now() - t);
+          Object.assign(ev, { rows: res.rows.length, truncated: res.truncated, elapsed_ms: ms, cached: false, ran_at: ranAt });
+          if (res.truncated && maxRows < limit) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${ref} had more rows than the ${maxRows} left`);
+          folder?.append({ key, ref, kind, source: sourceName, statement: ev.statement, params: ev.params, columns: res.columns, rows: res.rows, truncated: res.truncated, ran_at: ranAt });
+          group(ev.phase);
+          progress(`  ${ref} · ${sourceName} · ${ev.label} · ${res.rows.length} rows${res.truncated ? " (cut)" : ""} · ${ms} ms`);
+          return reply(ev, res, false, ms);
         } finally {
-          sem.release();
+          reservedRows -= reserved;
         }
-        spent.rows += res.rows.length;
-        const ranAt = new Date().toISOString();
-        const ms = Math.round(performance.now() - t);
-        Object.assign(ev, { rows: res.rows.length, truncated: res.truncated, elapsed_ms: ms, cached: false, ran_at: ranAt });
-        if (res.truncated && maxRows < limit) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${ref} had more rows than the ${maxRows} left`);
-        folder?.append({ key, ref, kind, source: sourceName, statement: ev.statement, params: ev.params, columns: res.columns, rows: res.rows, truncated: res.truncated, ran_at: ranAt });
-        group(ev.phase);
-        progress(`  ${ref} · ${sourceName} · ${ev.label} · ${res.rows.length} rows${res.truncated ? " (cut)" : ""} · ${ms} ms`);
-        return reply(ev, res, false, ms);
       } catch (e) {
         return failed(e, ev, adapter, r, t, key);
       }
+    };
+
+    /** Record the identity the write path signed on as, for the envelope. */
+    const noteWriter = (source: string, user: unknown) => {
+      const s = envSources.find((x) => x.name === source);
+      if (s && typeof user === "string") s.writer ??= { user };
     };
 
     const replayAnswer = (e: JournalEntry, ev: EvidenceEntry) => {
       if (e.kind === "describe") return { columns: e.columns };
       if (e.kind === "explain") return { explain: e.explain };
       if (e.kind === "propose") {
-        const change = e.change as { token: string; affected: number };
+        const change = e.change as { token: string; source: string; verb: Verb; table: string; affected: number };
         Object.assign(ev, { affected: change.affected, token: change.token, committed: false });
+        if (!changes.some((x) => x.token === change.token)) changes.push({ token: change.token, source: change.source, verb: change.verb, table: change.table, affected: change.affected, applied: false });
+        noteWriter(e.source, e.writer);
         return { change: { ...change, approved: approve.has(change.token) } };
       }
       if (e.kind === "apply") {
-        Object.assign(ev, { affected: (e.applied as { affected: number }).affected, committed: true });
+        const applied = e.applied as { token: string; affected: number };
+        Object.assign(ev, { affected: applied.affected, committed: true });
+        const c = changes.find((x) => x.token === applied.token);
+        if (c) c.applied = true;
+        noteWriter(e.source, e.writer);
         return { applied: e.applied };
       }
       Object.assign(ev, { rows: (e.rows as unknown[]).length, truncated: e.truncated });
       return reply(ev, e as unknown as ExecuteResult, true, 0);
     };
 
+    /** A transaction on the write path. The envelope names the writer once it has signed on. */
+    const writerTx = async <T>(adapter: Adapter, source: string, fn: (tx: Transaction) => Promise<T>, commit: boolean): Promise<T> => {
+      let signedOn = true;
+      try {
+        return await adapter.transaction!(fn, { commit, timeoutMs: remainingMs() });
+      } catch (e) {
+        if ((e as { code?: unknown }).code === "SIGN_ON_FAILED") signedOn = false;
+        throw e;
+      } finally {
+        if (signedOn) noteWriter(source, adapter.writerUser);
+      }
+    };
+
+    /**
+     * Run a write inside its transaction and read the rows it touches: as they were (`before`) and as it
+     * leaves them (`after`). A DELETE returns its rows as they were. An UPDATE returns them as it leaves
+     * them, which does not show what they held before: an UPDATE that sets a constant leaves the same rows
+     * whatever someone else changed. So an UPDATE with a primary key runs once to learn the keys of its
+     * rows, is rolled back to a savepoint, reads those rows by key (locking them when it is applied), and
+     * runs again. Propose pays for the reads and the second run here, once it knows how many keys there
+     * are; apply paid for them up front, from the count it was proposed with (`expected`).
+     */
+    const touch = async (tx: Transaction, adapter: Adapter, w: Write, expected?: number) => {
+      if (w.verb !== "UPDATE" || !w.pk.length) {
+        const out = await tx.execute(w.text, w.params);
+        return { affected: out.affectedRows ?? out.rows.length, before: w.verb === "DELETE" ? out.rows : [], after: w.verb === "DELETE" ? [] : out.rows };
+      }
+      await tx.execute("SAVEPOINT nf_before", []);
+      const first = await tx.execute(w.text, w.params);
+      const affected = first.affectedRows ?? first.rows.length;
+      if (!first.rows.length || (expected !== undefined && affected !== expected)) return { affected, before: [], after: first.rows };
+      await tx.execute("ROLLBACK TO SAVEPOINT nf_before", []);
+      const chunks = Math.ceil(first.rows.length / KEY_CHUNK);
+      if (expected === undefined) takeStatements(chunks + 1);
+      const before: Record<string, unknown>[] = [];
+      for (let i = 0; i < first.rows.length; i += KEY_CHUNK) {
+        const q = render(adapter, [`SELECT * FROM ${w.table} WHERE `, ...keysIn(adapter.card, w.pk, first.rows.slice(i, i + KEY_CHUNK)), expected !== undefined ? " FOR UPDATE" : ""]);
+        before.push(...(await tx.execute(q.text, q.params)).rows);
+      }
+      const out = await tx.execute(w.text, w.params);
+      return { affected: out.affectedRows ?? out.rows.length, before, after: out.rows };
+    };
+
     const propose = async (adapter: Adapter, r: Rendered, ev: EvidenceEntry, key: string, t: number) => {
       const m = WRITE.exec(r.text);
       if (!m) stop("REFUSED", "propose takes one INSERT, UPDATE or DELETE statement that starts with its verb");
-      const verb = m![1]!.split(/\s+/)[0]!.toUpperCase() as "INSERT" | "UPDATE" | "DELETE";
+      const verb = m![1]!.split(/\s+/)[0]!.toUpperCase() as Verb;
       const table = m![2]!;
+      // The name as the catalog knows it, for the change record: the same however the script quoted it.
+      const tableName = unquote(table, adapter.card.identifiers.unquotedFold);
       if (!adapter.card.features.returning) stop("REFUSED", `propose: ${adapter.card.engine} has no RETURNING, so the rows a change touches cannot be reported`);
-      if (spent.statements + 2 > limits.statements) stop("BUDGET_EXCEEDED", `the statement budget of ${limits.statements} is spent`);
-      const text = /\bRETURNING\b/i.test(r.text) ? r.text : `${r.text} RETURNING *`;
-      spent.statements++;
+      const scan = scanWrite(r.text);
+      if (scan.more) stop("REFUSED", "propose takes one statement: nothing may follow its semicolon");
+      // The token is bound to whole rows, so the runtime chooses what the write returns. A narrower
+      // RETURNING of the script's own would leave the token blind to the columns it leaves out.
+      if (scan.returning) stop("REFUSED", "propose adds RETURNING * itself, so that the change is bound to whole rows: remove the statement's RETURNING clause");
+      // On a line of its own, so that a trailing -- comment cannot swallow it.
+      const text = `${scan.body}\nRETURNING *`;
+      takeStatements(1);
+      let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card.identifiers.unquotedFold))).find((k) => k.kind === "primary")?.columns ?? []) : [];
       // The write runs in a transaction on the writer identity, and the transaction is rolled back.
-      const res = await adapter.transaction!((tx) => tx.execute(text, r.params), { commit: false, timeoutMs: remainingMs() });
-      const affected = res.affectedRows ?? res.rows.length;
-      const pk = (await adapter.catalog.keys(unquote(table))).find((k) => k.kind === "primary")?.columns ?? [];
-      const sample = res.rows.slice(0, SAMPLE);
-      let before: Record<string, unknown>[] = [];
-      let after: Record<string, unknown>[] = verb === "DELETE" ? [] : sample;
-      if (verb === "DELETE") before = sample;
-      else if (verb === "UPDATE" && sample.length) {
-        if (!pk.length || !pk.every((k) => k in sample[0]!)) warnings.push(`${ev.ref}: ${table} has no primary key in the returned rows, so the change has no before sample`);
-        else {
-          // The transaction was rolled back, so the read path shows the rows as they are.
-          spent.statements++;
-          const parts: unknown[] = [`SELECT * FROM ${table} WHERE `, ...rowsIn(pk, sample), ` ORDER BY `, { f: "id", args: [pk[0]] }];
-          const q = render(adapter, parts);
-          before = (await adapter.execute(q.text, q.params, { maxRows: SAMPLE, timeoutMs: remainingMs() })).rows;
-          const order = (a: Record<string, unknown>, b: Record<string, unknown>) => String(a[pk[0]!]).localeCompare(String(b[pk[0]!]), undefined, { numeric: true });
-          after = [...sample].sort(order);
+      const res = await writerTx(adapter, ev.source, (tx) => touch(tx, adapter, { source: ev.source, text, params: r.params, verb, table, pk }), false);
+      const affected = res.affected;
+      const order = (a: Record<string, unknown>, b: Record<string, unknown>) => {
+        for (const k of pk) {
+          const d = String(a[k]).localeCompare(String(b[k]), undefined, { numeric: true });
+          if (d) return d;
+        }
+        return 0;
+      };
+      if (verb === "UPDATE" && affected) {
+        // Read by the keys the UPDATE leaves, the rows are the ones it touched only when it keeps their keys.
+        const why = !pk.length ? `${table} has no primary key` : res.before.length !== affected ? `the change alters the primary key of ${table}` : null;
+        if (why) {
+          warnings.push(`${ev.ref}: ${why}, so the change is bound only to the rows as it leaves them. Its token cannot detect a change someone else makes to those rows between propose and apply, and the change has no before sample`);
+          pk = [];
         }
       }
-      // An UPDATE or DELETE is bound to the rows it returns, so that the token no longer matches once
-      // the data has changed, including by applying the change. An INSERT is not: a sequence gives it new ids each time.
-      const state = verb === "INSERT" ? null : rowsDigest(res.rows);
-      const token = "chg_" + sha([ev.source, r.canonical, r.params, affected, state]).slice(0, 16);
-      const change = { token, source: ev.source, verb, table, statement: r.text, params: r.params, affected, sample: { before, after }, approved: approve.has(token) };
-      pendingChanges.set(token, { source: ev.source, text, params: r.params, affected, verb, table, state });
-      if (!changes.some((x) => x.token === token)) changes.push({ token, source: ev.source, verb, table, affected, applied: false });
+      // An INSERT is not bound to rows: a sequence gives it new ids each time. A DELETE is bound to the rows
+      // it removes, an UPDATE to its rows before and after, so that the token no longer matches once the
+      // data has changed, including by applying the change.
+      const pre = verb === "DELETE" || (verb === "UPDATE" && pk.length) ? rowsDigest(res.before) : null;
+      const post = verb === "UPDATE" ? rowsDigest(res.after) : null;
+      const token = "chg_" + sha([ev.source, r.canonical, r.params, affected, pre, post]).slice(0, 16);
+      const before = (verb === "UPDATE" && !pk.length ? [] : [...res.before].sort(order)).slice(0, SAMPLE);
+      const after = [...res.after].sort(order).slice(0, SAMPLE);
+      const change = { token, source: ev.source, verb, table: tableName, statement: r.text, params: r.params, affected, sample: { before, after }, approved: approve.has(token) };
+      pendingChanges.set(token, { source: ev.source, text, params: r.params, verb, table, pk, affected, pre, post });
+      if (!changes.some((x) => x.token === token)) changes.push({ token, source: ev.source, verb, table: tableName, affected, applied: false });
       const ranAt = new Date().toISOString();
       Object.assign(ev, { affected, token, committed: false, elapsed_ms: Math.round(performance.now() - t), ran_at: ranAt });
-      folder?.append({ key, ref: ev.ref, kind: "propose", source: ev.source, statement: r.text, params: r.params, change, ran_at: ranAt });
+      folder?.append({ key, ref: ev.ref, kind: "propose", source: ev.source, statement: r.text, params: r.params, change, writer: adapter.writerUser, ran_at: ranAt });
       group(ev.phase);
-      progress(`  ${ev.ref} · propose ${verb} ${table} · ${affected} rows · rolled back · ${token}`);
+      progress(`  ${ev.ref} · propose ${verb} ${tableName} · ${affected} rows · rolled back · ${token}`);
       return { change };
     };
 
@@ -493,23 +690,25 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run. Propose it first; its token must be approved`);
       if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: start the run in apply mode with this token approved`);
       if (changes.find((x) => x.token === token)?.applied) stop("APPROVAL_REQUIRED", `change ${token} was already applied in this run: an approval applies a change once`);
-      if (spent.statements >= limits.statements) stop("BUDGET_EXCEEDED", `the statement budget of ${limits.statements} is spent`);
-      spent.statements++;
-      const affected = await adapter.transaction!(
+      // The write, and for an UPDATE read by key, the reads and the second write.
+      takeStatements(p!.verb === "UPDATE" && p!.pk.length && p!.affected ? Math.ceil(p!.affected / KEY_CHUNK) + 2 : 1);
+      const affected = await writerTx(
+        adapter,
+        ev.source,
         async (tx) => {
-          const out = await tx.execute(p!.text, p!.params);
-          const n = out.affectedRows ?? out.rows.length;
-          if (n !== p!.affected) stop("CHANGE_DRIFTED", `the change touched ${n} rows and ${p!.affected} were proposed; it was rolled back`);
-          if (p!.state !== null && rowsDigest(out.rows) !== p!.state) stop("CHANGE_DRIFTED", "the rows the change touched differ from the rows it touched when it was proposed; it was rolled back");
-          return n;
+          const out = await touch(tx, adapter, p!, p!.affected);
+          if (out.affected !== p!.affected) stop("CHANGE_DRIFTED", `the change touched ${out.affected} rows and ${p!.affected} were proposed; it was rolled back`);
+          if (p!.pre !== null && rowsDigest(out.before) !== p!.pre) stop("CHANGE_DRIFTED", "the rows the change touches have changed since it was proposed; it was rolled back");
+          if (p!.post !== null && rowsDigest(out.after) !== p!.post) stop("CHANGE_DRIFTED", "the change leaves its rows other than it did when it was proposed; it was rolled back");
+          return out.affected;
         },
-        { commit: true, timeoutMs: remainingMs() },
+        true,
       );
       const applied = { token, affected, committed: true as const };
       changes.find((x) => x.token === token)!.applied = true;
       const ranAt = new Date().toISOString();
       Object.assign(ev, { statement: p!.text, params: p!.params, affected, committed: true, elapsed_ms: Math.round(performance.now() - t), ran_at: ranAt });
-      folder?.append({ key, ref: ev.ref, kind: "apply", source: ev.source, statement: p!.text, params: p!.params, applied, ran_at: ranAt });
+      folder?.append({ key, ref: ev.ref, kind: "apply", source: ev.source, statement: p!.text, params: p!.params, applied, writer: adapter.writerUser, ran_at: ranAt });
       group(ev.phase);
       progress(`  ${ev.ref} · apply ${token} · ${affected} rows · committed`);
       return { applied };
@@ -528,7 +727,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       } else if (e instanceof StopError) {
         err = { code: e.code, message: e.message };
         isStop = true;
-      } else if (e instanceof UsageError) {
+      } else if (e instanceof UsageError || e instanceof SignOnError) {
         err = { code: e.code, message: e.message };
         isStop = true;
       } else {
@@ -541,30 +740,47 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         folder?.append({ key, ref: ev.ref, kind: ev.kind, source: ev.source, statement: ev.statement, params: ev.params, error: err as unknown as Record<string, unknown> });
       group(ev.phase);
       progress(`  ${ev.ref} · ${ev.label} · ${isStop ? "refused" : "failed"} ${err.code}`);
-      if (isStop) {
-        fatal ??= { code: err.code, message: err.message, ref: ev.ref };
-        sandbox?.abort({ name: "StopError", message: err.message, details: { ...err, ref: ev.ref } });
-      } else warnings.push(`${ev.ref} (${ev.label}) failed: ${err.code}`);
+      if (isStop) halt({ ...err, ref: ev.ref });
+      else warnings.push(`${ev.ref} (${ev.label}) failed: ${err.code}`);
       return { error: { ...err, ref: ev.ref, stop: isStop } };
+    };
+
+    const save = (payload: { name: string; rows: unknown[] }) => {
+      const { name, rows } = payload;
+      try {
+        if (!folder) stop("REFUSED", "save: this run keeps no run folder (--no-journal)");
+        const { path, bytes } = folder!.saveArtifact(name, rows, (bytes) => {
+          if (spent.artifactBytes + bytes > limits.artifactBytes)
+            stop("BUDGET_EXCEEDED", `save: ${name} is ${bytes} bytes, and ${limits.artifactBytes - spent.artifactBytes} of the artifact budget of ${limits.artifactBytes} bytes are left`);
+        });
+        spent.artifactBytes += bytes;
+        const a = { artifact: name, path, rows: rows.length, columns: Object.keys((rows[0] as object) ?? {}) };
+        artifacts.push(a);
+        progress(`  save ${name} · ${rows.length} rows · ${bytes} bytes`);
+        return a;
+      } catch (e) {
+        // A refused save ends the run like any other refusal, even when the script catches it.
+        const err = { code: e instanceof StopError || e instanceof UsageError ? e.code : "INTERNAL", message: (e as Error).message };
+        halt(err);
+        return { error: { ...err, stop: true } };
+      }
+    };
+    const hostCall = async (op: string, payload: unknown): Promise<unknown> => {
+      if (op === "call") return call(payload as Record<string, unknown>);
+      if (op === "save") return save(payload as { name: string; rows: unknown[] });
+      return { error: { code: "INTERNAL", message: `unknown host call ${op}`, stop: true } };
     };
 
     const host: Host = {
       info: { defaultSource, sources: sourceNames.map((name) => ({ name, card: cards.get(name) })) },
-      call: async (op, payload) => {
-        if (op === "call") return call(payload as Record<string, unknown>);
-        if (op === "save") {
-          const { name, rows } = payload as { name: string; rows: unknown[] };
-          if (!folder) return { error: { code: "REFUSED", message: "save: this run keeps no run folder (--no-journal)", stop: true } };
-          try {
-            const path = folder.saveArtifact(name, rows);
-            const a = { artifact: name, path, rows: rows.length, columns: Object.keys((rows[0] as object) ?? {}) };
-            artifacts.push(a);
-            return a;
-          } catch (e) {
-            return { error: { code: (e as UsageError).code ?? "REFUSED", message: (e as Error).message, stop: true } };
-          }
-        }
-        return { error: { code: "INTERNAL", message: `unknown host call ${op}`, stop: true } };
+      call: (op, payload) => {
+        // Once the script has settled, a call it did not await sends nothing new.
+        if (closed) return Promise.resolve({ error: { code: "REFUSED", message: "the script has finished: a call it did not await is not sent", stop: true } });
+        const answer = hostCall(op, payload);
+        inflight.add(answer);
+        const done = () => inflight.delete(answer);
+        answer.then(done, done);
+        return answer;
       },
       budget: meters,
       phase: (title) => group(title),
@@ -584,12 +800,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     });
     void timeUp;
     const outcome = await sandbox.call(opts.args ?? {});
+    // Calls the script did not await may still be running, an apply among them. Nothing new is sent from
+    // here on, and every call in flight finishes before the envelope is built and the sources are closed,
+    // so that result.json and the returned envelope describe the same, final state.
+    closed = true;
+    await Promise.allSettled([...inflight]);
     clearTimeout(timer);
 
     if (fatal) {
-      const f = fatal as { code: string; message: string; ref?: string };
+      const f = fatal as { code: Code; message: string; ref?: string };
       const ev = f.ref ? evidence.find((x) => x.ref === f.ref) : undefined;
-      return failWith(f.code, STOP_EXIT[f.code] ?? EXIT.script, f.message, {
+      return failWith(f.code, f.message, {
         ...(f.ref ? { ref: f.ref } : {}),
         ...(ev?.error?.sqlstate ? { sqlstate: ev.error.sqlstate } : {}),
         ...(!outcome.ok && outcome.failure.line ? { at: { line: outcome.failure.line } } : {}),
@@ -599,17 +820,19 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
 
     const result = outcome.value === undefined ? null : outcome.value;
     const resultErrors = schemaErrors(meta.returns, result);
-    if (resultErrors.length) return failWith("RESULT_INVALID", EXIT.script, `the return value does not match meta.returns: ${resultErrors.join("; ")}`);
+    if (resultErrors.length) return failWith("RESULT_INVALID", `the return value does not match meta.returns: ${resultErrors.join("; ")}`);
     spent.resultBytes = Buffer.byteLength(JSON.stringify(result));
     if (spent.resultBytes > limits.resultBytes)
-      return failWith("BUDGET_EXCEEDED", EXIT.budget, `the result is ${spent.resultBytes} bytes and this run allows ${limits.resultBytes}. Return totals, or save() the rows`);
+      return failWith("BUDGET_EXCEEDED", `the result is ${spent.resultBytes} bytes and this run allows ${limits.resultBytes}. Return totals, or save() the rows`);
     return finish({ result }, EXIT.ok);
   } catch (e) {
-    if (e instanceof SignOnError) return failWith(e.code, EXIT.signOn, e.message);
-    if (e instanceof UsageError) return failWith(e.code, EXIT.usage, e.message);
-    if (e instanceof DbError) return failWith(e.code, EXIT.signOn, e.message);
-    return failWith("INTERNAL", EXIT.script, (e as Error)?.stack ?? String(e));
+    // Before the script starts: usage, or sign-on. A database error here can only come from signing on.
+    if (e instanceof SignOnError || e instanceof UsageError) return failWith(e.code as Code, e.message);
+    if (e instanceof DbError) return failWith("SIGN_ON_FAILED", e.message, e.sqlstate ? { sqlstate: e.sqlstate } : {});
+    return failWith("INTERNAL", (e as Error)?.stack ?? String(e));
   } finally {
+    closed = true;
+    await Promise.allSettled([...inflight]);
     sandbox?.dispose();
     await Promise.all([...adapters.values()].map((a) => a.close().catch(() => {})));
   }
@@ -618,28 +841,33 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const at = f.line ? { at: { line: f.line } } : {};
     const d = f.details as Partial<EnvelopeError> & { stop?: boolean };
     if (f.name === "CallError") {
-      return failWith(String(d.code ?? "QUERY_FAILED"), EXIT.query, f.message, {
+      return failWith(String(d.code ?? "OTHER") as Code, f.message, {
         ...at, ...(d.ref ? { ref: d.ref } : {}), ...(d.sqlstate ? { sqlstate: d.sqlstate } : {}),
         ...(d.position !== undefined ? { position: d.position } : {}), ...(d.candidates ? { candidates: d.candidates } : {}),
       });
     }
     if (f.name === "StopError") {
-      const code = String(d.code ?? "REFUSED");
-      return failWith(code, STOP_EXIT[code] ?? EXIT.script, f.message, { ...at, ...(d.ref ? { ref: d.ref } : {}) });
+      const code = String(d.code ?? "REFUSED") as Code;
+      return failWith(code, f.message, { ...at, ...(d.ref ? { ref: d.ref } : {}) });
     }
-    if (f.name === "ColumnError") return failWith("SCRIPT_UNKNOWN_COLUMN", EXIT.script, f.message, at);
-    if (f.name === "InternalError" && /interrupted/.test(f.message)) return failWith("SCRIPT_CPU_LIMIT", EXIT.script, "the script ran 2 s without awaiting a call", at);
-    if (/out of memory/i.test(f.message)) return failWith("SCRIPT_MEMORY_LIMIT", EXIT.script, "the script used more than 64 MB", at);
-    if (/stack overflow/i.test(f.message)) return failWith("SCRIPT_STACK_LIMIT", EXIT.script, f.message, at);
-    return failWith("SCRIPT_ERROR", EXIT.script, `${f.name}: ${f.message}`, at);
+    if (f.name === "ColumnError") return failWith("SCRIPT_UNKNOWN_COLUMN", f.message, at);
+    // Before the message tests below: a ResultError's message quotes the inner error, such as a stack overflow.
+    if (f.name === "ResultError") return failWith("RESULT_INVALID", f.message, at);
+    if (f.name === "InternalError" && /interrupted/.test(f.message)) return failWith("SCRIPT_CPU_LIMIT", "the script ran 2 s without awaiting a call", at);
+    if (/out of memory/i.test(f.message)) return failWith("SCRIPT_MEMORY_LIMIT", "the script used more than 64 MB", at);
+    if (/stack overflow/i.test(f.message)) return failWith("SCRIPT_STACK_LIMIT", f.message, at);
+    return failWith("SCRIPT_ERROR", `${f.name}: ${f.message}`, at);
   }
 }
 
-/** A tuple IN list over the primary key, as statement parts. */
-function rowsIn(pk: string[], rows: Record<string, unknown>[]): unknown[] {
-  const parts: unknown[] = [];
-  const cols = pk.length === 1 ? [{ f: "id", args: [pk[0]] }] : ["(", ...pk.flatMap((k, i) => (i ? [", ", { f: "id", args: [k] }] : [{ f: "id", args: [k] }])), ")"];
-  parts.push(...cols, " IN (");
+/**
+ * A tuple IN list over the primary key, as statement parts. The key's names come from the catalog as
+ * stored, so they are quoted exactly as they are, with no folding.
+ */
+function keysIn(card: DialectCard, pk: string[], rows: Record<string, unknown>[]): unknown[] {
+  const end = card.identifiers.quote === "[" ? "]" : card.identifiers.quote;
+  const name = (k: string) => card.identifiers.quote + k.replaceAll(end, end + end) + end;
+  const parts: unknown[] = [pk.length === 1 ? name(pk[0]!) : `(${pk.map(name).join(", ")})`, " IN ("];
   rows.forEach((row, i) => {
     if (i) parts.push(", ");
     if (pk.length === 1) parts.push({ p: row[pk[0]!] });

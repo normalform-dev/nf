@@ -50,7 +50,63 @@ export const STOP_EXIT: Record<string, Exit> = {
   APPROVAL_REQUIRED: EXIT.approval,
   CHANGE_DRIFTED: EXIT.approval,
   REPLAY_MISS: EXIT.query,
+  SIGN_ON_FAILED: EXIT.signOn,
 };
+
+/**
+ * Every code an envelope's error can carry, with the exit code of a run that ends with it. The runtime
+ * takes the exit from this table, so the table and the behaviour cannot drift apart. A problem found
+ * before the script starts is usage (2); the same kind of problem raised while it runs is a script failure (1).
+ */
+export const CODES = {
+  // Codes that end the run even inside parallel and pipeline (STOP_EXIT).
+  REFUSED: EXIT.refused,
+  READ_ONLY: EXIT.refused,
+  DENIED: EXIT.refused,
+  BUDGET_EXCEEDED: EXIT.budget,
+  ESTIMATE_EXCEEDED: EXIT.budget,
+  TIME_EXCEEDED: EXIT.budget,
+  APPROVAL_REQUIRED: EXIT.approval,
+  CHANGE_DRIFTED: EXIT.approval,
+  REPLAY_MISS: EXIT.query,
+  SIGN_ON_FAILED: EXIT.signOn,
+  // A call that failed on the database and that the script did not handle.
+  UNKNOWN_COLUMN: EXIT.query,
+  UNKNOWN_TABLE: EXIT.query,
+  SYNTAX: EXIT.query,
+  TYPE: EXIT.query,
+  TIMEOUT: EXIT.query,
+  OTHER: EXIT.query,
+  // The script failed while it ran.
+  SCRIPT_ERROR: EXIT.script,
+  SCRIPT_UNKNOWN_COLUMN: EXIT.script,
+  SCRIPT_CPU_LIMIT: EXIT.script,
+  SCRIPT_MEMORY_LIMIT: EXIT.script,
+  SCRIPT_STACK_LIMIT: EXIT.script,
+  SCRIPT_BAD_STATEMENT: EXIT.script,
+  BAD_ARTIFACT_NAME: EXIT.script,
+  RESULT_INVALID: EXIT.script,
+  INTERNAL: EXIT.script,
+  // Found before the script starts.
+  USAGE: EXIT.usage,
+  BAD_SCRIPT: EXIT.usage,
+  SCRIPT_SYNTAX: EXIT.usage,
+  BAD_META: EXIT.usage,
+  BAD_ARGS: EXIT.usage,
+  BAD_CONFIG: EXIT.usage,
+  NO_CONFIG: EXIT.usage,
+  NO_SOURCE: EXIT.usage,
+  TOO_MANY_SOURCES: EXIT.usage,
+  BAD_RUN_ID: EXIT.usage,
+  NO_SUCH_RUN: EXIT.usage,
+  // Sign-on.
+  IDENTITY_UNSAFE: EXIT.signOn,
+  IDENTITY_MAY_WRITE: EXIT.signOn,
+} as const satisfies Record<string, Exit>;
+export type Code = keyof typeof CODES;
+
+/** The exit code of a run that ends with this error code. A code outside the table is a fault in nf. */
+export const exitOf = (code: string): Exit => (CODES as Record<string, Exit>)[code] ?? EXIT.script;
 
 /** A refusal or a limit raised by the bridge itself, before or instead of a database call. */
 export class StopError extends Error {

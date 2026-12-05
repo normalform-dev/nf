@@ -7,17 +7,19 @@ This page explains what keeps a Normal Form run from changing a database, what i
 | Protection | What it does |
 |---|---|
 | The reading identity | Every read runs as a role that holds only `SELECT`. This is the floor: if every other layer failed, the database would still refuse the write |
-| A read-only transaction | Every statement runs in its own `BEGIN TRANSACTION READ ONLY`, which is rolled back afterwards. A setting a statement changes is rolled back with it |
-| Identity checks at sign-on | `nf` refuses to read as a superuser or as a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files`, because those can run programs or touch server files even in a read-only transaction. It also refuses a reading identity that can write, unless the source sets `allowWritableReader` |
-| The run mode | A run starts in `observe` unless the caller asks for more. Only `propose` and `apply` reach the writer identity, and the script cannot change the mode |
-| Approval | `apply` commits only a change whose token the caller passed with `--approve`. The token is bound to the statement, its parameters, and for `UPDATE` and `DELETE` the rows it returns, and it applies once per run |
-| The sandbox | The script runs in QuickJS with no network, no file system, no clock and no randomness, within 64 MB of memory and 2 seconds of CPU between calls |
-| Budgets | Limits on statements, rows, time, estimated rows and result size stop a runaway script |
+| A read-only session and transaction | The read path signs on with `default_transaction_read_only` on, and runs every statement alone in its own `BEGIN TRANSACTION READ ONLY`, which it then rolls back. A setting a statement changes is rolled back with it |
+| Identity checks at sign-on | `nf` refuses to read as a superuser or as a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files`, because those roles can run programs or touch server files even in a read-only transaction. It also refuses a reading identity that holds `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on a table or `CREATE` on a schema or the database, unless the source sets `allowWritableReader` |
+| The run mode | A run starts in `observe` unless the caller asks for more, and the script cannot change the mode. Only `propose` and `apply` use the writer identity, which signs on the first time one of them needs it. A run that only reads never signs on as the writer. The envelope names the writer in `sources[].writer` when it was used |
+| Approval | `apply` commits only a change that was proposed in the same run and whose token the caller passed with `--approve`, and each token applies once per run. `propose` adds `RETURNING *` itself and refuses a statement with its own `RETURNING` clause, so the token covers whole rows. The token is bound to the statement and its parameters, and also to the rows: for an `UPDATE` of a table with a primary key, the rows before and after the change; for a `DELETE`, the rows it removes. `apply` checks those rows inside its transaction and rolls back if they differ |
+| The sandbox | The script runs in QuickJS with no network, no file system, no clock and no randomness, within 64 MB of memory, a 64 KB stack, and 2 seconds of CPU between calls |
+| Budgets | Limits on statements, rows, time, estimated rows, result size and saved bytes stop a runaway script |
 
 ## What it does not protect against
 
 - **Reading.** A script can read anything the reading identity can read. Grant `SELECT` only on what agents should see.
 - **Repeating an `INSERT` across runs.** An `INSERT` token is not bound to the data, so a caller that starts a second run with the same approved token inserts the rows again.
+- **Changes by others to a table with no primary key.** The token of an `UPDATE` on such a table is bound only to the rows as the change leaves them, so it cannot detect a change someone else makes to those rows between propose and apply. The envelope carries a warning when this happens. An `UPDATE` that changes primary key values to keys that other rows already hold has the same weakness, without the warning.
+- **Functions with side effects.** `nf` keeps no list of functions that reach outside the database, such as `dblink`. The reading identity's privileges are the guard, so do not grant it such functions.
 - **Data that persuades a model.** Text in a row can contain instructions. Normal Form limits what a persuaded model can do, not what it believes.
 - **The run folders.** The journal holds the rows each statement returned. Keep the runs directory private, and use `--no-journal` where rows must not be stored.
 
@@ -29,7 +31,7 @@ Use two roles: one that can only read, and one for changes. Never use the role t
 2. Grant the reader `SELECT` on the tables agents may read, and nothing else.
 3. Grant the writer only the `INSERT`, `UPDATE` and `DELETE` privileges that changes need. Leave the writer out of `nf.yaml` if agents should never change data.
 4. Revoke `CREATE` on the schema and the database from `PUBLIC`, so that neither role can create objects.
-5. Put the passwords in environment variables and refer to them in `nf.yaml` as `${NAME}`.
+5. Put the passwords in environment variables and refer to them in `nf.yaml` as `${NAME}`. If you use `url`, its user and password belong to the reader only; give the writer its own `writer.user` and `writer.password`.
 
 To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`.
 

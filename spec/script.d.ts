@@ -25,7 +25,7 @@ interface ScriptMeta {
   /** "many" lets the run configure several sources. Default "one". */
   sources?: "one" | "many";
   /** Lowers the run's limits. It can never raise them. */
-  budget?: { statements?: number; rows?: number; seconds?: number; estimatedRows?: number; resultBytes?: number };
+  budget?: { statements?: number; rows?: number; seconds?: number; estimatedRows?: number; resultBytes?: number; artifactBytes?: number };
 }
 
 /** The same value form on every engine. */
@@ -34,8 +34,11 @@ type PortableType = "integer" | "decimal" | "float" | "text" | "boolean" | "date
  * How a value arrives in a script:
  *   integer   a number up to 2^53 - 1, a decimal string above that
  *   decimal   a string with the column's scale ("10.10"), never a float
- *   float     a number;  text  a string;  boolean  true | false
- *   date      "YYYY-MM-DD";  timestamp  an ISO 8601 string
+ *   float     a number, or the string "NaN", "Infinity" or "-Infinity"
+ *   text      a string;  boolean  true | false
+ *   date      "YYYY-MM-DD";  timestamp  an ISO 8601 string. A value the engine cannot write that way
+ *             (PostgreSQL's infinity, or a BC date) arrives as the engine's own text
+ *   array     a JSON array of its elements' values, with type "unknown"
  *   json      the parsed value;  bytes  a base64 string;  NULL  null
  */
 interface Column { name: string; type: PortableType; nativeType: string | null; scale?: number; inferred?: boolean }
@@ -80,7 +83,11 @@ interface Query<R = Row> extends PromiseLike<Rows<R>> {
 interface SqlTag {
   /** Every ${value} becomes a bound parameter. An array becomes a parenthesized list; an empty array throws. */
   <R = Row>(strings: TemplateStringsArray, ...values: readonly (Bindable | Fragment | Query<any>)[]): Query<R>;
-  /** A name. A plain name is written bare, so the engine's own case rule applies; any other name is quoted. */
+  /**
+   * A name, always quoted, so that a keyword such as user or order stays a name. A plain name is first
+   * folded the way the engine folds an unquoted name, so it keeps the meaning it has bare; any other
+   * name is quoted exactly as given.
+   */
   id(...names: string[]): Fragment;
   /** The engine's row-limit clause. */
   limit(n: number): Fragment;
@@ -94,7 +101,7 @@ interface CatalogSchema { schema: string; default: boolean }
 interface CatalogTable { schema: string; name: string; kind: "table" | "view"; rows: number | null }
 interface CatalogColumn {
   schema: string; table: string; name: string; position: number;
-  type: PortableType; nativeType: string; scale?: number; nullable: boolean; default: string | null; primaryKey: boolean;
+  type: PortableType; nativeType: string; scale: number | null; nullable: boolean; default: string | null; primaryKey: boolean;
 }
 interface CatalogKey {
   schema: string; table: string; kind: "primary" | "foreign" | "unique"; name: string | null; columns: string[];
@@ -161,6 +168,11 @@ declare const catalog: Catalog;
 declare function source(name: string): Source;
 declare const sources: readonly Source[];
 // Writes: a change is proposed (run, reported, rolled back) and committed only in a run that holds its approved token
+/**
+ * One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds
+ * RETURNING * itself. One trailing semicolon is allowed; anything after it is refused. The token of an
+ * UPDATE or DELETE is bound to its rows, so it stops matching once they change.
+ */
 declare function propose(statement: Query<any>): Promise<Change>;
 declare function apply(change: Change): Promise<Applied>;
 // Control flow. Inside parallel and pipeline, a call that fails on the database becomes null.
@@ -175,5 +187,8 @@ declare function phase(title: string): void;
 declare function log(message: string): void;
 // Limits and outputs
 declare const budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: Meter };
-/** Write rows to a file in the run folder in place of returning them. A plain file name only. */
+/**
+ * Write rows to a file in the run folder in place of returning them. A plain file name only. A refused
+ * save (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.
+ */
 declare function save(name: string, rows: readonly object[]): Promise<Artifact>;

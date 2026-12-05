@@ -11,9 +11,12 @@ export type PortableType = "integer" | "decimal" | "float" | "text" | "boolean" 
  * The wire value of each portable type. An adapter converts to exactly this:
  *   integer   -> number when |v| <= 2^53 - 1, else a decimal string
  *   decimal   -> string with the column's scale ("10.10"), never a float
- *   float     -> number;  text -> string;  boolean -> true | false
- *   date      -> "YYYY-MM-DD";  timestamp -> ISO 8601 string
+ *   float     -> number, except NaN, Infinity and -Infinity, which JSON cannot hold: the strings "NaN", "Infinity", "-Infinity"
+ *   text -> string;  boolean -> true | false
+ *   date      -> "YYYY-MM-DD";  timestamp -> ISO 8601 string. A value the engine cannot write that way (such as
+ *                PostgreSQL's infinity or a BC date) arrives as the engine's own text, and the dialect card's notes say so.
  *   json      -> the parsed value;  bytes -> base64 string;  NULL -> null
+ *   an array  -> a JSON array (nested for more dimensions) of its elements' wire values; the column's type is "unknown"
  */
 export interface Column {
   name: string;
@@ -83,10 +86,11 @@ export interface ExecuteResult {
 }
 
 /**
- * The six codes of the design, plus two: DENIED (the identity lacks a privilege, which is the floor of
- * read-only) and TIMEOUT (the statement ran past its deadline and was cancelled).
+ * The six codes of the design, plus three: DENIED (the identity lacks a privilege, which is the floor of
+ * read-only), TIMEOUT (the statement ran past its deadline and was cancelled) and SIGN_ON_FAILED (the
+ * writer identity could not sign on; the writer signs on only when transaction() first needs it).
  */
-export type ErrorCode = "UNKNOWN_COLUMN" | "UNKNOWN_TABLE" | "SYNTAX" | "READ_ONLY" | "DENIED" | "TYPE" | "TIMEOUT" | "OTHER";
+export type ErrorCode = "UNKNOWN_COLUMN" | "UNKNOWN_TABLE" | "SYNTAX" | "READ_ONLY" | "DENIED" | "TYPE" | "TIMEOUT" | "SIGN_ON_FAILED" | "OTHER";
 
 /** Every error an adapter throws has this shape. `code` is the same on every engine. */
 export interface AdapterError {
@@ -103,9 +107,10 @@ export interface AdapterError {
 /** The same rows on every engine. */
 export interface CatalogSchema { schema: string; default: boolean }
 export interface CatalogTable { schema: string; name: string; kind: "table" | "view"; rows: number | null }
+/** Every row has every key, so that a script reading one gets a value: scale is null when the column has none. */
 export interface CatalogColumn {
   schema: string; table: string; name: string; position: number;
-  type: PortableType; nativeType: string; scale?: number; nullable: boolean; default: string | null; primaryKey: boolean;
+  type: PortableType; nativeType: string; scale: number | null; nullable: boolean; default: string | null; primaryKey: boolean;
 }
 export interface CatalogKey {
   schema: string; table: string; kind: "primary" | "foreign" | "unique"; name: string | null; columns: string[];
@@ -128,6 +133,8 @@ export interface Adapter {
   readonly name: string;
   readonly card: DialectCard;
   readonly identity: Identity;
+  /** The user the write path signs on as, present when a writer is configured. It has not signed on until transaction() runs. */
+  readonly writerUser?: string;
   /** Per-engine SQL for the portable fragments that are not plain text substitution. `expr` appears once. */
   readonly fragments: {
     /** -> text 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'. */
@@ -149,7 +156,8 @@ export interface Adapter {
   };
   /**
    * The write path, on a separate identity that may write. Commits only when `commit` is true and
-   * `fn` resolves; otherwise rolls back. Absent when the source has no writer (level 2).
+   * `fn` resolves; otherwise rolls back. Absent when the source has no writer (level 2). A writer that
+   * cannot sign on fails here with SIGN_ON_FAILED, not when the adapter connects.
    */
   transaction?<T>(fn: (tx: Transaction) => Promise<T>, options: { commit: boolean; timeoutMs: number }): Promise<T>;
   /** Stop every statement this adapter has in flight. */

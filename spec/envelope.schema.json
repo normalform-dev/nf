@@ -54,6 +54,13 @@
             "type": "array",
             "description": "The mechanisms that refused writes on the read path during this run",
             "items": { "enum": ["identity", "transaction", "connection"] }
+          },
+          "writer": {
+            "type": "object",
+            "description": "The identity the write path signed on as. Present only when a propose or apply ran on this source",
+            "required": ["user"],
+            "additionalProperties": false,
+            "properties": { "user": { "type": "string" } }
           }
         }
       }
@@ -94,13 +101,14 @@
     "warnings": { "type": "array", "items": { "type": "string" } },
     "budget": {
       "type": "object",
-      "required": ["statements", "rows", "seconds", "result_bytes"],
+      "required": ["statements", "rows", "seconds", "result_bytes", "artifact_bytes"],
       "additionalProperties": false,
       "properties": {
         "statements": { "$ref": "#/$defs/meter" },
         "rows": { "$ref": "#/$defs/meter" },
         "seconds": { "$ref": "#/$defs/meter" },
         "result_bytes": { "$ref": "#/$defs/meter" },
+        "artifact_bytes": { "$ref": "#/$defs/meter", "description": "Bytes written to artifacts with save(), across the run" },
         "estimated_rows": {
           "type": "object",
           "description": "Present when the run limits the optimizer's estimate of a statement. The limit applies to each statement, before it is sent",
@@ -149,7 +157,7 @@
         "kind": { "enum": ["sql", "describe", "explain", "catalog", "propose", "apply"] },
         "source": { "type": "string" },
         "statement": { "type": "string", "description": "The statement as sent, in the engine's dialect, with its parameter markers" },
-        "portable": { "type": "string", "description": "The canonical form: fragments as {name ...}, parameters as ?. The same on every engine. Present when it differs from statement" },
+        "portable": { "type": "string", "description": "The canonical form: parameters as ?, fragments as {name ...} with sql.id as {id [\"name\", ...]}, and the characters \\ { } ? of the text escaped with a backslash. The same on every engine. Present when it differs from statement" },
         "params": { "type": "array" },
         "rows": { "type": "integer", "minimum": 0 },
         "truncated": { "type": "boolean" },

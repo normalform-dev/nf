@@ -29,12 +29,18 @@ export class RunFolder {
   append(entry: JournalEntry) {
     appendFileSync(join(this.dir, "journal.jsonl"), JSON.stringify(entry) + "\n", { mode: 0o600 });
   }
-  /** Write rows as newline-delimited JSON. A plain file name only: no path, no extension. */
-  saveArtifact(name: string, rows: unknown[]) {
+  /**
+   * Write rows as newline-delimited JSON. A plain file name only: no path, no extension. `allow` is
+   * given the file's size before anything is written, and throws to refuse it. Returns the bytes written.
+   */
+  saveArtifact(name: string, rows: unknown[], allow: (bytes: number) => void) {
     if (!PLAIN_NAME.test(name)) throw new UsageError(`save: ${JSON.stringify(name)} is not a plain file name (letters, digits, _ and -)`, "BAD_ARTIFACT_NAME");
+    const text = rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : "");
+    const bytes = Buffer.byteLength(text);
+    allow(bytes);
     const path = join(this.dir, "artifacts", name + ".ndjson");
-    writeFileSync(path, rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : ""), { mode: 0o600 });
-    return path;
+    writeFileSync(path, text, { mode: 0o600 });
+    return { path, bytes };
   }
 }
 

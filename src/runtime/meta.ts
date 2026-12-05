@@ -9,8 +9,10 @@ export interface Limits {
   /** Refuse a statement whose estimated rows exceed this. Unset: no estimate limit. */
   estimatedRows?: number;
   resultBytes: number;
+  /** Bytes the run may write to artifacts with save(), across the run. */
+  artifactBytes: number;
 }
-export const DEFAULT_LIMITS: Limits = { statements: 200, rows: 100_000, seconds: 120, resultBytes: 1_000_000 };
+export const DEFAULT_LIMITS: Limits = { statements: 200, rows: 100_000, seconds: 120, resultBytes: 1_000_000, artifactBytes: 100_000_000 };
 
 export interface Meta {
   name: string;
@@ -25,9 +27,20 @@ export interface Meta {
 
 const ajv = new Ajv2020({ allErrors: true, strict: false });
 const KEBAB = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const BUDGET_KEYS = ["statements", "rows", "seconds", "estimatedRows", "resultBytes"] as const;
+const BUDGET_KEYS = ["statements", "rows", "seconds", "estimatedRows", "resultBytes", "artifactBytes"] as const;
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * What is wrong with one budget entry, or null. Only seconds may be fractional: the other meters
+ * count statements, rows and bytes, and the envelope reports their limits as integers.
+ */
+export function budgetProblem(key: string, value: unknown): string | null {
+  if (!(BUDGET_KEYS as readonly string[]).includes(key)) return `${key} is not a meter. Meters: ${BUDGET_KEYS.join(", ")}`;
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) return `${key} must be a number of 0 or more`;
+  if (key !== "seconds" && !Number.isInteger(value)) return `${key} must be a whole number`;
+  return null;
+}
 
 export function checkMeta(meta: unknown): Meta {
   const fail = (m: string): never => {
@@ -53,8 +66,8 @@ export function checkMeta(meta: unknown): Meta {
   if (m.budget !== undefined) {
     if (!isObject(m.budget)) fail("budget must be an object");
     for (const [k, v] of Object.entries(m.budget as object)) {
-      if (!(BUDGET_KEYS as readonly string[]).includes(k)) fail(`budget.${k} is not a meter. Meters: ${BUDGET_KEYS.join(", ")}`);
-      if (typeof v !== "number" || !(v >= 0) || !Number.isFinite(v)) fail(`budget.${k} must be a number of 0 or more`);
+      const problem = budgetProblem(k, v);
+      if (problem) fail(`budget.${problem}`);
     }
   }
   return m as unknown as Meta;

@@ -4,8 +4,10 @@
 // transaction that is READ ONLY and always rolled back, with a statement timeout set inside it. The
 // session also starts with default_transaction_read_only on. Under both sits the identity: the reader
 // role must hold no privilege that bypasses read-only mode, and by default no write privilege at all.
-// Write path: a separate pool that signs on as the writer role. It exists only when one is configured.
+// Write path: a separate pool that signs on as the writer role. It exists only when one is configured,
+// and it signs on the first time a transaction needs it, so a run that only reads never uses the writer.
 import pg from "pg";
+import { parseIntoClientConfig } from "pg-connection-string";
 import Cursor from "pg-cursor";
 import type {
   Adapter, CatalogColumn, CatalogKey, CatalogSchema, CatalogTable, Column, DialectCard, ExecuteResult, Identity, PortableType, Transaction,
@@ -34,12 +36,11 @@ export interface PostgresConfig {
 }
 
 // Values that node-postgres would turn into a lossy JavaScript form are kept as the server's text:
-// numeric, int8, date, time and timestamps, and their arrays.
-const RAW = new Set([1700, 20, 1082, 1083, 1114, 1184, 1266, 1231, 1016, 1182, 1115, 1185]);
-const TYPES = {
-  getTypeParser: (oid: number, format?: string) =>
-    RAW.has(oid) ? (v: string) => v : (pg.types.getTypeParser as (o: number, f?: string) => (v: string) => unknown)(oid, format),
-};
+// numeric, int8, date, time and timestamps. Arrays are also kept as text, and converted element by element (see convertersOf).
+const RAW = new Set([1700, 20, 1082, 1083, 1114, 1184, 1266]);
+const defaultParser = pg.types.getTypeParser as (o: number, f?: string) => (v: string) => unknown;
+// pg-types exports the parser of PostgreSQL's array text as an object with create(), though its types say a function.
+const arrayParser = pg.types.arrayParser as unknown as { create(text: string, element: (v: string) => unknown): { parse(): unknown[] } };
 
 const OID: Record<number, [PortableType, string]> = {
   16: ["boolean", "boolean"], 20: ["integer", "bigint"], 21: ["integer", "smallint"], 23: ["integer", "integer"], 26: ["integer", "oid"],
@@ -69,6 +70,9 @@ function wire(v: unknown, col: Column): unknown {
     }
     case "decimal":
       return String(v);
+    case "float":
+      // JSON has no NaN or Infinity, so these travel as the strings "NaN", "Infinity" and "-Infinity".
+      return typeof v === "number" && !Number.isFinite(v) ? String(v) : v;
     case "date":
       return String(v);
     case "timestamp": {
@@ -151,10 +155,40 @@ const splitName = (table: string) => {
   return parts.length > 1 ? { schema: parts[0]!, table: parts.slice(1).join(".") } : { schema: null, table: parts[0]! };
 };
 
+/**
+ * The columns of a result. Rows are read by position and returned as objects keyed by name, so two
+ * columns with one name would leave one value where there were two: such a statement is refused.
+ */
+function columnsOf(fields: Field[]): Column[] {
+  const seen = new Set<string>();
+  for (const f of fields) {
+    if (seen.has(f.name))
+      throw new DbError({ code: "OTHER", message: `the result has more than one column named ${f.name}: give each column a distinct alias (expr AS name)` });
+    seen.add(f.name);
+  }
+  return fields.map(columnOf);
+}
+
+/** Drop the settings that are absent: undefined, null, or the empty string pg-connection-string gives for a missing part. */
+const present = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ""));
+
 export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   const cap = cfg.statementTimeoutMs ?? 30_000;
+  // The URL is parsed here rather than handed to node-postgres as connectionString, because node-postgres
+  // lets the URL's parts win over the separate fields. Here the fields win, as PostgresConfig documents.
+  let fromUrl: Record<string, unknown> = {};
+  try {
+    if (cfg.url) fromUrl = present({ ...parseIntoClientConfig(cfg.url) });
+  } catch (e) {
+    throw new SignOnError(cfg.name, `source ${cfg.name}: the url is not a PostgreSQL connection URL: ${(e as Error).message}`);
+  }
+  const { user: urlUser, password: urlPassword, ...urlRest } = fromUrl;
+  // The URL's credentials belong to the reader. The writer and its cancel client use only writer.user and writer.password.
+  const readerAuth = present({ user: cfg.user || urlUser, password: cfg.password || urlPassword }) as { user?: string; password?: string };
+  const writerCfg = cfg.writer;
+  const writerAuth = writerCfg ? (present({ user: writerCfg.user, password: writerCfg.password }) as { user?: string; password?: string }) : undefined;
   const base: pg.PoolConfig = {
-    ...(cfg.url ? { connectionString: cfg.url } : {}),
+    ...(urlRest as pg.PoolConfig),
     ...(cfg.host ? { host: cfg.host } : {}),
     ...(cfg.port ? { port: cfg.port } : {}),
     ...(cfg.database ? { database: cfg.database } : {}),
@@ -164,18 +198,43 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   };
   const reader = new pg.Pool({
     ...base,
-    ...(cfg.user ? { user: cfg.user } : {}),
-    ...(cfg.password !== undefined ? { password: cfg.password } : {}),
+    ...readerAuth,
     max: cfg.poolSize ?? 4,
     // The second layer of read-only, at sign-on. The first is the identity; the third is each transaction.
     options: "-c default_transaction_read_only=on -c TimeZone=UTC",
   });
   reader.on("error", () => {}); // an idle client that dies is replaced; the error surfaces on the next query
-  const writer = cfg.writer
-    ? new pg.Pool({ ...base, user: cfg.writer.user, ...(cfg.writer.password !== undefined ? { password: cfg.writer.password } : {}), max: 2, options: "-c TimeZone=UTC" })
-    : undefined;
+  // A pool signs on only when a client is first asked of it, so creating the writer pool here signs on as nobody.
+  const writer = writerAuth ? new pg.Pool({ ...base, ...writerAuth, max: 2, options: "-c TimeZone=UTC" }) : undefined;
   writer?.on("error", () => {});
-  const inflight = new Set<number>();
+  // The backends with a statement in flight, per identity: a role may cancel only its own backends.
+  const readerInflight = new Set<number>();
+  const writerInflight = new Set<number>();
+
+  // The element type of every array type, by the array type's OID. It is read from pg_type at sign-on,
+  // so an array of a type created later in the session arrives as PostgreSQL's array text.
+  const elementOf = new Map<number, number>();
+  const parserOf = (oid: number, format?: string) => (RAW.has(oid) || elementOf.has(oid) ? (v: string) => v : defaultParser(oid, format));
+  const TYPES = { getTypeParser: parserOf };
+
+  /** The wire value of each column of a result: an array becomes a JSON array of its elements' wire values. */
+  function convertersOf(fields: Field[], columns: Column[]): ((v: unknown) => unknown)[] {
+    return fields.map((f, i) => {
+      const elem = elementOf.get(f.dataTypeID);
+      if (elem === undefined) return (v) => wire(v, columns[i]!);
+      // An array column's type modifier is its element's, so numeric(10,2)[] keeps its scale.
+      const ecol = columnOf({ name: f.name, dataTypeID: elem, dataTypeModifier: f.dataTypeModifier });
+      const parse = parserOf(elem);
+      // The parser yields nested arrays for more dimensions and null for a NULL element; it calls parse only for the others.
+      return (v) => (v === null || v === undefined ? null : arrayParser.create(String(v), (s) => wire(parse(s), ecol)).parse());
+    });
+  }
+  /** Rows as objects keyed by column name, read by position. */
+  function shape(fields: Field[], rows: unknown[][]): { columns: Column[]; rows: Record<string, unknown>[] } {
+    const columns = columnsOf(fields);
+    const convert = convertersOf(fields, columns);
+    return { columns, rows: rows.map((r) => Object.fromEntries(columns.map((c, i) => [c.name, convert[i]!(r[i])]))) };
+  }
 
   /** A read on a pooled reader connection, in a read-only transaction that is always rolled back. */
   async function onReader<T>(timeoutMs: number, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
@@ -183,8 +242,8 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     const pid = (client as unknown as { processID: number }).processID;
     const ms = Math.max(1, Math.min(cap, Math.floor(timeoutMs)));
     let broken: unknown;
-    inflight.add(pid);
-    const timer = setTimeout(() => void cancelPids([pid]), ms + TIMEOUT_GRACE_MS);
+    readerInflight.add(pid);
+    const timer = setTimeout(() => void cancelPids([pid], readerAuth), ms + TIMEOUT_GRACE_MS);
     try {
       await client.query(`BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = ${ms}`);
       return await fn(client);
@@ -192,7 +251,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       throw mapError(e);
     } finally {
       clearTimeout(timer);
-      inflight.delete(pid);
+      readerInflight.delete(pid);
       try {
         await client.query("ROLLBACK");
       } catch (e) {
@@ -202,10 +261,10 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     }
   }
 
-  async function cancelPids(pids: number[]) {
+  /** Cancel backends of one identity, signed on as that identity. With no backend in flight nothing signs on. */
+  async function cancelPids(pids: number[], auth: { user?: string; password?: string }) {
     if (!pids.length) return;
-    // A role may cancel its own backends, so the reader's own credentials suffice.
-    const c = new pg.Client({ ...base, ...(cfg.user ? { user: cfg.user } : {}), ...(cfg.password !== undefined ? { password: cfg.password } : {}) });
+    const c = new pg.Client({ ...base, ...auth });
     try {
       await c.connect();
       await c.query("SELECT pg_cancel_backend(pid) FROM unnest($1::int[]) AS pid", [pids]);
@@ -218,15 +277,13 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
 
   const read = (text: string, params: unknown[], maxRows: number, timeoutMs: number): Promise<ExecuteResult> =>
     onReader(timeoutMs, async (client) => {
-      const cursor = client.query(new Cursor(text, params as unknown[], { types: TYPES } as never));
+      const cursor = client.query(new Cursor(text, params as unknown[], { types: TYPES, rowMode: "array" } as never));
       try {
-        const { rows, fields } = await new Promise<{ rows: Record<string, unknown>[]; fields: Field[] }>((ok, no) =>
-          cursor.read(Number.isFinite(maxRows) ? maxRows + 1 : 1_000_000_000, (err, rows, result) => (err ? no(err) : ok({ rows, fields: (result as unknown as { fields: Field[] })?.fields ?? [] }))),
+        const { rows, fields } = await new Promise<{ rows: unknown[][]; fields: Field[] }>((ok, no) =>
+          cursor.read(Number.isFinite(maxRows) ? maxRows + 1 : 1_000_000_000, (err, rows, result) => (err ? no(err) : ok({ rows: rows as unknown as unknown[][], fields: (result as unknown as { fields: Field[] })?.fields ?? [] }))),
         );
-        const columns = fields.map(columnOf);
         const truncated = rows.length > maxRows;
-        const kept = truncated ? rows.slice(0, maxRows) : rows;
-        return { rows: kept.map((r) => Object.fromEntries(columns.map((c) => [c.name, wire(r[c.name], c)]))), columns, truncated };
+        return { ...shape(fields, truncated ? rows.slice(0, maxRows) : rows), truncated };
       } finally {
         await cursor.close().catch(() => {});
       }
@@ -248,19 +305,11 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
                   AND (has_table_privilege(c.oid, 'INSERT') OR has_table_privilege(c.oid, 'UPDATE')
                        OR has_table_privilege(c.oid, 'DELETE') OR has_table_privilege(c.oid, 'TRUNCATE'))) AS write_table
       FROM pg_roles r WHERE r.rolname = current_user`)).rows as Record<string, unknown>[] as [Record<string, unknown>];
+    for (const r of (await reader.query("SELECT typarray, oid FROM pg_type WHERE typarray <> 0")).rows) elementOf.set(Number(r.typarray), Number(r.oid));
   } catch (e) {
     await reader.end().catch(() => {});
     await writer?.end().catch(() => {});
     throw new SignOnError(cfg.name, `source ${cfg.name}: sign-on failed: ${(e as Error).message}`);
-  }
-  if (writer) {
-    try {
-      await writer.query("SELECT 1");
-    } catch (e) {
-      await reader.end().catch(() => {});
-      await writer.end().catch(() => {});
-      throw new SignOnError(cfg.name, `source ${cfg.name}: sign-on of the writer failed: ${(e as Error).message}`);
-    }
   }
   const unsafe = [
     ...(who.superuser ? ["superuser"] : []),
@@ -295,6 +344,9 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       "Functions such as dblink can reach other servers from inside a SELECT; the identity's privileges are the guard.",
       "numeric arrives as a string; bigint arrives as a string when it does not fit a JavaScript number.",
       "timestamptz arrives in UTC with a Z; timestamp without time zone arrives with no zone. Both keep PostgreSQL's fractional digits.",
+      "A date or timestamp that PostgreSQL writes as infinity, -infinity or with BC arrives as PostgreSQL's own text, such as \"0044-03-15 BC\".",
+      "real and double precision NaN, Infinity and -Infinity arrive as the strings \"NaN\", \"Infinity\" and \"-Infinity\".",
+      "An array arrives as a JSON array (nested for more dimensions) whose elements follow the rules above; its column type is unknown.",
     ],
   };
 
@@ -325,7 +377,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
         const col = columnOf({ name: String(r.name), dataTypeID: Number(r.oid), dataTypeModifier: Number(r.typmod) });
         return {
           schema: String(r.schema), table: String(r.table), name: String(r.name), position: Number(r.position), type: col.type, nativeType: String(r.native),
-          ...(col.scale !== undefined ? { scale: col.scale } : {}), nullable: r.nullable === true, default: (r.default as string | null) ?? null, primaryKey: pk.has(String(r.name)),
+          scale: col.scale ?? null, nullable: r.nullable === true, default: (r.default as string | null) ?? null, primaryKey: pk.has(String(r.name)),
         };
       });
     },
@@ -360,7 +412,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       try {
         const d = new Describe(text);
         client.query(d as never);
-        return (await d.done.catch(rethrow)).map(columnOf);
+        return columnsOf(await d.done.catch(rethrow));
       } finally {
         client.release();
       }
@@ -374,21 +426,29 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       return { estimatedRows: typeof n === "number" ? n : null, plan: JSON.stringify(plan) };
     },
     catalog,
-    ...(writer
+    ...(writer && writerCfg
       ? {
+          writerUser: writerCfg.user,
           async transaction<T>(fn: (tx: Transaction) => Promise<T>, { commit, timeoutMs }: { commit: boolean; timeoutMs: number }): Promise<T> {
-            const client = await writer.connect().catch(rethrow);
+            // The writer signs on here, the first time a transaction needs it, so that a wrong writer
+            // password fails the change that needs the writer and not a run that only reads.
+            const client = await writer.connect().catch((e: Error) => {
+              const sqlstate = (e as { code?: unknown }).code;
+              throw new DbError({
+                code: "SIGN_ON_FAILED", message: `source ${cfg.name}: sign-on of the writer ${writerCfg.user} failed: ${e.message}`,
+                ...(e instanceof pg.DatabaseError && typeof sqlstate === "string" ? { sqlstate } : {}),
+              });
+            });
             const pid = (client as unknown as { processID: number }).processID;
             const ms = Math.max(1, Math.min(cap, Math.floor(timeoutMs)));
             let broken: unknown;
-            inflight.add(pid);
+            writerInflight.add(pid);
             try {
               await client.query(`BEGIN; SET LOCAL statement_timeout = ${ms}`);
               const tx: Transaction = {
                 async execute(text, params) {
-                  const r = await client.query({ text, values: params, types: TYPES, queryMode: "extended" } as pg.QueryConfig).catch(rethrow);
-                  const columns = (r.fields as Field[]).map(columnOf);
-                  return { rows: r.rows.map((row) => Object.fromEntries(columns.map((c) => [c.name, wire(row[c.name], c)]))), columns, truncated: false, affectedRows: r.rowCount ?? undefined };
+                  const r = await client.query({ text, values: params, types: TYPES, rowMode: "array", queryMode: "extended" } as pg.QueryArrayConfig).catch(rethrow);
+                  return { ...shape(r.fields as Field[], r.rows), truncated: false, affectedRows: r.rowCount ?? undefined };
                 },
               };
               const out = await fn(tx);
@@ -398,13 +458,15 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
               await client.query("ROLLBACK").catch((err) => (broken = err));
               throw mapError(e);
             } finally {
-              inflight.delete(pid);
+              writerInflight.delete(pid);
               client.release(broken as Error | undefined);
             }
           },
         }
       : {}),
-    cancel: () => cancelPids([...inflight]),
+    cancel: async () => {
+      await Promise.all([cancelPids([...readerInflight], readerAuth), ...(writerAuth ? [cancelPids([...writerInflight], writerAuth)] : [])]);
+    },
     async close() {
       await Promise.all([reader.end().catch(() => {}), writer?.end().catch(() => {})]);
     },

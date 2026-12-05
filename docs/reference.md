@@ -4,51 +4,67 @@ This page lists every command, option, setting, limit and code of `nf` 0.1.0. Fo
 
 ## Commands
 
-| Command | What it does |
-|---|---|
-| `nf run <script.ts>` | Runs a script and prints its envelope. Use `-` to read the script from stdin |
-| `nf check <script.ts> [--args json]` | Reads the script's `meta` and checks the arguments against `meta.args`. Connects to nothing |
-| `nf catalog [table] [--source s] [--schema s]` | Prints the source's card, identity, schemas and tables, or the columns and keys of one table |
-| `nf types [--source s] [--schema s] [--out dir] [--scripts dir]` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to `--out` (default `.nf/types`). The tsconfig checks the scripts in `--scripts` (default `scripts`) |
-| `nf --version`, `nf --help` | Prints the version, or the usage |
-
-stdout carries one JSON document and nothing else. Progress lines go to stderr.
-
-## Options of `nf run`
-
-| Option | Default | Meaning |
+| Command | What it does | What it prints on stdout |
 |---|---|---|
-| `--config <file>` | `./nf.yaml`, or `$NF_CONFIG` | The configuration file |
-| `--source <a,b>` | The first source in the file | The sources the run may use. The first is the one `sql` and `catalog` use |
-| `--args <json \| @file>` | `{}` | The script's arguments, checked against `meta.args` before anything is sent |
-| `--mode <mode>` | `observe` | `observe`, `propose` or `apply` |
-| `--approve <t1,t2>` | None | Change tokens that may be applied. Used only in `apply` mode |
-| `--budget <k=v,...>` | See [Budgets](#budgets) | Sets limits. It can only lower a limit that `nf.yaml` sets |
-| `--resume <run id>` | None | Answers each call that succeeded in the earlier run from its journal, and sends the rest |
-| `--replay <run id>` | None | Sends nothing. Answers every call from the earlier run's journal, and fails on a call it does not have |
-| `--runs-dir <dir>` | `~/.nf/runs`, `$NF_RUNS_DIR`, or `runsDir` in `nf.yaml` | Where run folders are kept |
-| `--no-journal` | Off | Keeps no run folder, so the run cannot be resumed or replayed and `save` fails |
-| `--quiet` | Off | No progress lines |
-| `--compact` | Off | Prints the envelope on one line |
+| `nf run <script.ts>` | Runs a script and prints its envelope. Use `-` to read the script from stdin | The [envelope](#the-envelope) |
+| `nf check <script.ts>` | Reads the script's `meta`, and checks `--args` against `meta.args`. It connects to nothing | `{"ok": true, "script": <path>, "meta": {...}}` |
+| `nf catalog` | Signs on to one source and reads its catalog | `source`, `card`, `identity`, `schemas`, and the `tables` of one schema |
+| `nf catalog <table>` | Reads the columns and keys of one table. Write the table as `schema.table` to name a schema; `--schema` does not apply here | `source`, `columns`, `keys` |
+| `nf types` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder | `{"ok": true, "wrote": [<three paths>]}` |
+| `nf --version`, `nf -v` | Prints the version | `{"version": "0.1.0"}`, indented over three lines |
+| `nf --help`, `nf -h`, `nf help` | Prints the usage to stderr and exits 0 | Nothing |
+
+Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2.
+
+When `check`, `catalog` or `types` fails, or `run` fails before it reads the script's `meta` (a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
+
+```json
+{ "ok": false, "error": { "code": "USAGE", "message": "..." } }
+```
+
+Its `error` has the shape of the envelope's `error`, but the document has no other envelope fields. From reading `meta` onward, `run` prints a full envelope even when it fails before the script starts, for example with `BAD_META`, `TOO_MANY_SOURCES`, `NO_SUCH_RUN` or a sign-on error.
+
+## Options
+
+| Option | Commands | Default | Meaning |
+|---|---|---|---|
+| `--config <file>` | `run`, `catalog`, `types` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three |
+| `--source <a,b>` | `run`, `catalog`, `types` | The first source in the file | The sources the run may use. The first is the one `sql` and `catalog` use. `catalog` and `types` take exactly one |
+| `--args <json \| @file>` | `run`, `check` | `{}` | The script's arguments as JSON, or `@` and a file that holds them. They are checked against `meta.args` before anything is sent |
+| `--mode <mode>` | `run` | `observe` | `observe`, `propose` or `apply` |
+| `--approve <t1,t2>` | `run` | None | Change tokens that may be applied. Only `apply` mode uses them |
+| `--budget <k=v,...>` | `run` | See [Budgets](#budgets) | Sets limits. Each item is `key=value` with a key from the budget table. Values are whole numbers of 0 or more, except `seconds`, which may have a fractional part such as `0.5` |
+| `--resume <run id>` | `run` | None | Answers each `sql`, `describe`, `explain` and `catalog` call that succeeded in the earlier run from its journal, and sends the rest. `propose` and `apply` always run again |
+| `--replay <run id>` | `run` | None | Connects to nothing and sends nothing. It answers every call from the earlier run's journal and stops with `REPLAY_MISS` on a call the journal does not have |
+| `--runs-dir <dir>` | `run` | `$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `~/.nf/runs` | Where run folders are kept. `--runs-dir` wins over all three |
+| `--no-journal` | `run` | Off | Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused |
+| `--quiet` | `run` | Off | Prints no progress lines |
+| `--compact` | `run`, `catalog` | Off | Prints the JSON document on one line |
+| `--schema <s>` | `catalog`, `types` | The source's default schema | The schema whose tables `nf catalog` lists and `nf types` writes |
+| `--out <dir>` | `types` | `.nf/types` | Where `nf types` writes its three files |
+| `--scripts <dir>` | `types` | `scripts` | The folder of scripts that the generated `tsconfig.json` checks |
+
+`--resume` and `--replay` cannot be used together, and neither works with `--no-journal`. `nf run` checks `--mode`, `--args` and `--budget` before it creates the runs folder, so a mistyped option leaves no folder behind.
 
 ## nf.yaml
 
-| Field | Meaning |
-|---|---|
-| `sources.<name>.type` | `postgres`, the only type in 0.1.0 |
-| `sources.<name>.url` | A connection URL. The fields below override its parts |
-| `sources.<name>.host`, `port`, `database` | Where the database is |
-| `sources.<name>.user`, `password` | The reading identity |
-| `sources.<name>.ssl` | `true`, or the TLS options node-postgres takes |
-| `sources.<name>.writer.user`, `writer.password` | The identity for `propose` and `apply`. Without it the source is read-only (conformance level 2) |
-| `sources.<name>.statementTimeoutMs` | The longest one statement may run. Default 30000 |
-| `sources.<name>.poolSize` | Connections on the read path. Default 4 |
-| `sources.<name>.connectTimeoutMs` | How long to wait for a connection |
-| `sources.<name>.allowWritableReader` | `true` lets the reading identity hold write privileges. Default `false`. See [security](security.md) |
-| `runsDir` | Where run folders are kept, relative to the file |
-| `budget` | Ceilings for the [budgets](#budgets), with the same keys |
+| Field | Default | Interpolated | Meaning |
+|---|---|---|---|
+| `sources.<name>` | None | | One source. The name may hold letters, digits, `_` and `-`, and starts with a letter or `_` |
+| `sources.<name>.type` | None | No | `postgres`, the only type in 0.1.0 |
+| `sources.<name>.url` | None | Yes | A PostgreSQL connection URL. The separate fields below win over the matching parts of the URL, and the parts they leave out come from the URL. A URL that cannot be parsed stops the command with `SIGN_ON_FAILED` |
+| `sources.<name>.host`, `port`, `database` | None | Yes | Where the database is |
+| `sources.<name>.user`, `password` | None | Yes | The reading identity. The user and password in `url` belong to this identity only |
+| `sources.<name>.ssl` | Off | Yes | `true`, or the TLS options node-postgres takes |
+| `sources.<name>.writer.user`, `writer.password` | None | Yes | The identity for `propose` and `apply`. It signs on the first time a run proposes or applies a change, never in a run that only reads. Without it the source is read-only (conformance level 2) |
+| `sources.<name>.statementTimeoutMs` | 30000 | Yes | The longest one statement may run. The run's `seconds` budget can make it shorter |
+| `sources.<name>.poolSize` | 4 | Yes | Connections on the read path |
+| `sources.<name>.connectTimeoutMs` | 10000 | Yes | How long to wait for a connection |
+| `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. See [security](security.md#allowwritablereader) |
+| `runsDir` | None | No | Where run folders are kept, relative to the file |
+| `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
 
-Any value can name an environment variable as `${NAME}`, or `${NAME:-default}` with a default. A variable that is unset and has no default stops the command with exit code 2.
+A value under `sources.<name>` other than `type` and `allowWritableReader` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string, and `nf` converts only `port` to a number, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
 
 ## Script meta
 
@@ -61,28 +77,87 @@ Any value can name an environment variable as `${NAME}`, or `${NAME:-default}` w
 | `args` | No | A JSON Schema for the arguments |
 | `returns` | No | A JSON Schema the return value must match |
 | `sources` | No | `"one"` (default) or `"many"`. A script that declares one source refuses to run with several configured |
-| `budget` | No | Lower limits for this script. It cannot raise the run's limits |
+| `budget` | No | Limits for this script, with the keys of the budget table. Each can only lower the run's limit |
+
+`nf` reads `meta` as JSON. A `meta` that has no JSON form, such as a function, counts as missing.
 
 ## Budgets
 
 | Key | Default | What it counts |
 |---|---|---|
-| `statements` | 200 | Statements sent, including describe and explain |
-| `rows` | 100000 | Rows read across the run |
+| `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`. A call answered from the journal costs nothing |
+| `rows` | 100000 | Rows read across the run. A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. A call can therefore be refused while other calls still hold the last rows. Rows that `propose` and `apply` touch are not counted |
 | `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements in flight on the server |
-| `estimatedRows` | None | Refuses a statement whose optimizer estimate is larger, before it runs |
+| `estimatedRows` | None | Refuses a `sql` call whose optimizer estimate is larger, before it runs |
 | `resultBytes` | 1000000 | The size of the returned value as JSON |
+| `artifactBytes` | 100000000 | Bytes that `save()` writes across the run. A save that would pass the budget writes nothing and ends the run |
 
-Each call returns at most 1000 rows unless it sets `.opts({ limit })`. A result cut by that limit has `truncated` set to `true`. A result cut by the `rows` budget ends the run instead.
+The limits come from three places. `budget` in `nf.yaml` replaces the defaults. `--budget` sets a limit too, but where `nf.yaml` sets the same key the lower value applies. `meta.budget` can then only lower a limit. Inside a script, `budget.statements`, `budget.rows` and `budget.seconds` report the total, the amount spent and the amount remaining.
+
+Each `sql` call returns at most 1000 rows unless it sets `.opts({ limit })`. A result cut by that limit has `truncated` set to `true`. A result cut by the `rows` budget ends the run instead.
+
+## The sandbox
+
+| Limit | Value | When it is reached |
+|---|---|---|
+| Memory | 64 MB | `SCRIPT_MEMORY_LIMIT` |
+| CPU | 2 seconds of script code between two awaited calls. This includes code that `nf` runs while it reads the script's values, such as getters, `toJSON` and `Proxy` traps | `SCRIPT_CPU_LIMIT` |
+| Stack | 64 KB | `SCRIPT_STACK_LIMIT` |
+| Clock and randomness | None. `Date.now()`, `Date()`, `new Date()` with no argument, and `Math.random()` throw. `new Date(value)` works | The call throws an `Error`, which ends the run with `SCRIPT_ERROR` unless the script catches it |
+| Network, files, imports | None | |
+
+A script's return value must have a JSON form. Inside objects and arrays, `nf` follows JSON's rules: a function or `undefined` is dropped from an object and becomes `null` in an array, and a date becomes an ISO string. A return value that has no JSON form at all, such as a cyclic object, a `BigInt`, a `toJSON` that throws, or a function, ends the run with `SCRIPT_ERROR` and a message that starts with `ResultError:`. Returning `undefined` gives a `result` of `null`.
+
+## Values in rows
+
+| Portable type | How a value arrives in a script |
+|---|---|
+| `integer` | A number up to 2^53 − 1, and a decimal string above that |
+| `decimal` | A string with the column's scale, such as `"10.10"`, never a float |
+| `float` | A number. `NaN`, `Infinity` and `-Infinity` arrive as the strings `"NaN"`, `"Infinity"` and `"-Infinity"` |
+| `text` | A string |
+| `boolean` | `true` or `false` |
+| `date` | `"YYYY-MM-DD"`. A PostgreSQL `infinity`, `-infinity` or BC date arrives as PostgreSQL's own text |
+| `timestamp` | An ISO 8601 string, with `Z` for `timestamptz`. A PostgreSQL `infinity`, `-infinity` or BC timestamp arrives as PostgreSQL's own text |
+| `json` | The parsed value |
+| `bytes` | A base64 string |
+| `unknown` | Any other type. A PostgreSQL array arrives as a JSON array, nested for more dimensions, whose elements follow the rules above |
+
+`NULL` arrives as `null`. A statement whose result has two columns with the same name, such as `SELECT 1, 2` or `SELECT a.id, b.id`, fails with `OTHER` and a message that asks for distinct aliases. Reading a column that a row does not have throws an error, which ends the run with `SCRIPT_UNKNOWN_COLUMN` unless the script catches it. Every `catalog.columns()` row has every key, and `scale` is `null` for a column with no declared scale.
+
+## SQL fragments
+
+| Fragment | On PostgreSQL | In the canonical form |
+|---|---|---|
+| `sql.id("o", "order_date")` | `"o"."order_date"` | `{id ["o","order_date"]}` |
+| `sql.limit(5)` | `LIMIT 5` | `{limit 5}` |
+| `sql.bucket("month", expr)` | `to_char(expr, 'YYYY-MM')` | `{bucket month expr}` |
+| `sql.decimal(expr, 2)` | `CAST(expr AS DECIMAL(38, 2))` | `{decimal expr 2}` |
+
+`sql.id` quotes every name it is given. It first folds a plain name (letters, digits and `_`, not starting with a digit) the way the engine folds an unquoted name, which on PostgreSQL means lower case, so `sql.id("Order")` writes `"order"` and keywords such as `user` and `order` are read as names. A name that is not plain is quoted exactly as given, so `sql.id("t.v")` is one name that contains a dot, and `sql.id("t", "v")` is a table and a column.
+
+The canonical form is the statement with each fragment written as above and each parameter as `?`. It is the same on every engine, and the envelope shows it as `portable` when it differs from the statement sent. In its text, `nf` puts a backslash before each `\`, `{`, `}` and `?`, so a `jsonb` `?` operator appears as `\?`. Journal keys and change tokens are computed from the canonical form.
+
+## Propose and apply
+
+| Rule | Detail |
+|---|---|
+| The statement | One `INSERT`, `UPDATE` or `DELETE` that starts with its verb. `propose` refuses a statement that has its own `RETURNING` clause or anything other than white space and comments after a semicolon. One trailing semicolon is allowed |
+| What runs | The writer runs the statement in a transaction with `RETURNING *` added on a new line, and rolls the transaction back |
+| What the token is bound to | An `UPDATE` of a table with a primary key is bound to its rows before and after the change. A `DELETE` is bound to the rows it removes. An `UPDATE` of a table with no primary key is bound only to the rows as it leaves them, and the envelope carries a warning. An `INSERT` is bound only to the statement, its parameters and the number of rows it inserts |
+| The sample | Up to three rows before and three after the change, sorted by primary key when the table has one. An `UPDATE` of a table with no primary key has no before sample |
+| Applying | `apply` runs the change again in a transaction. It commits only a change that was proposed earlier in the same run, whose token was approved, and whose rows match the proposal. Otherwise it rolls back with `CHANGE_DRIFTED`. An approved token applies once per run |
+
+Because the token is bound to the rows, a `DELETE`, or an `UPDATE` of a table with a primary key, cannot be applied again in a later run: the rows have changed, so the change gets a new token. An `UPDATE` that sets `now()`, a sequence value or another value that differs on each run never matches its proposal, and `apply` stops with `CHANGE_DRIFTED`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The script returned a result |
-| 1 | The script failed: an exception, an unknown column, a CPU, memory or stack limit, or a result that does not match `meta.returns` |
-| 2 | Usage: a bad script, `meta`, arguments, configuration or run id |
-| 3 | A query failed and the script did not handle it |
+| 1 | The script failed while it ran: an exception, an unknown column, a CPU, memory or stack limit, a bad statement or artifact name, or a result that does not match `meta.returns` |
+| 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id |
+| 3 | A query failed and the script did not handle it, or a replay met a call its journal does not have |
 | 4 | A statement or action was refused by the run mode, the engine's read-only mode or the identity's privileges |
 | 5 | Sign-on failed, or the identity was refused |
 | 6 | A budget was spent |
@@ -90,25 +165,40 @@ Each call returns at most 1000 rows unless it sets `.opts({ limit })`. A result 
 
 ## Error codes
 
-The envelope's `error.code` is one of these.
+The `error.code` of an envelope or a failure document is one of these. The last column says whether the error ends the run when it comes from a call inside `parallel` or `pipeline`, or from a call whose exception the script catches. An error that does not end the run makes the call return `null` inside `parallel` and `pipeline`, and throws an exception the script can catch elsewhere.
 
-| Code | Exit | Meaning |
-|---|---|---|
-| `UNKNOWN_COLUMN`, `UNKNOWN_TABLE` | 3 | The statement names something that does not exist. `candidates` lists real names |
-| `SYNTAX`, `TYPE`, `TIMEOUT`, `OTHER` | 3 | Syntax error, type error, statement deadline reached, or another database error |
-| `REPLAY_MISS` | 3 | A replay met a call its journal does not have |
-| `REFUSED` | 4 | The run mode does not allow the call, or the source has no writer |
-| `READ_ONLY` | 4 | The engine refused a write on the read path |
-| `DENIED` | 4 | The identity lacks the privilege |
-| `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files` |
-| `IDENTITY_MAY_WRITE` | 5 | The reading identity holds write privileges and `allowWritableReader` is not set |
-| `BUDGET_EXCEEDED`, `ESTIMATE_EXCEEDED`, `TIME_EXCEEDED` | 6 | A budget is spent |
-| `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, or it was already applied |
-| `CHANGE_DRIFTED` | 7 | The change touched other rows than when it was proposed, so it was rolled back |
-| `SCRIPT_ERROR`, `SCRIPT_UNKNOWN_COLUMN`, `SCRIPT_CPU_LIMIT`, `SCRIPT_MEMORY_LIMIT`, `SCRIPT_STACK_LIMIT`, `RESULT_INVALID` | 1 | The script failed |
-| `BAD_SCRIPT`, `SCRIPT_SYNTAX`, `SCRIPT_BAD_STATEMENT`, `BAD_META`, `BAD_ARGS`, `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE`, `TOO_MANY_SOURCES`, `BAD_RUN_ID`, `NO_SUCH_RUN`, `BAD_ARTIFACT_NAME` | 2 | Usage |
+| Code | Exit | Meaning | Ends the run |
+|---|---|---|---|
+| `UNKNOWN_COLUMN`, `UNKNOWN_TABLE` | 3 | The statement names something that does not exist. `candidates` lists real names | No |
+| `SYNTAX`, `TYPE`, `OTHER` | 3 | A syntax error, a type error, or another database error, including a result with two columns of the same name | No |
+| `TIMEOUT` | 3 | The statement reached its own deadline and was cancelled | No |
+| `REPLAY_MISS` | 3 | A replay met a call its journal does not have | Yes |
+| `REFUSED` | 4 | The run mode does not allow the call, the source has no writer, `propose` was given a statement it does not take, `save()` was called in a run with `--no-journal`, or the script made a call after it had returned, which does not change the run's outcome | Yes |
+| `READ_ONLY` | 4 | The engine refused a write on the read path | Yes |
+| `DENIED` | 4 | The identity lacks the privilege | Yes |
+| `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, or its `url` cannot be parsed. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
+| `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files` | Before the script starts |
+| `IDENTITY_MAY_WRITE` | 5 | The reading identity holds a write privilege and `allowWritableReader` is not set | Before the script starts |
+| `BUDGET_EXCEEDED`, `ESTIMATE_EXCEEDED`, `TIME_EXCEEDED` | 6 | A budget is spent | Yes |
+| `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, or it was already applied in this run | Yes |
+| `CHANGE_DRIFTED` | 7 | At apply, the change touched a different number of rows, or the rows held other values before or after it than when it was proposed, so it was rolled back | Yes |
+| `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })` or `sql.id()` with no name | Yes |
+| `BAD_ARTIFACT_NAME` | 1 | `save()` was given a name that is not a plain file name of letters, digits, `_` and `-` | Yes |
+| `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, or returned a value with no JSON form | Yes |
+| `SCRIPT_UNKNOWN_COLUMN` | 1 | The script read a column that the row does not have | Yes |
+| `SCRIPT_CPU_LIMIT`, `SCRIPT_MEMORY_LIMIT`, `SCRIPT_STACK_LIMIT` | 1 | The script reached a [sandbox limit](#the-sandbox) | Yes |
+| `RESULT_INVALID` | 1 | The return value does not match `meta.returns` | Yes |
+| `INTERNAL` | 1 | A fault in `nf` itself | Yes |
+| `USAGE` | 2 | No command or an unknown one, an unknown option or one without its value, a bad `--mode` or `--budget`, `--resume` with `--replay`, `--resume` or `--replay` with `--no-journal`, a script file that cannot be read, `catalog` or `types` given more than one source, or a folder that cannot be created | Before the script starts |
+| `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded | Before the script starts |
+| `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
+| `BAD_META` | 2 | `meta` is missing or invalid | Before the script starts |
+| `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args` | Before the script starts |
+| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for | Before the script starts |
+| `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
+| `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
 
-A refusal or a spent budget ends the run even when the script catches the exception. A failed query inside `parallel` or `pipeline` becomes `null` instead, and the run continues.
+`nf catalog` and `nf types` exit with the same codes, so a database error there exits 3, and `DENIED` or `READ_ONLY` exits 4.
 
 ## The envelope
 
@@ -117,16 +207,18 @@ A refusal or a spent budget ends the run even when the script catches the except
 | Field | Contents |
 |---|---|
 | `ok` | `true` when the script returned a result |
-| `script` | The script's name, its SHA-256 and the copy kept in the run folder |
+| `script` | The script's name, its SHA-256 and the path of the copy kept in the run folder |
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
-| `sources` | Each source's engine, version, conformance level, identity and read-only mechanisms |
-| `result` or `error` | The return value, or the error with its code, statement reference and line |
-| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether it came from the journal |
+| `sources` | Each source's engine, version, conformance level, reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran |
+| `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
+| `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |
 | `artifacts` | Files the script saved with `save()` |
-| `warnings` | Things the caller should know, such as a reading identity that may write |
-| `budget` | Each limit and how much of it the run spent |
+| `warnings` | Things the caller should know, such as a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run |
+| `budget` | Each limit and how much of it the run spent, with `artifact_bytes` for `save()` and `estimated_rows` when that limit is set |
+
+When the script returns or is stopped, `nf` sends no new call, and every call already in flight finishes before the envelope is built. The envelope on stdout and `result.json` in the run folder therefore always agree.
 
 ## Run folders
 
-Each run keeps a folder `<runs dir>/<run id>/` with the script, the journal of calls, the sources' cards and the result. Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. A run folder is what `--resume` and `--replay` read.
+Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again.

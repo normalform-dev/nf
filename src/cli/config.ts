@@ -5,6 +5,7 @@ import { dirname, resolve } from "node:path";
 import { parse } from "yaml";
 import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
+import { budgetProblem } from "../runtime/meta.js";
 
 export interface SourceConfig extends PostgresConfig {
   type: "postgres";
@@ -65,6 +66,13 @@ export function loadConfig(explicit?: string): Config {
     sources[name] = { ...(v as object), name, type: "postgres" } as SourceConfig;
   }
   if (!Object.keys(sources).length) throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
+  if (raw.budget !== undefined) {
+    if (!raw.budget || typeof raw.budget !== "object" || Array.isArray(raw.budget)) throw new UsageError(`${path}: budget must be a map`, "BAD_CONFIG");
+    for (const [k, v] of Object.entries(raw.budget)) {
+      const problem = budgetProblem(k, v);
+      if (problem) throw new UsageError(`${path}: budget.${problem}`, "BAD_CONFIG");
+    }
+  }
   return {
     path,
     sources,

@@ -24,8 +24,8 @@ sequenceDiagram
 Four terms recur in this README:
 
 - **Run mode.** The person or program that starts a run chooses `observe` (read only, the default), `propose` (try a write and roll it back) or `apply` (commit a change whose token was approved). The script cannot change it.
-- **Envelope.** The JSON document a run prints: the result or the error, each statement with its row count, the sources and identities used, and how much of each budget was spent.
-- **Budgets.** Limits on statements, rows, seconds, estimated rows and result size. A run that reaches one stops.
+- **Envelope.** The JSON document a run prints. It holds the result or the error, each statement with its row count, the sources and the identities the run signed on as, and how much of each budget the run spent.
+- **Budgets.** Limits on statements, rows, seconds, estimated rows, the size of the result and the bytes saved to files. A run that reaches one stops.
 - **Source.** A database the script may use, defined in `nf.yaml`.
 
 ## Quickstart
@@ -45,7 +45,19 @@ Install the dependencies and build:
 npm install && npm run build
 ```
 
-`npx nf --version` now prints `{"version": "0.1.0"}`.
+To check the build, print the version:
+
+```bash
+npx nf --version
+```
+
+It prints:
+
+```json
+{
+  "version": "0.1.0"
+}
+```
 
 ### Start the sample database
 
@@ -55,7 +67,7 @@ Start the PostgreSQL container, then load the sample shop data:
 npm run db:up && npm run db:seed
 ```
 
-The seed prints `{"regions":5,"customers":2000,"orders":20000,"order_lines":60000}`. The container listens on `127.0.0.1:54329` and creates two roles: `nf_reader`, which can only read, and `nf_writer`, which is used only to propose and apply changes.
+The seed prints `{"regions":5,"customers":2000,"orders":20000,"order_lines":60000}`. The container listens on `127.0.0.1:54329` and has two roles: `nf_reader`, which can only read, and `nf_writer`, which `nf` signs on as only when a run proposes or applies a change.
 
 ### Run a script
 
@@ -65,22 +77,62 @@ Run the revenue script for 2025 with the example configuration:
 npx nf run examples/scripts/revenue.ts --config examples/nf.yaml --args '{"year":2025}'
 ```
 
-Progress goes to stderr, one line per statement. The envelope goes to stdout and starts like this:
+On stderr, `nf` prints the name of each phase the script enters, then one line per statement:
+
+```text
+▸ Aggregate
+  q2 · shop · top 5 customers · 5 rows · 32 ms
+  q1 · shop · revenue by region and month · 60 rows · 68 ms
+```
+
+On stdout it prints the envelope, which starts like this. The run id, the hash, the path and the timings differ on every run, and `...` marks where this listing leaves fields out:
 
 ```json
 {
   "ok": true,
-  "run": { "id": "run_2f0b93fa15fd", "mode": "observe", "elapsed_ms": 155, "resumed_from": null, "replay": false },
-  "sources": [{ "name": "shop", "engine": "postgresql", "level": 3, "identity": { "user": "nf_reader", "can_write": false }, "read_only": ["identity", "transaction"] }],
+  "script": {
+    "name": "revenue-by-region",
+    "sha256": "bfe3fc05ac7b320f9e155ac1dff5dba49b053ca2d4e5be7403d1b68ceca085ce",
+    "path": ".../.nf/runs/run_dc91f2d6533d/script.ts"
+  },
+  "run": {
+    "id": "run_dc91f2d6533d",
+    "mode": "observe",
+    "elapsed_ms": 147,
+    "resumed_from": null,
+    "replay": false
+  },
+  "sources": [
+    {
+      "name": "shop",
+      "engine": "postgresql",
+      "version": "17.12 (Debian 17.12-1.pgdg13+1)",
+      "level": 3,
+      "identity": {
+        "user": "nf_reader",
+        "can_write": false
+      },
+      "read_only": [
+        "identity",
+        "transaction"
+      ]
+    }
+  ],
   "result": {
     "year": 2025,
-    "byRegion": { "Central": "1463915.10", "East": "1619740.69", "North": "1300494.52", "South": "1530335.57", "West": "1587669.66" },
+    "byRegion": {
+      "Central": "1463915.10",
+      "East": "1619740.69",
+      "North": "1300494.52",
+      "South": "1530335.57",
+      "West": "1587669.66"
+    },
     ...
 ```
 
-The run worked if `ok` is `true` and Central's revenue is `1463915.10`. The exit code is `0`.
+The run worked if `ok` is `true`, Central's revenue is `1463915.10`, and the exit code is `0`. In `sources`, `level` 3 means the source can also propose and apply changes, because `nf.yaml` gives it a writer, and `read_only` lists what kept the run from writing: an identity that holds no write privilege, and a read-only transaction around each statement. The [reference](docs/reference.md#the-envelope) describes every field.
 
-## Write a script
+## Write and run your own script
 
 A script exports a `meta` object and a default function. This one counts orders by status:
 
@@ -97,19 +149,54 @@ export default async function () {
 }
 ```
 
-Save it as `scripts/orders-by-status.ts`. Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts).
+Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts).
 
-To have TypeScript reject a misspelled column before anything is sent, generate row types from the database's catalog, then type-check:
+Create a `scripts` folder in the repository and save the script in it as `scripts/orders-by-status.ts`:
+
+```bash
+mkdir -p scripts
+```
+
+Run the script with the example configuration:
+
+```bash
+npx nf run scripts/orders-by-status.ts --config examples/nf.yaml
+```
+
+The envelope's `result` holds one entry per status:
+
+```json
+  "result": [
+    {
+      "status": "open",
+      "orders": 4022
+    },
+    {
+      "status": "returned",
+      "orders": 4084
+    },
+    {
+      "status": "shipped",
+      "orders": 11894
+    }
+  ],
+```
+
+### Check a script with TypeScript
+
+`nf types` writes one TypeScript interface per table, such as `OrdersRow`, so that `tsc` can check the fields a script reads. Generate the types from the database's catalog:
 
 ```bash
 npx nf types --config examples/nf.yaml --scripts scripts
 ```
 
+The command writes `.nf/types/` with the interfaces and a `tsconfig.json` that includes the scripts in `scripts/`. Type-check them:
+
 ```bash
 npx tsc -p .nf/types/tsconfig.json
 ```
 
-The first command writes `.nf/types/` with one interface per table, such as `OrdersRow`, so a script can write ``sql<OrdersRow>`SELECT * FROM orders` ``.
+A script that writes ``sql<OrdersRow>`SELECT * FROM orders` `` and then reads `r.statuss` fails this check with `Property 'statuss' does not exist on type 'OrdersRow'`. `tsc` cannot see a misspelled column inside the SQL text. The database finds that one: `.describe()` checks a statement without running it, and a run that sends it stops with `UNKNOWN_COLUMN` and a list of the real column names.
 
 ## Propose and apply a change
 
@@ -119,12 +206,12 @@ A write takes two runs with a decision between them. First, propose it. The exam
 npx nf run examples/scripts/checks.ts --config examples/nf.yaml --mode propose --args '{"case":"change"}'
 ```
 
-The writer runs the `UPDATE` in a transaction and rolls it back, so nothing changes. The envelope reports the 149 rows it would touch, a before and after sample, and a token such as `chg_e481d326e26db016`.
+The writer runs the `UPDATE` in a transaction and rolls it back, so nothing changes. The envelope reports the 149 rows it would touch, a sample of them before and after, and a token such as `chg_79f9765ba7cf2353`. The token depends on the current contents of those rows, so yours differs.
 
-After a person approves the change, apply it with that token:
+After a person approves the change, apply it with the token from your own propose run:
 
 ```bash
-npx nf run examples/scripts/checks.ts --config examples/nf.yaml --mode apply --approve chg_e481d326e26db016 --args '{"case":"change","apply":true}'
+npx nf run examples/scripts/checks.ts --config examples/nf.yaml --mode apply --approve <your-token> --args '{"case":"change","apply":true}'
 ```
 
 An approved token applies its change once. A second run with the same token stops with exit code 7, because the rows have changed and the change now gets a different token.
@@ -145,21 +232,23 @@ sources:
     ssl: true
 ```
 
-Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a role that can write, and [docs/security.md](docs/security.md) explains why.
+Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a reading role that can write, and [docs/security.md](docs/security.md) explains why.
 
 ## Next steps
 
-- [docs/reference.md](docs/reference.md): every command, option, `nf.yaml` field, budget, exit code and error code.
-- [docs/security.md](docs/security.md): what keeps a run read-only, and how to set up the identities.
-- [docs/ROADMAP.md](docs/ROADMAP.md): the phases after this one.
+- [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code.
+- [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
+- [docs/ROADMAP.md](docs/ROADMAP.md) describes the phases after this one.
 
 ## Development
 
-The unit tests need nothing running. The integration tests need the compose database, and they reseed it:
+The unit tests need nothing running:
 
 ```bash
 npm test
 ```
+
+The integration tests need the compose database, and they reseed it:
 
 ```bash
 npm run test:pg

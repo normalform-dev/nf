@@ -32,14 +32,14 @@ describe("render", () => {
     expect(r.canonical).toBe("SELECT * FROM t WHERE a = ? AND b = ? {limit 5}");
     expect(r.params).toEqual([1, "x"]);
   });
-  it("quotes a name only when it needs quoting", () => {
-    expect(render(pg, [{ f: "id", args: ["o", "order_date"] }]).text).toBe("o.order_date");
+  it("quotes every name", () => {
+    expect(render(pg, [{ f: "id", args: ["o", "order_date"] }]).text).toBe('"o"."order_date"');
     expect(render(pg, [{ f: "id", args: ['we"ird'] }]).text).toBe('"we""ird"');
   });
   it("renders nested fragments with the adapter's own SQL", () => {
     const r = render(pg, [{ f: "decimal", args: [["SUM(", { f: "bucket", args: ["month", [{ f: "id", args: ["d"] }]] }, ")"], 2] }]);
-    expect(r.text).toBe("dec(SUM(bucket_month(d)), 2)");
-    expect(r.canonical).toBe("{decimal SUM({bucket month {id d}}) 2}");
+    expect(r.text).toBe('dec(SUM(bucket_month("d")), 2)');
+    expect(r.canonical).toBe('{decimal SUM({bucket month {id ["d"]}}) 2}');
   });
   it("refuses bad fragment arguments", () => {
     expect(() => render(pg, [{ f: "limit", args: [-1] }])).toThrow(/whole number/);

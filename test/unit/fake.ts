@@ -76,8 +76,8 @@ export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Part
       schemas: async () => [{ schema: "public", default: true }],
       tables: async () => [{ schema: "public", name: "orders", kind: "table", rows: 3 }],
       columns: async () => [
-        { schema: "public", table: "orders", name: "id", position: 1, type: "integer", nativeType: "integer", nullable: false, default: null, primaryKey: true },
-        { schema: "public", table: "orders", name: "order_date", position: 2, type: "date", nativeType: "date", nullable: false, default: null, primaryKey: false },
+        { schema: "public", table: "orders", name: "id", position: 1, type: "integer", nativeType: "integer", scale: null, nullable: false, default: null, primaryKey: true },
+        { schema: "public", table: "orders", name: "order_date", position: 2, type: "date", nativeType: "date", scale: null, nullable: false, default: null, primaryKey: false },
       ],
       keys: async () => [{ schema: "public", table: "orders", kind: "primary", name: "orders_pkey", columns: ["id"], references: null }],
     },
@@ -88,7 +88,12 @@ export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Part
       fake.closed = true;
     },
   };
-  if (opts.writer) fake.transaction = async (fn) => fn({ execute: (text) => answer(text, 1_000_000) });
+  if (opts.writer) {
+    Object.assign(fake, { writerUser: "writer" });
+    // Savepoints are recorded and answered with nothing: the fake keeps no data to roll back.
+    const tx = { execute: async (text: string) => (/^(SAVEPOINT|ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT)\b/.test(text) ? (sent.push(text), { rows: [], columns: [], truncated: false }) : answer(text, 1_000_000)) };
+    fake.transaction = async (fn) => fn(tx);
+  }
   return fake;
 }
 

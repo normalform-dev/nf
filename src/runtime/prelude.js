@@ -172,8 +172,12 @@
   Date.now = banned("Date.now()");
   Math.random = banned("Math.random()");
   const RealDate = Date;
-  globalThis.Date = new Proxy(RealDate, {
+  const SafeDate = new Proxy(RealDate, {
     construct(t, a) { if (!a.length) banned("new Date()")(); return new t(...a); },
     apply: banned("Date()"),
   });
+  // Every date reaches its constructor through the prototype, so point that at the proxy too: otherwise
+  // `new Date(0).constructor` hands back the real Date, and with it the clock.
+  Object.defineProperty(RealDate.prototype, "constructor", { value: SafeDate, writable: true, enumerable: false, configurable: true });
+  globalThis.Date = SafeDate;
 })();
