@@ -99,7 +99,8 @@ export interface Toolbox {
   warnings: string[];
 }
 
-const NAME = /^[A-Za-z0-9_-]{1,128}$/;
+/** Toolbox's rule for a name, from MCP's naming guidance: 1 to 128 letters, digits, _, - and dots. */
+const NAME = /^[A-Za-z0-9_.-]{1,128}$/;
 /** nf's own rule for a source name, which a script passes to source(name). */
 const SOURCE_NAME = /^[A-Za-z_][A-Za-z0-9_-]*$/;
 const BASIC = new Set(["string", "integer", "float", "boolean"]);
@@ -423,7 +424,7 @@ export function loadToolbox(paths: string[], env: NodeJS.ProcessEnv = process.en
         continue;
       }
       const name = str(file, `a ${kind}'s name`, d.name)!;
-      if (!NAME.test(name)) bad(file, `${kind} ${JSON.stringify(name)}: a name holds 1 to 128 letters, digits, _ and -`);
+      if (!NAME.test(name)) bad(file, `${kind} ${JSON.stringify(name)}: a name holds 1 to 128 letters, digits, _, - and dots`);
       const e = expandEnv(d, file, env) as Record<string, unknown>;
       const once = (map: Record<string, unknown>, what: string) => {
         if (name in map) bad(file, `${what} ${name} is defined twice`);

@@ -35,8 +35,8 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--mode <mode>` | `run` | `observe` | `observe`, `propose` or `apply` |
 | `--approve <t1,t2>` | `run` | None | Change tokens that may be applied. Only `apply` mode uses them |
 | `--budget <k=v,...>` | `run` | See [Budgets](#budgets) | Sets limits. Each item is `key=value` with a key from the budget table. Values are whole numbers of 0 or more, except `seconds`, which may have a fractional part such as `0.5` |
-| `--resume <run id>` | `run` | None | Answers each `sql`, `describe`, `explain` and `catalog` call that succeeded in the earlier run from its journal, and sends the rest. `propose` and `apply` always run again |
-| `--replay <run id>` | `run` | None | Connects to nothing and sends nothing. It answers every call from the earlier run's journal and stops with `REPLAY_MISS` on a call the journal does not have |
+| `--resume <run id>` | `run` | None | Answers each `sql`, named tool, `describe`, `explain` and `catalog` call that succeeded in the earlier run from its journal, and sends the rest. `propose` and `apply` always run again. A named tool call is answered from the journal only when the values a token's claims fill are the same |
+| `--replay <run id>` | `run` | None | Connects to no database and sends nothing. It answers every call from the earlier run's journal and stops with `REPLAY_MISS` on a call the journal does not have. A run with `--auth` still verifies its tokens, which reads the authorization server's keys, because the values a token fills are part of each named tool call |
 | `--runs-dir <dir>` | `run` | `$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `~/.nf/runs` | Where run folders are kept. `--runs-dir` wins over all three |
 | `--no-journal` | `run` | Off | Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused |
 | `--quiet` | `run` | Off | Prints no progress lines |

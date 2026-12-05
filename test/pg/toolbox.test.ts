@@ -31,7 +31,7 @@ const CUSTOMER = 42;
 let server: Server;
 let base: string;
 let tb: Toolbox;
-let sign: (claims: Record<string, unknown>, opts?: { audience?: string; expires?: string | number; key?: "other" }) => Promise<string>;
+let sign: (claims: Record<string, unknown>, opts?: { audience?: string; expires?: string | number | null; key?: "other" }) => Promise<string>;
 let token: string;
 
 beforeAll(async () => {
@@ -49,9 +49,11 @@ beforeAll(async () => {
   await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   process.env.NF_TEST_AUTH_SERVER = base;
-  sign = (claims, opts = {}) =>
-    new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(base).setSubject("user-42").setAudience(opts.audience ?? "nf-shop")
-      .setIssuedAt().setExpirationTime(opts.expires ?? "5m").sign(opts.key === "other" ? other.privateKey : privateKey);
+  sign = (claims, opts = {}) => {
+    const jwt = new SignJWT(claims).setProtectedHeader({ alg: "RS256", kid: "k1" }).setIssuer(base).setSubject("user-42").setAudience(opts.audience ?? "nf-shop").setIssuedAt();
+    if (opts.expires !== null) jwt.setExpirationTime(opts.expires ?? "5m");
+    return jwt.sign(opts.key === "other" ? other.privateKey : privateKey);
+  };
   token = await sign({ customer_id: CUSTOMER });
   tb = loadToolbox([fixture]);
 }, 60_000);
@@ -141,6 +143,7 @@ describe("named tools from a script", () => {
     ["for another audience", () => sign({ customer_id: CUSTOMER }, { audience: "someone-else" })],
     ["that has expired", () => sign({ customer_id: CUSTOMER }, { expires: Math.floor(Date.now() / 1000) - 60 })],
     ["that is not a JWT", async () => "not-a-token"],
+    ["that never expires", () => sign({ customer_id: CUSTOMER }, { expires: null })],
   ] as const) {
     it(`ends the run before the script starts on a token ${what}`, async () => {
       const { exit, envelope } = await go(`export default async () => tools.my_orders()`, { identity: { "shop-auth": await make() } });
@@ -193,6 +196,21 @@ describe("named tools from a script", () => {
     expect(miss.envelope.error!.code).toBe("REPLAY_MISS");
   });
 
+  it("answers a resumed tool call from the journal only for the same claim values", async () => {
+    const runsDir = join(tmp, "runs-resume");
+    const body = `export default async () => (await tools.my_orders()).length`;
+    const first = await go(body, { identity: { "shop-auth": token }, runsDir });
+    const same = await go(body, { identity: { "shop-auth": token }, runsDir, resume: first.envelope.run.id });
+    expect(same.envelope.evidence[0]!.cached).toBe(true);
+    const other = await go(body, { identity: { "shop-auth": await sign({ customer_id: CUSTOMER + 1 }) }, runsDir, resume: first.envelope.run.id });
+    expect(other.exit, JSON.stringify(other.envelope.error)).toBe(EXIT.ok);
+    expect(other.envelope.evidence[0]).toMatchObject({ cached: false, params: [CUSTOMER + 1, "shipped"] });
+  });
+
+  it("refuses to invoke a tool the toolbox does not have, before connecting", async () => {
+    await expect(invokeTool(tb, "nope", {}, { sources: {} })).rejects.toThrow(/there is no tool nope/);
+  });
+
   it("invokes one tool by name for the MCP server", async () => {
     const { exit, envelope } = await invokeTool(tb, "my_orders", {}, { identity: { "shop-auth": token } });
     expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
@@ -201,11 +219,48 @@ describe("named tools from a script", () => {
   });
 });
 
-describe("template parameters", () => {
+describe("more tool shapes", () => {
   const file = join(tmp, "template.yaml");
   let tt: Toolbox;
   beforeAll(() => {
+    // The fixture's source, with queryParams that the connection must accept.
     writeFileSync(file, `${readFileSync(fixture, "utf8").split("\n---\n")[0]}
+queryParams:
+  sslmode: disable
+---
+kind: tool
+name: orders_by_ids
+type: postgres-sql
+source: shop-pg
+description: Orders by id, optionally with one status.
+parameters:
+  - name: ids
+    type: array
+    description: Ids.
+    items:
+      name: id
+      type: integer
+      description: An id.
+  - name: status
+    type: string
+    description: A status.
+    required: false
+statement: SELECT id FROM orders WHERE id = ANY($1) AND ($2::text IS NULL OR status = $2) ORDER BY id
+---
+kind: authService
+name: scoped
+type: generic
+audience: nf-shop
+authorizationServer: \${NF_TEST_AUTH_SERVER}
+scopesRequired: [orders:read]
+---
+kind: tool
+name: scoped_count
+type: postgres-sql
+source: shop-pg
+description: Count the orders.
+statement: SELECT COUNT(*)::int AS n FROM orders
+authRequired: [scoped]
 ---
 kind: tool
 name: count_rows
@@ -228,6 +283,30 @@ statement: SELECT COUNT(*) AS n FROM {{.table}}
     expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
     expect(envelope.result).toBe(5);
     expect(envelope.evidence[0]!.statement).toBe('SELECT COUNT(*) AS n FROM "regions"');
+  });
+
+  const script = (body: string, extra: Partial<RunOptions> = {}) =>
+    run({ script: `${META}export default async () => ${body}`, sources: toolboxSources(tt), toolbox: tt, runsDir: null, ...extra });
+
+  it("binds an array, and NULL for an optional parameter left out", async () => {
+    const all = await script(`(await tools.orders_by_ids({ ids: [3, 1, 2] })).map((r) => r.id)`);
+    expect(all.exit, JSON.stringify(all.envelope.error)).toBe(EXIT.ok);
+    expect(all.envelope.result).toEqual([1, 2, 3]);
+    expect(all.envelope.evidence[0]!.params).toEqual([[3, 1, 2], null]);
+    const expected = (await admin.query("SELECT id FROM orders WHERE id = ANY($1) AND status = 'shipped' ORDER BY id", [[1, 2, 3, 4, 5, 6, 7, 8]])).rows.map((r) => r.id);
+    const shipped = await script(`(await tools.orders_by_ids({ ids: [1, 2, 3, 4, 5, 6, 7, 8], status: "shipped" })).map((r) => r.id)`);
+    expect(shipped.envelope.result).toEqual(expected);
+    const bad = await script(`tools.orders_by_ids({ ids: [1, "2"] })`);
+    expect(bad.envelope.error).toMatchObject({ code: "BAD_ARGS" });
+  });
+
+  it("checks the scopes a generic auth service requires", async () => {
+    const ok = await script(`(await tools.scoped_count())[0].n`, { identity: { scoped: await sign({ scope: "profile orders:read" }) } });
+    expect(ok.exit, JSON.stringify(ok.envelope.error)).toBe(EXIT.ok);
+    expect(ok.envelope.result).toBe(20000);
+    const without = await script(`(await tools.scoped_count())[0].n`, { identity: { scoped: await sign({ scope: "profile" }) } });
+    expect(without.exit).toBe(EXIT.signOn);
+    expect(without.envelope.error!.message).toMatch(/lacks the scopes orders:read/);
   });
 
   it("refuses a value that is not a table or a column of the source", async () => {

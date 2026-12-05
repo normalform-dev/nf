@@ -2,6 +2,7 @@
 // identity whose token claims fill their parameters. The MCP server lists tools with listTools and calls one
 // with invokeTool, which runs it through the same runtime as any script.
 import { connectPostgres } from "../adapters/postgres/index.js";
+import { UsageError } from "../runtime/errors.js";
 import { type Mode, type RunOptions, type RunOutcome, run, type SourceSpec } from "../runtime/run.js";
 import { postgresConfig, type Toolbox } from "./load.js";
 
@@ -33,8 +34,10 @@ export interface InvokeOptions {
  * result is the rows.
  */
 export async function invokeTool(tb: Toolbox, name: string, values: Record<string, unknown> | undefined, opts: InvokeOptions = {}): Promise<RunOutcome> {
+  // An unknown tool is refused before any source signs on.
   const source = tb.tools[name]?.source;
-  const sources = opts.sources ?? (source ? { [source]: toolboxSources(tb)[source]! } : toolboxSources(tb));
+  if (!source) throw new UsageError(`there is no tool ${name}. Tools: ${Object.keys(tb.tools).join(", ") || "none"}`);
+  const sources = opts.sources ?? { [source]: toolboxSources(tb)[source]! };
   return run({
     script: `export const meta = { name: "tool", description: "Calls one named tool", sources: "many" };
 export default async function (args) {
@@ -43,7 +46,7 @@ export default async function (args) {
 `,
     args: { tool: name, values: values ?? {} },
     sources,
-    ...(source && source in sources ? { defaultSource: source } : {}),
+    ...(source in sources ? { defaultSource: source } : {}),
     toolbox: tb,
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.toolset ? { toolset: opts.toolset } : {}),

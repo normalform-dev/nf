@@ -1,5 +1,5 @@
 # An MCP Toolbox tools.yaml in Toolbox's flat format, written for the phase 4 gate against the shop database of
-# compose.yaml. nf reads it unchanged, and so does Toolbox. test/pg/toolbox.test.ts sets NF_TEST_AUTH_SERVER to
+# compose.yaml, following Toolbox's documentation. nf reads it unchanged. test/pg/toolbox.test.ts sets NF_TEST_AUTH_SERVER to
 # the address of a local server that publishes the discovery document and the key set of the shop-auth service.
 kind: source
 name: shop-pg
