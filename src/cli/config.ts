@@ -148,7 +148,7 @@ export function findConfig(explicit?: string, opts: { walk?: boolean } = {}): st
 
 /** The advice of NO_CONFIG when no file was named: where nf looks, and a minimal nf.yaml for one PostgreSQL source. */
 const NO_CONFIG_NEXT = [
-  "Stop and tell the person what the message says: nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root, reading only the current folder outside a repository and skipping the home folder unless it starts there; nf mcp reads nf.yaml or nf.yml only in the folder it starts in.",
+  "Stop and tell the person what the message says: nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root. The search for the root stops below the home folder, so outside a repository, and under the home folder outside a repository of its own, nf reads only the current folder, and it reads the home folder only when it starts there. nf mcp reads nf.yaml or nf.yml only in the folder it starts in.",
   "A minimal nf.yaml for one PostgreSQL source, whose reading user's password is in the variable NF_READER_PASSWORD, reads:",
   "sources:",
   "  shop:",
