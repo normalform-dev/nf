@@ -422,6 +422,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   try {
     [who] = (await reader.query(`
       SELECT current_user AS "user", r.rolsuper AS superuser, current_setting('server_version') AS version,
+        current_setting('max_identifier_length')::int AS max_identifier_length,
         pg_has_role(current_user, 'pg_execute_server_program', 'MEMBER') AS server_program,
         pg_has_role(current_user, 'pg_write_server_files', 'MEMBER') AS write_files,
         pg_has_role(current_user, 'pg_read_server_files', 'MEMBER') AS read_files,
@@ -458,7 +459,8 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     version,
     level: writer ? 3 : 2,
     parameters: { style: "numbered" },
-    identifiers: { quote: '"', unquotedFold: "lower" },
+    // PostgreSQL cuts a longer name to max_identifier_length bytes (63 unless the server was built otherwise).
+    identifiers: { quote: '"', unquotedFold: "lower", maxBytes: Number(who.max_identifier_length) },
     limit: "limit",
     catalog: "pg_catalog and information_schema",
     features: {
@@ -585,6 +587,13 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
                   const shaped = shape(r.fields as Field[], r.rows);
                   // The runtime tokenizes a proposed change's samples by these origins, as it does a read's result.
                   await addOrigins(client, r.fields as Field[], shaped.columns).catch(rethrow);
+                  // A rule on the table a write names can replace the write, and its RETURNING with it, while the
+                  // row description still names that table's columns: the values may come from another table. So
+                  // a result from a table with rules has no origins, and the runtime withholds it. The check is
+                  // made on every write, because a rule can be created after the adapter connected.
+                  const ids = [...new Set((r.fields as Field[]).map((f) => f.tableID ?? 0).filter((id) => id > 0))];
+                  if (ids.length && (await client.query("SELECT 1 FROM pg_class WHERE oid = ANY($1::oid[]) AND relhasrules", [ids]).catch(rethrow)).rowCount)
+                    for (const c of shaped.columns) delete c.origin;
                   return { ...shaped, truncated: false, affectedRows: r.rowCount ?? undefined };
                 },
               };

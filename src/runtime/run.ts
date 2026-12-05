@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import type { Adapter, CatalogColumn, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
 import { type CachedCatalog, cachedCatalog, measuresOf, PROFILE_COLUMNS, PROFILE_TOP, profileParts, profileRow, SAMPLE_DEFAULT, SAMPLE_MAX, sampleParts, SEARCH_COLUMNS, SEARCH_LIMIT, searchCatalog } from "./catalog-content.js";
 import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, RestrictedError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
-import { guardRefusal, refusalMessage } from "./guard.js";
+import { cutName, guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
 import { Ledger, type LedgerLine } from "./ledger.js";
 import { buildNote, checkProposal, type Note, type NoteRequest, notesAbout, writeProposed } from "../notes/index.js";
@@ -289,12 +289,17 @@ const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|
  */
 const ALIAS = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+(?:AS(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+)?("(?:[^"]|"")+"|[A-Za-z_][\w$]*)/i;
 const ALIAS_FOLLOWERS = new Set(["SET", "USING", "WHERE", "FROM", "VALUES", "DEFAULT", "SELECT", "OVERRIDING", "ON", "RETURNING", "WITH", "TABLE"]);
-/** A table name as the catalog stores it: a quoted part as written, an unquoted part folded the way the engine folds it. */
-const unquote = (name: string, fold: DialectCard["identifiers"]["unquotedFold"]) =>
-  name
+/**
+ * A table name as the catalog stores it: a quoted part as written, an unquoted part folded the way the engine
+ * folds it, and each part cut as the engine cuts a long name.
+ */
+const unquote = (name: string, card: DialectCard) => {
+  const fold = card.identifiers.unquotedFold;
+  return name
     .split(/\.(?=(?:[^"]*"[^"]*")*[^"]*$)/)
-    .map((p) => (p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold === "lower" ? p.toLowerCase() : fold === "upper" ? p.toUpperCase() : p))
+    .map((p) => cutName(card, p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold === "lower" ? p.toLowerCase() : fold === "upper" ? p.toUpperCase() : p))
     .join(".");
+};
 
 /**
  * Read a write statement the way the engine's lexer does, skipping string literals, quoted names and
@@ -401,7 +406,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   /**
    * What the calls the journal answered cost the run that journaled them. Such a call spends nothing, but the script's
    * meters count it as that run did, so that a script that reads its budget sees on --resume and --replay what the
-   * original saw. The run's own meters, which the budgets are checked against and the envelope reports, leave it out.
+   * original saw. That holds only where no other call is in flight: the journal answers all the pending calls of a
+   * pipeline or of functions passed to parallel at once, while the original counted each call when its rows
+   * arrived, so a reading taken between those arrivals can differ. The run's own meters, which the budgets are
+   * checked against and the envelope reports, leave it out.
    */
   const credit = { statements: 0, rows: 0 };
   /** What the journaled unit in progress (a call, a table lookup, a note) has spent, which its journal entry records as its cost. */
@@ -1034,7 +1042,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       const verb = m![1]!.split(/\s+/)[0]!.toUpperCase() as Verb;
       const table = m![2]!;
       // The name as the catalog knows it, for the change record: the same however the script quoted it.
-      const tableName = unquote(table, adapter.card.identifiers.unquotedFold);
+      const tableName = unquote(table, adapter.card);
       if (!adapter.card.features.returning) stop("REFUSED", `propose: ${adapter.card.engine} has no RETURNING, so the rows a change touches cannot be reported`);
       const scan = scanWrite(r.text);
       if (scan.more) stop("REFUSED", "propose takes one statement: nothing may follow its semicolon");
@@ -1050,7 +1058,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // On a line of its own, so that a trailing -- comment cannot swallow it.
       const text = `${scan.body}\nRETURNING ${target}.*`;
       takeStatements(1);
-      let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card.identifiers.unquotedFold))).find((k) => k.kind === "primary")?.columns ?? []) : [];
+      let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card))).find((k) => k.kind === "primary")?.columns ?? []) : [];
       // The write runs in a transaction on the writer identity, and the transaction is rolled back.
       const res = await writerTx(adapter, ev.source, (tx) => touch(tx, adapter, { source: ev.source, text: tagged(adapter, text, ev.ref), params: r.params, verb, table, pk }), false);
       const affected = res.affected;
@@ -1084,7 +1092,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       const limited = restricted.get(ev.source)?.samples(r.text, { rows: before, columns: res.beforeColumns }, { rows: after, columns: res.afterColumns });
       if (limited) {
         ({ before, after } = limited);
-        if (limited.withheldBefore) warnings.push(`${ev.ref}: the change's before sample is withheld, because a column it returned is not a plain column of a table, such as a column of a view, and may show a restricted value`);
+        if (limited.withheldBefore) warnings.push(`${ev.ref}: the change's before sample is withheld, because a column it returned is not a plain column of a table, such as a column of a view or of a table with rules, and may show a restricted value`);
         if (limited.withheldAfter) warnings.push(`${ev.ref}: the change's after sample is withheld, because the statement is exposed to a restricted column and may have copied a value into another column`);
       }
       const change = { token, source: ev.source, verb, table: tableName, statement: r.text, params: r.params, affected, sample: { before, after }, approved: approve.has(token) };

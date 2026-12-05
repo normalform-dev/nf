@@ -72,6 +72,23 @@ describe("the script's budget meters on --replay and --resume", () => {
     }
   });
 
+  it("read the same after an awaited pipeline or parallel, where no call is in flight", async () => {
+    // Inside a pipeline stage the readings can differ: the journal answers every pending call at once, while the
+    // original counted each call when its rows arrived. docs/reference.md promises equal readings only here.
+    const script = `export default async () => {
+      const lengths = await pipeline([1, 2, 3, 4, 5], (i) => sql\`SELECT id FROM orders ORDER BY id LIMIT \${i}\`, async (r) => r.length);
+      const a = [budget.statements.spent(), budget.rows.spent()];
+      await parallel([() => sql\`SELECT id FROM regions\`, () => sql\`SELECT id FROM orders ORDER BY id LIMIT 2\`]);
+      return [lengths, a, [budget.statements.spent(), budget.rows.spent()]];
+    }`;
+    const { first, replay, resume, replayOfResume } = await threeWays(script);
+    expect(first.envelope.result).toEqual([[1, 2, 3, 4, 5], [5, 15], [7, 22]]);
+    for (const again of [replay, resume, replayOfResume]) {
+      expect(again.exit, JSON.stringify(again.envelope.error)).toBe(0);
+      expect(again.envelope.result).toEqual(first.envelope.result);
+    }
+  });
+
   it("count a proposed change and a note as the original did", async () => {
     const script = `export default async () => {
       const r = await sql\`SELECT id FROM orders ORDER BY id LIMIT 1\`;

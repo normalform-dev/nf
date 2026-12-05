@@ -1,8 +1,10 @@
 // Names that Object.prototype holds, such as constructor, toString and __proto__, are names like any other: a
 // configuration or a Toolbox file that does not define one does not have it, and one that defines it has it.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { invokeTool, loadToolbox } from "../../src/toolbox/index.js";
@@ -64,5 +66,27 @@ describe("--toolset with a name Object.prototype holds", () => {
   }
   it("an unknown plain name is a USAGE error (control)", () => {
     expect(() => toolsetTools(tb, "nosuch")).toThrow(/no toolset nosuch/);
+  });
+});
+
+describe("--auth with a service named like a member of Object.prototype", () => {
+  // The built CLI (test/unit/build.ts builds it), in a folder whose nf.yaml names no Toolbox file, so a service
+  // that parseAuth accepts stops at the next check, which asks for one.
+  const cli = join(fileURLToPath(new URL("../..", import.meta.url)), "dist", "src", "cli", "main.js");
+  const dir = mkdtempSync(join(tmpdir(), "nf-auth-"));
+  writeFileSync(join(dir, "nf.yaml"), "sources:\n  db:\n    type: postgres\n    host: 127.0.0.1\n    port: 1\n    database: x\n    user: x\n    password: x\n");
+  writeFileSync(join(dir, "q.ts"), "export default async () => 1;\n");
+  writeFileSync(join(dir, "token.txt"), "t\n");
+  const env = { ...process.env };
+  delete env.NF_CONFIG;
+  const nf = (...auth: string[]) => {
+    const r = spawnSync(process.execPath, [cli, "run", "q.ts", ...auth.flatMap((a) => ["--auth", a]), "--quiet", "--compact"], { cwd: dir, encoding: "utf8", env });
+    return JSON.parse(r.stdout).error as { code: string; message: string };
+  };
+  for (const name of PROTO)
+    it(`takes ${name} as a service given once`, () => expect(nf(`${name}=token.txt`).message).toMatch(/need an MCP Toolbox file/));
+  it("still refuses a service given twice", () => {
+    expect(nf("toString=token.txt", "toString=token.txt").message).toBe("--auth: toString is given twice");
+    expect(nf("google=token.txt", "google=token.txt").message).toBe("--auth: google is given twice");
   });
 });

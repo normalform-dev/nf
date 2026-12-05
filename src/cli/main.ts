@@ -148,7 +148,8 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
 
 /** --auth <service>=<token file>, repeated: the run's identity. The token is read from the file, never from the command line. */
 function parseAuth(items: string[]): Record<string, string> {
-  const identity: Record<string, string> = {};
+  // No prototype, so that a service named toString or __proto__ is a name like any other.
+  const identity: Record<string, string> = Object.create(null);
   for (const item of items) {
     const eq = item.indexOf("=");
     const service = item.slice(0, eq).trim();

@@ -1,7 +1,7 @@
 // A proposed DELETE returns whole rows in its before sample. On a source with restricted columns those rows must
 // leave the host with the restricted values as tokens, however the statement names the table it writes: by its
-// name, as U&"..." with Unicode escapes, or through an updatable view. The test searches the envelope and every
-// file of the run folder for the raw values.
+// name, as U&"..." with Unicode escapes, through an updatable view, or on a table whose rule replaces the DELETE
+// with one on the restricted table. The test searches the envelope and every file of the run folder for the raw values.
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -45,14 +45,21 @@ type Change = { table: string; sample: { before: Record<string, unknown>[]; afte
 beforeAll(async () => {
   await admin.connect();
   await admin.query("DROP VIEW IF EXISTS ol_view");
+  await admin.query("DROP TABLE IF EXISTS ol_decoy");
   await seed(adminUrl);
   // nf_writer gets DELETE on the view through the default privileges that scripts/test-db.mjs and examples/db/roles.sql set.
   await admin.query("CREATE VIEW ol_view AS SELECT id, sku FROM order_lines");
   await admin.query("GRANT SELECT, DELETE ON ol_view TO nf_writer");
+  // A DELETE from ol_decoy, which holds no restricted column, deletes order lines instead and returns their skus
+  // under ol_decoy's column names, which the row description still gives as ol_decoy's columns.
+  await admin.query("CREATE TABLE ol_decoy (id int PRIMARY KEY, note varchar(12))");
+  await admin.query("INSERT INTO ol_decoy SELECT g, 'd' || g FROM generate_series(1, 3) g");
+  await admin.query("CREATE RULE ol_decoy_delete AS ON DELETE TO ol_decoy DO INSTEAD DELETE FROM order_lines WHERE order_lines.id = old.id RETURNING order_lines.id, order_lines.sku");
   raw = (await admin.query("SELECT sku FROM order_lines WHERE id <= 3 ORDER BY id")).rows.map((r) => r.sku as string);
 }, 60_000);
 afterAll(async () => {
   await admin.query("DROP VIEW IF EXISTS ol_view");
+  await admin.query("DROP TABLE IF EXISTS ol_decoy");
   await admin.end();
   rmSync(tmp, { recursive: true, force: true });
 });
@@ -91,6 +98,17 @@ describe("a proposed DELETE keeps restricted values out of its before sample", (
     const r = await attempt("export default async () => propose(sql`DELETE FROM ol_view WHERE id <= 3`)");
     expect(r.out.exit).toBe(EXIT.ok);
     const change = r.out.envelope.result as Change;
+    expect(change.sample.before).toEqual([]);
+    expect(r.out.envelope.warnings.join("\n")).toMatch(/before sample is withheld/);
+    expect(r.envLeaks).toEqual([]);
+    expect(r.fileLeaks).toEqual([]);
+  });
+
+  it("of a table with a rule that returns other rows: the before sample is withheld, with a warning", async () => {
+    const r = await attempt("export default async () => propose(sql`DELETE FROM ol_decoy WHERE id <= 3`)");
+    expect(r.out.exit).toBe(EXIT.ok);
+    const change = r.out.envelope.result as Change;
+    expect(change.table).toBe("ol_decoy");
     expect(change.sample.before).toEqual([]);
     expect(r.out.envelope.warnings.join("\n")).toMatch(/before sample is withheld/);
     expect(r.envLeaks).toEqual([]);

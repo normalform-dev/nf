@@ -125,6 +125,20 @@ describe("an exposed statement", () => {
   it("is not a statement that names none of these", () => {
     expect(why("SELECT region, sum(amount) FROM orders GROUP BY region")).toBeNull();
   });
+
+  it("names a table by a longer name that the engine cuts to the table's name", () => {
+    // PostgreSQL cuts a name to its first 63 bytes, at a character boundary, and resolves the cut name.
+    const long = "t".repeat(63);
+    const wide = "w".repeat(62); // as PostgreSQL stores "w" x 62 + "é", whose 64 bytes do not fit
+    const cutting = new Restricted({ ...card, identifiers: { ...card.identifiers, maxBytes: 63 } }, [{ ...email, table: long }, { ...email, table: wide }], ["v".repeat(63)], key);
+    expect(cutting.exposure(`SELECT email || '' FROM ${long}_xyz`)?.tables).toEqual([long]);
+    expect(cutting.exposure(`SELECT email || '' FROM "${long.toUpperCase()}_xyz"`)?.tables).toEqual([long]);
+    expect(cutting.exposure(`SELECT 1 FROM ${wide}éé`)?.tables).toEqual([wide]);
+    expect(cutting.exposure(`SELECT 1 FROM ${"v".repeat(70)}`)?.views).toEqual(["v".repeat(63)]);
+    expect(cutting.exposure(`SELECT 1 FROM ${long.slice(1)}_xyz`)).toBeNull();
+    // An engine whose card does not say it cuts names compares them whole.
+    expect(new Restricted(card, [{ ...email, table: long }], [], key).exposure(`SELECT 1 FROM ${long}_xyz`)).toBeNull();
+  });
 });
 
 describe("a result", () => {
