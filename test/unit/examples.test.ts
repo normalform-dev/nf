@@ -191,11 +191,18 @@ describe("the recovery pairs in examples/recover", () => {
     const run = text(join(root, "src", "runtime", "run.ts"));
     // Every REFUSED raise site: the text of its message, as a string or a template literal.
     // A message held in a constant, such as NO_NOTES, is read from the constant's declaration.
-    const constant = (name: string) => run.match(new RegExp(`const ${name} = "((?:[^"\\\\]|\\\\.)*)"`))?.[1] ?? `unknown constant ${name}`;
-    const sites = [...run.matchAll(/stop\("REFUSED", (?:"((?:[^"\\]|\\.)*)"|`([^`]*)`|([A-Z][A-Z_]*)\b)|code: "REFUSED", message: "([^"]*)"/g)].map(
-      (m) => m[1] ?? m[2] ?? (m[3] ? constant(m[3]) : m[4]!),
-    );
+    // The patterns accept a line break wherever the formatter may put one, and a string in either
+    // quote, because the formatter picks the quote that needs fewer escapes.
+    const str = String.raw`"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'`;
+    const constant = (name: string) => {
+      const m = run.match(new RegExp(String.raw`const ${name} =\s*(?:${str})`));
+      return m ? (m[1] ?? m[2]!) : `unknown constant ${name}`;
+    };
+    const sitePattern = String.raw`stop\(\s*"REFUSED",\s*(?:${str}|\`([^\`]*)\`|([A-Z][A-Z_]*)\b)|code: "REFUSED",\s*message:\s*(?:${str})`;
+    const sites = [...run.matchAll(new RegExp(sitePattern, "g"))].map((m) => m[1] ?? m[2] ?? m[3] ?? (m[4] ? constant(m[4]) : (m[5] ?? m[6]!)));
     expect(sites.length).toBeGreaterThan(0);
+    // Every site the patterns read is every site there is: none was skipped for its layout.
+    expect(sites).toHaveLength(run.match(/stop\(\s*"REFUSED"|code: "REFUSED"/g)!.length);
     for (const site of sites) expect(Object.keys(REFUSED_CAUSES).filter((k) => site.includes(k)), `REFUSED_CAUSES names the raise site "${site}" once`).toHaveLength(1);
     for (const k of Object.keys(REFUSED_CAUSES)) expect(sites.some((site) => site.includes(k)), `"${k}" is part of a REFUSED message in run.ts`).toBe(true);
     const wanted = Object.values(REFUSED_CAUSES).flatMap((c) => ("pair" in c ? [c.pair] : [])).sort();
