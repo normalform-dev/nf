@@ -135,6 +135,8 @@ function lineOf(stack: unknown): number | undefined {
 const interruptedFailure = (line?: number): ScriptFailure => ({ name: "InternalError", message: "interrupted", details: {}, ...(line ? { line } : {}) });
 /** A stack ran out. run.ts reports this shape as SCRIPT_STACK_LIMIT. */
 const overflowFailure = (): ScriptFailure => ({ name: "InternalError", message: "stack overflow", details: {} });
+/** The memory limit was reached. run.ts reports this shape as SCRIPT_MEMORY_LIMIT. */
+const outOfMemoryFailure = (): ScriptFailure => ({ name: "InternalError", message: "out of memory", details: {} });
 const isInterrupt = (f: ScriptFailure) => f.name === "InternalError" && f.message === "interrupted";
 const resultFailure = (message: string, line?: number): ScriptFailure => ({ name: "ResultError", message, details: {}, ...(line ? { line } : {}) });
 
@@ -253,7 +255,14 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
     try {
       const r = slice(() => runtime.executePendingJobs());
       const cut = interrupted;
-      if (r.error) report(failureOf(r.error, cut));
+      if (r.error) {
+        // Only an uncatchable error leaves the job queue: a job's own exception rejects its promise instead. QuickJS
+        // throws null when it runs out of memory while it is already out of memory and cannot make an error object.
+        if (!cut && vm.sameValue(r.error, vm.null)) {
+          free(r.error);
+          report(outOfMemoryFailure());
+        } else report(failureOf(r.error, cut));
+      }
       // An interrupt inside a job can end as a rejected promise, so the jobs come back without an error.
       else if (cut) report(interruptedFailure());
     } catch (e) {

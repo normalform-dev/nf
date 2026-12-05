@@ -208,7 +208,7 @@ async function runTask({ q, a }) {
         cost_usd: usd,
       };
     }
-    const s = out.answer ? score(out.answer, g, q.gold) : { correct: false, correctSet: false, ordered: null };
+    const s = out.answer ? score(out.answer, g, q.gold, { orderDetermined: q.gold_order !== "undetermined" }) : { correct: false, correctSet: false, ordered: null };
     return {
       id: q.id,
       dataset: q.dataset,

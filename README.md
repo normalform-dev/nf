@@ -108,7 +108,7 @@ On stdout it prints the envelope, which starts like this. The run id, the hash, 
       "engine": "postgresql",
       "version": "17.12 (Debian 17.12-1.pgdg13+1)",
       "level": 3,
-      "contract": "1.0",
+      "contract": "1.1",
       "identity": {
         "user": "nf_reader",
         "can_write": false
@@ -150,7 +150,7 @@ export default async function () {
 }
 ```
 
-Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts).
+Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose`, `tools` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts). One of them, `local`, is the run's [workspace](docs/reference.md#workspace), where a script joins rows from several databases without the rows passing through the script.
 
 Create a `scripts` folder in the repository and save the script in it as `scripts/orders-by-status.ts`:
 
@@ -235,14 +235,23 @@ sources:
 
 Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a reading role that can write, and [docs/security.md](docs/security.md) explains why.
 
+If an agent may join or group on a column but should never see its values, such as an email address, list it under the source as `restricted: [public.customers.email]`. The script then gets keyed tokens in place of its values, and `nf` refuses with `RESTRICTED` a statement that would return the column inside an expression. The [reference](docs/reference.md#restricted-columns) explains the rule, and [docs/security.md](docs/security.md#restricted-columns) says what it does not prevent: a script written to extract the values can rebuild them through filters and joins on the column, so only the database's column privileges keep them from a script you do not trust.
+
 To read Db2 for i on an IBM i, use a source of `type: mapepire` with `engine: db2i`, which [docs/db2i.md](docs/db2i.md) sets up.
+
+If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file tools.yaml` instead of writing an `nf.yaml`. Its PostgreSQL sources become sources, and a script calls its tools as `tools.<name>({ ... })`, as [docs/toolbox.md](docs/toolbox.md) shows.
 
 ## Next steps
 
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code. Its [field notes](docs/reference.md#field-notes) section explains how a script proposes a note about a table or column, and how a person accepts it with `nf notes` so that later runs see it.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
+- [docs/toolbox.md](docs/toolbox.md) runs the tools of an existing MCP Toolbox `tools.yaml` from a script, with parameters filled from a signed-in user's token.
 - [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example, and how `nf adapter test` checks that a connector reaches the level its card states.
+- To keep a script that answered a question well, save it with `nf scripts save <name> --from-run <run id>`, which you can find with `nf runs`, and run it again later with `nf run --script <name> --args '{...}'`. The reference's [Saved scripts](docs/reference.md#saved-scripts) section describes the file and its `@param` lines.
+- `nf sources --check` signs on to every source in `nf.yaml` and tells you whether a run would accept its identity, before any script runs.
+- `nf run --sql-commenter` tags each statement with its run id and evidence ref, so that a database administrator can find a run's statements in the server's views and logs. See [Trace tags](docs/reference.md#trace-tags).
+- To run scripts from your own program instead of the command line, import the package, as [Use nf as a library](docs/reference.md#use-nf-as-a-library) shows.
 - [docs/ROADMAP.md](docs/ROADMAP.md) describes the phases after this one.
 
 ## Development

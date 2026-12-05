@@ -5,8 +5,7 @@
 // It runs in a sandbox with no network, no files and no clock. Its only way out is a call that
 // crosses the bridge, where the run's mode, its budgets and its evidence are kept.
 //
-// This file declares what the 0.1 runtime implements. The workspace (`local`) and named tools
-// (`tools`) are part of the design and arrive in later phases (see ROADMAP.md).
+// This file declares what the 0.1 runtime implements.
 
 type JsonSchema = { readonly [key: string]: unknown };
 type Bindable = string | number | boolean | null | readonly (string | number)[];
@@ -200,6 +199,40 @@ interface Change {
 }
 interface Applied { token: string; affected: number; committed: true }
 
+/** A table that local.table filled. The rows stay in the workspace; only this description reaches the script. */
+interface LoadedTable {
+  table: string;
+  rows: number;
+  /**
+   * The table's columns. A decimal with a scale is DECIMAL(38, scale), an integer BIGINT, a date DATE, a timestamp
+   * TIMESTAMP, and every other column VARCHAR, which the script casts in SQL when it needs another type.
+   */
+  columns: Column[];
+  /** The load's evidence entry, of kind "load", which names the table and the ref of the call whose rows filled it. */
+  ref: string;
+}
+
+/**
+ * The run's workspace: an in-memory SQL engine (DuckDB) of the run's own. It opens on the first `local` call and is
+ * gone when the run ends. It reads nothing outside itself: no files, no URLs, no extensions.
+ */
+interface Workspace {
+  /**
+   * The same tag, fragments, budgets and evidence as any source's. It is read-only in every mode: only a single
+   * SELECT runs. Make a derived table with local.table(name, local.sql`...`).
+   */
+  readonly sql: SqlTag;
+  /**
+   * Fill a new table. With a query that has not been awaited, the query runs on its own source and its rows go
+   * straight to the workspace, never into the script; the load has no row limit but the rows budget left, and
+   * stops with the budget error rather than load a cut result. With rows the script holds, those rows are
+   * loaded; rows that are, unchanged, the result of a call that was cut at its limit are refused. Every loaded
+   * row counts against the rows budget.
+   * The name is letters, digits and _, and a name the workspace already has is refused.
+   */
+  table(name: string, from: Query<any> | readonly object[]): Promise<LoadedTable>;
+}
+
 interface Meter { readonly total: number; spent(): number; remaining(): number }
 /**
  * The time budget. A script has no clock, so it can read the total only: spent() and remaining() throw,
@@ -216,6 +249,8 @@ declare const notes: Notes;
 // Other sources
 declare function source(name: string): Source;
 declare const sources: readonly Source[];
+// The workspace, where rows from several sources are joined without entering the script
+declare const local: Workspace;
 // Writes: a change is proposed (run, reported, rolled back) and committed only in a run that holds its approved token
 /**
  * One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds
@@ -242,8 +277,26 @@ declare function phase(title: string): void;
 declare function log(message: string): void;
 // Limits and outputs
 declare const budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter };
+// Named tools, from the MCP Toolbox files of nf.yaml or --tools-file
+/** A tool call that has not been sent. Await it to run it. */
+interface ToolCall<R = Row> extends PromiseLike<Rows<R>> {
+  opts(options: CallOptions): ToolCall<R>;
+}
+/**
+ * The named tools of the run, by the names their Toolbox file gives them: tools.my_tool({ ... }), or
+ * tools["my-tool"]({ ... }) for a name with a hyphen. A tool takes its parameters as one object and returns rows
+ * like a sql call. A parameter that the run's identity fills cannot be passed. Reading a tool the run does not
+ * offer throws, and the error lists the tools it does.
+ */
+declare const tools: { readonly [name: string]: (args?: Record<string, Bindable | readonly boolean[]>) => ToolCall };
 /**
  * Write rows to a file in the run folder in place of returning them. A plain file name only. A refused
  * save (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.
  */
 declare function save(name: string, rows: readonly object[]): Promise<Artifact>;
+// Arguments
+/**
+ * The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines.
+ * The default function receives the same value. A saved script reads its values here.
+ */
+declare const args: { readonly [name: string]: any };

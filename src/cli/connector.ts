@@ -30,7 +30,7 @@ export const conformancePath = (configDir: string, source: string) => join(confi
  * package and version and shows that the connector reached the level its card states. A connector named by a
  * path has no version that the report could be tied to, so its level is always declared.
  */
-function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknown): "proven" | "declared" {
+export function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknown): "proven" | "declared" {
   if (!info.package || !info.version) return "declared";
   try {
     const r = JSON.parse(readFileSync(conformancePath(dir, source), "utf8")) as { connector?: { package?: unknown; version?: unknown }; declared?: unknown; reached?: unknown };
@@ -71,7 +71,7 @@ function resolveImport(name: string, dir: string): string {
 }
 
 /** The file a source's module names, and for a package, its name and version. */
-function locate(name: string, module: string, dir: string): ConnectorInfo {
+export function locate(name: string, module: string, dir: string): ConnectorInfo {
   const bad = (why: string) => new UsageError(`sources.${name}.module: ${why}`, "BAD_CONFIG");
   if (isPath(module)) {
     const path = resolve(dir, module);

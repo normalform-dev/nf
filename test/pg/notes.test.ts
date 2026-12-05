@@ -13,6 +13,7 @@ import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import type { Note } from "../../src/notes/index.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
+import { loadToolbox } from "../../src/toolbox/load.js";
 
 const root = new URL("../../", import.meta.url).pathname;
 const cli = join(root, "dist", "src", "cli", "main.js");
@@ -105,5 +106,56 @@ describe("field notes on PostgreSQL", () => {
     expect(fresh).not.toBe(tableNote);
     expect(nf("reject", fresh!)).toMatchObject({ exit: 0, doc: { note: { status: "rejected" } } });
     expect((await go(READ)).envelope.result).toEqual([]);
+  });
+});
+
+describe("the evidence of a note, from named tools and the workspace", () => {
+  const dir = join(tmp, "notes-evidence");
+  const toolsFile = join(tmp, "tools.yaml");
+  async function cite(text: string) {
+    const out = await run({ script: META + text, sources: { shop: { connect: () => connectPostgres(shop) } }, toolbox: loadToolbox([toolsFile]), runsDir: null, notesDir: dir, progress: () => {} });
+    expect(validate(out.envelope), JSON.stringify(validate.errors)).toBe(true);
+    return out;
+  }
+  beforeAll(() => {
+    // A Toolbox file whose source has the run's source's name, so that its tools run on shop.
+    writeFileSync(
+      toolsFile,
+      [
+        "kind: source\nname: shop\ntype: postgres\nhost: 127.0.0.1\nport: 5432\ndatabase: shop\nuser: nf_reader\npassword: unused",
+        "kind: tool\nname: probe_kinds\ntype: postgres-sql\nsource: shop\ndescription: The probes of each kind.\nstatement: SELECT kind, count(*)::int AS n FROM notes_probe GROUP BY kind ORDER BY kind",
+        "kind: tool\nname: probe_broken\ntype: postgres-sql\nsource: shop\ndescription: A tool whose statement fails.\nstatement: SELECT no_such_column FROM notes_probe",
+      ].join("\n---\n"),
+    );
+  });
+
+  it("accepts a named tool's call as evidence, because it ran on the note's source", async () => {
+    const out = await cite(`export default async () => {
+      const k = await tools.probe_kinds({});
+      return (await notes.propose({ table: "notes_probe", column: "kind", text: "kind is a or b", evidence: [k.ref] })).id;
+    }`);
+    expect(out.exit, JSON.stringify(out.envelope.error)).toBe(EXIT.ok);
+    expect(out.envelope.evidence[0]).toMatchObject({ ref: "q1", kind: "tool", source: "shop" });
+    expect(JSON.parse(readFileSync(join(dir, "shop", `${out.envelope.result}.json`), "utf8"))).toMatchObject({ evidence: ["q1"], status: "proposed" });
+  });
+
+  it("refuses a load as evidence, whose source is the workspace, and accepts the statement that filled it", async () => {
+    const load = `const l = await local.table("k", sql\`SELECT kind FROM notes_probe\`);`;
+    const refused = await cite(`export default async () => { ${load} return notes.propose({ table: "notes_probe", text: "three probes", evidence: [l.ref] }); }`);
+    expect(refused.exit).toBe(EXIT.usage);
+    expect(refused.envelope.error).toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(/q2 ran on source local, and the note is about source shop/) });
+    const accepted = await cite(`export default async () => { ${load} return (await notes.propose({ table: "notes_probe", text: "three probes", evidence: ["q1"] })).id; }`);
+    expect(accepted.exit, JSON.stringify(accepted.envelope.error)).toBe(EXIT.ok);
+    expect(accepted.envelope.evidence.map((e) => [e.ref, e.kind, e.source])).toEqual([["q1", "sql", "shop"], ["q2", "load", "local"]]);
+  });
+
+  it("refuses a named tool's call that failed, because it has no result that can support the note", async () => {
+    const out = await cite(`export default async () => {
+      try { await tools.probe_broken({}); } catch {}
+      return notes.propose({ table: "notes_probe", text: "no such column", evidence: ["q1"] });
+    }`);
+    expect(out.envelope.evidence[0]).toMatchObject({ kind: "tool", error: { code: "UNKNOWN_COLUMN" } });
+    expect(out.exit).toBe(EXIT.usage);
+    expect(out.envelope.error).toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(/q1 failed with UNKNOWN_COLUMN/) });
   });
 });

@@ -10,10 +10,11 @@
     },
     "infoAnswer": {
       "type": "object",
-      "description": "The answer to info, as JSON text: the sources of the run and their dialect cards.",
+      "description": "The answer to info, as JSON text: the sources of the run and their dialect cards, the run's arguments, and the named tools the run offers when it has MCP Toolbox files.",
       "required": ["defaultSource", "sources"],
       "additionalProperties": false,
       "properties": {
+        "args": { "description": "The run's arguments, which the prelude puts in the global args. The default function receives the same value. Absent means {}." },
         "defaultSource": { "type": "string", "description": "The source that the global sql and catalog use." },
         "sources": {
           "type": "array",
@@ -28,6 +29,19 @@
                 "description": "The source's dialect card. It is null while the runtime reads the script's meta, because no source is connected then.",
                 "oneOf": [{ "$ref": "card.schema.json" }, { "type": "null" }]
               }
+            }
+          }
+        },
+        "tools": {
+          "type": "array",
+          "description": "The named tools the script may call as tools.<name>({...}): those of the run's toolset, or all, whose source the run has. Present only when the run has MCP Toolbox files. Nothing about a tool's parameters or the run's identity is sent.",
+          "items": {
+            "type": "object",
+            "required": ["name", "source"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "The tool's name, as the Toolbox file gives it." },
+              "source": { "type": "string", "description": "The source the tool runs on." }
             }
           }
         }
@@ -70,7 +84,9 @@
         { "$ref": "#/$defs/describeRequest" },
         { "$ref": "#/$defs/explainRequest" },
         { "$ref": "#/$defs/proposeRequest" },
-        { "$ref": "#/$defs/applyRequest" }
+        { "$ref": "#/$defs/applyRequest" },
+        { "$ref": "#/$defs/loadRequest" },
+        { "$ref": "#/$defs/toolRequest" }
       ]
     },
     "sqlRequest": {
@@ -155,6 +171,35 @@
         "options": { "$ref": "#/$defs/options" }
       }
     },
+    "loadRequest": {
+      "type": "object",
+      "description": "A call of kind load: the script called local.table(name, from) to fill a table of the run's workspace. When from is a query the script has not awaited, the request carries its source and parts: the host runs it on that source as a call of kind sql with no row limit but the rows budget left, keeps its rows on the host and loads them. When from is an array of rows, the request carries the rows, and the ref of the call that returned them when the array still carries it. The host compares the rows with what each call returned, and takes their origin, columns and truncated flag from its own record of the call whose result they equal. The host answers with loadAnswer or errorAnswer; it refuses a name that is not a plain name, a name the workspace already has, and rows that equal the result of a call that was cut, with BAD_ARGS.",
+      "required": ["kind", "name", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "load", "description": "The kind of call." },
+        "name": { "description": "The table's name, as the script passed it. The host accepts letters, digits and _, starting with a letter or _, at most 63 characters." },
+        "source": { "type": "string", "description": "For a query: the source it runs on, which may be local itself for a derived table." },
+        "parts": { "$ref": "#/$defs/parts", "description": "For a query: the statement as the sql tag built it." },
+        "rows": { "type": "array", "description": "For rows: the rows the script passed." },
+        "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "For rows: the evidence ref of the call that returned them, when the array still carries it. The host takes it only as a hint, and names a call as the rows' origin only when the rows equal what that call returned." },
+        "options": { "$ref": "#/$defs/options" }
+      },
+      "oneOf": [{ "required": ["source", "parts"] }, { "required": ["rows"] }]
+    },
+    "toolRequest": {
+      "type": "object",
+      "description": "A call of kind tool: the script awaited tools.<name>(args). The host checks the args against the tool's parameters, fills the parameters that come from the run's verified identity, writes template parameters as checked names, and runs the tool's statement on the read path like a sql call. It answers with rowsAnswer or errorAnswer.",
+      "required": ["kind", "source", "tool", "args", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "tool", "description": "The kind of call." },
+        "source": { "type": "string", "description": "The tool's source, as the info answer gave it. The host refuses a call whose source is not the tool's." },
+        "tool": { "type": "string", "description": "The tool's name." },
+        "args": { "description": "The values the script passed, by parameter name. The host refuses anything but an object, an unknown name, and a parameter that the run's identity fills, with BAD_ARGS." },
+        "options": { "$ref": "#/$defs/options" }
+      }
+    },
     "saveRequest": {
       "type": "object",
       "description": "__host(\"save\", json): the script called save(name, rows). The host writes the rows to an artifact in the run folder and answers with saveAnswer or errorAnswer. A refused save always stops the run.",
@@ -189,7 +234,7 @@
     },
     "rowsAnswer": {
       "type": "object",
-      "description": "The answer to a call of kind sql or catalog: the rows, their columns, and the call's place in the evidence. The prelude gives the script the rows as an array that also carries ref, columns, truncated, source, elapsedMs and cached.",
+      "description": "The answer to a call of kind sql, tool or catalog: the rows, their columns, and the call's place in the evidence. The prelude gives the script the rows as an array that also carries ref, columns, truncated, source, elapsedMs and cached.",
       "required": ["ref", "label", "columns", "rows", "truncated", "source", "elapsedMs", "cached"],
       "additionalProperties": false,
       "properties": {
@@ -285,6 +330,18 @@
             "committed": { "const": true, "description": "Always true: a change that was not committed answers with errorAnswer." }
           }
         }
+      }
+    },
+    "loadAnswer": {
+      "type": "object",
+      "description": "The answer to a call of kind load: the workspace table that was filled. The loaded rows themselves never cross the bridge.",
+      "required": ["table", "rows", "columns", "ref"],
+      "additionalProperties": false,
+      "properties": {
+        "table": { "type": "string", "description": "The table's name in the workspace." },
+        "rows": { "type": "integer", "minimum": 0, "description": "How many rows the table holds." },
+        "columns": { "type": "array", "items": { "$ref": "#/$defs/column" }, "description": "The table's columns, with the portable type and the workspace's own type of each." },
+        "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "The evidence ref of the load entry." }
       }
     },
     "saveAnswer": {

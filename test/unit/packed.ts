@@ -42,6 +42,21 @@ function exclusive<T>(fn: () => T): T {
 }
 
 /**
+ * Pack nf itself, as built in dist, into packs and unpack the tarball into project/node_modules/normalform, where
+ * an ES module project finds it by its package name. The project must sit inside the repository: nf's own
+ * dependencies then resolve from the repository's node_modules, because npm install --offline of a package with
+ * dependencies cannot rely on what CI's npm cache holds.
+ */
+export function installNf(project: string, packs: string): void {
+  const target = join(project, "node_modules", "normalform");
+  mkdirSync(target, { recursive: true });
+  mkdirSync(packs, { recursive: true });
+  const tarball = exclusive(() => execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], { cwd: root, encoding: "utf8" }).trim().split("\n").at(-1)!);
+  execFileSync("tar", ["-xzf", join(packs, tarball), "-C", target, "--strip-components=1"]);
+  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "nf-library-user", private: true, type: "module" }));
+}
+
+/**
  * Pack the kit and the connector into packs, and install both into project. Then write the shop into
  * project/shop.db, read-only, and an nf.yaml whose source shop loads the connector by its package name. The
  * nf command itself is built once for all test files, by test/unit/build.ts.
