@@ -51,7 +51,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | Field | Default | Interpolated | Meaning |
 |---|---|---|---|
 | `sources.<name>` | None | | One source. The name may hold letters, digits, `_` and `-`, and starts with a letter or `_` |
-| `sources.<name>.type` | None | No | `postgres` for the PostgreSQL adapter, or `module` for a custom connector. The fields from `url` to `connectTimeoutMs` below belong to `postgres` |
+| `sources.<name>.type` | None | No | `postgres` for the PostgreSQL adapter, `mapepire` for a database reached through a JDBC driver and the Mapepire server, or `module` for a custom connector. The fields from `url` to `connectTimeoutMs` below belong to `postgres`, and the `mapepire` fields follow them |
 | `sources.<name>.url` | None | Yes | A PostgreSQL connection URL. After its variables are filled in, it must start with `postgres://` or `postgresql://` in any letter case, or the command stops with `BAD_CONFIG` before it signs on. An empty value, such as one that `${URL:-}` gives, counts as no URL, and a socket path is not accepted. The separate fields below win over the matching parts of the URL, and the parts they leave out come from the URL. A URL with the right scheme that cannot be parsed stops the command with `SIGN_ON_FAILED` |
 | `sources.<name>.host`, `port`, `database` | None | Yes | Where the database is |
 | `sources.<name>.user`, `password` | None | Yes | The reading identity. The user and password in `url` belong to this identity only |
@@ -60,14 +60,24 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `sources.<name>.statementTimeoutMs` | 30000 | Yes | The longest one statement may run. The run's `seconds` budget can make it shorter |
 | `sources.<name>.poolSize` | 4 | Yes | Connections on the read path |
 | `sources.<name>.connectTimeoutMs` | 10000 | Yes | How long to wait for a connection |
+| `sources.<name>.engine` | None | No | For `type: mapepire`, the engine: `db2i` for Db2 for i through jt400, or `postgresql` for PostgreSQL through pgjdbc. Any other value stops the command with `BAD_CONFIG`. See [Db2 for i](db2i.md) |
+| `sources.<name>.host`, `port` (mapepire) | None | Yes | Where the database is. A `postgresql` source also needs `database`. `host` may be left out when `url` is given |
+| `sources.<name>.url` (mapepire) | None | Yes | A JDBC URL instead of `host`, `port` and `database`. It must start with `jdbc:as400:` for `db2i` or `jdbc:postgresql:` for `postgresql`, and must not hold a password, or the command stops with `BAD_CONFIG` |
+| `sources.<name>.user`, `password` (mapepire) | None | Yes | The reading identity. On `db2i`, a user profile and its password |
+| `sources.<name>.library` | None | Yes | For `engine: db2i`, the library that unqualified table names refer to, which `nf catalog` shows as the default schema. A name of at most 10 characters, or the command stops with `BAD_CONFIG` |
+| `sources.<name>.writer.user`, `writer.password` (mapepire) | None | Yes | For `engine: postgresql`, the identity for `propose` and `apply`, as for `type: postgres`. A `db2i` source with a writer stops with `BAD_CONFIG`, because Db2 for i has no `RETURNING` clause on `UPDATE` and `DELETE`, which `propose` needs, so a `db2i` source stays at level 2 |
+| `sources.<name>.jar` | `mapepire-server.jar` in `$NF_MAPEPIRE_DIR`, else in `~/.nf/mapepire` | Yes | The Mapepire server jar that `scripts/build-mapepire.sh` builds, as a path relative to the folder that holds `nf.yaml`. A file that does not exist stops the command with `BAD_CONFIG` |
+| `sources.<name>.driver` | `jt400.jar` or `postgresql.jar`, in the same folder as `jar`'s default | Yes | The JDBC driver jar for the engine, as a path relative to the folder that holds `nf.yaml` |
+| `sources.<name>.java` | `java` on the `PATH` | Yes | The Java executable that runs the server. A value with a `/` is a path relative to the folder that holds `nf.yaml` |
+| `sources.<name>.statementTimeoutMs` (mapepire) | 30000 | Yes | The longest one statement may run. The run's `seconds` budget can make it shorter |
 | `sources.<name>.module` | None | Yes | For `type: module`, the connector. A value that starts with `./`, `../` or `/` is a file path, relative to the folder that holds `nf.yaml`. Any other value is a package name, which `nf` resolves from that folder as Node resolves an `import` in a file there, using the `import` condition of the package's `exports`, or its `main`. A module that cannot be found or loaded, or that has no default export, stops the command with `BAD_CONFIG`. See [Write a connector](connectors.md) |
 | `sources.<name>.readOnlyAccount` | `false` | No | For `type: module`, the literal `true` states that the source's account may only read. A connector whose card states level 1 cannot make the engine refuse a write, so without this field `nf` refuses it with `BAD_CONFIG` before the script starts |
 | `sources.<name>.<other>` | None | Yes | For `type: module`, every other field goes to the connector's `connect(options)`, together with `name`, the source name, and `configDir`, the folder that holds `nf.yaml`. The connector documents the fields it reads |
-| `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. See [security](security.md#allowwritablereader) |
+| `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. A `db2i` source needs it, because `nf` reports every Db2 for i profile as one that may write. See [security](security.md#allowwritablereader) |
 | `runsDir` | None | No | Where run folders are kept, relative to the file |
 | `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
 
-A value under `sources.<name>` other than `type`, `allowWritableReader` and `readOnlyAccount` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string. `nf` converts `port` to a number and turns the strings `true` and `false` in `ssl` into booleans, but it converts no other field, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
+A value under `sources.<name>` other than `type`, `engine`, `allowWritableReader` and `readOnlyAccount` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string. `nf` converts `port` to a number and turns the strings `true` and `false` in `ssl` into booleans, but it converts no other field, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
 
 ## Script meta
 
@@ -134,14 +144,14 @@ A connector built with the adapter kit gives a column the type its driver report
 
 ## SQL fragments
 
-| Fragment | On PostgreSQL | In the canonical form |
-|---|---|---|
-| `sql.id("o", "order_date")` | `"o"."order_date"` | `{id ["o","order_date"]}` |
-| `sql.limit(5)` | `LIMIT 5` | `{limit 5}` |
-| `sql.bucket("month", expr)` | `to_char(expr, 'YYYY-MM')` | `{bucket month expr}` |
-| `sql.decimal(expr, 2)` | `CAST(expr AS DECIMAL(38, 2))` | `{decimal expr 2}` |
+| Fragment | On PostgreSQL | On Db2 for i | In the canonical form |
+|---|---|---|---|
+| `sql.id("o", "order_date")` | `"o"."order_date"` | `"O"."ORDER_DATE"` | `{id ["o","order_date"]}` |
+| `sql.limit(5)` | `LIMIT 5` | `FETCH FIRST 5 ROWS ONLY` | `{limit 5}` |
+| `sql.bucket("month", expr)` | `to_char(expr, 'YYYY-MM')` | `VARCHAR_FORMAT(expr, 'YYYY-MM')` | `{bucket month expr}` |
+| `sql.decimal(expr, 2)` | `CAST(expr AS DECIMAL(38, 2))` | `CAST(expr AS DECIMAL(38, 2))` | `{decimal expr 2}` |
 
-`sql.id` quotes every name it is given. It first folds a plain name (letters, digits and `_`, not starting with a digit) the way the engine folds an unquoted name, which on PostgreSQL means lower case, so `sql.id("Order")` writes `"order"` and keywords such as `user` and `order` are read as names. A name that is not plain is quoted exactly as given, so `sql.id("t.v")` is one name that contains a dot, and `sql.id("t", "v")` is a table and a column.
+`sql.id` quotes every name it is given. It first folds a plain name (letters, digits and `_`, not starting with a digit) the way the engine folds an unquoted name, which on PostgreSQL means lower case and on Db2 for i upper case, so `sql.id("Order")` writes `"order"` on PostgreSQL and `"ORDER"` on Db2 for i and keywords such as `user` and `order` are read as names. A name that is not plain is quoted exactly as given, so `sql.id("t.v")` is one name that contains a dot, and `sql.id("t", "v")` is a table and a column.
 
 The canonical form is the statement with each fragment written as above and each parameter as `?`. It is the same on every engine, and the envelope shows it as `portable` when it differs from the statement sent. In its text, `nf` puts a backslash before each `\`, `{`, `}` and `?`, so a `jsonb` `?` operator appears as `\?`. Journal keys and change tokens are computed from the canonical form.
 
@@ -192,6 +202,22 @@ On PostgreSQL the list holds the routines whose effect outlives the read-only tr
 | Change an index outside the transaction | `brin_summarize_new_values`, `brin_summarize_range`, `brin_desummarize_range`, `gin_clean_pending_list` |
 
 The list of session statements on PostgreSQL holds only `DO`, because a `DO` block's body is a string that `nf` does not read, so a listed routine could run inside it. A `SET` statement needs no refusal, because the rollback after each statement undoes the setting it changes. The source's card, which `nf catalog` prints, carries both lists as `guard.sideEffectRoutines` and `guard.sessionStatements`.
+
+A `mapepire` source with `engine: postgresql` has the same two lists as a `postgres` source. Because pgjdbc reads dollar-quoted strings differently from `nf`, that source also refuses, with `SYNTAX`, a statement whose meaning depends on dollar quoting.
+
+On Db2 for i the list of session statements holds `SET` and `CALL`. A `SET` statement can change a special register such as `CURRENT SCHEMA`, which the rollback after each statement does not undo, and a `CALL` runs a program that can do anything the profile may do. The list of routines holds the system routines in `QSYS2`, `SYSTOOLS`, `SYSPROC` and `QSYS` whose effect outlives the statement. `nf` matches each name in any schema, and in any case of letters because Db2 for i folds an unquoted name to upper case:
+
+| Kind | Routines |
+|---|---|
+| Run a CL command | `QCMDEXC` |
+| Messages, data queues, user indexes, user spaces and MQ | `SEND_MESSAGE`, `SEND_DATA_QUEUE`, `SEND_DATA_QUEUE_BINARY`, `SEND_DATA_QUEUE_UTF8`, `RECEIVE_DATA_QUEUE`, `CLEAR_DATA_QUEUE`, `ADD_USER_INDEX_ENTRY`, `ADD_USER_INDEX_ENTRY_BINARY`, `REMOVE_USER_INDEX_ENTRY`, `REMOVE_USER_INDEX_ENTRY_BINARY`, `CREATE_USER_INDEX`, `CREATE_USER_SPACE`, `CHANGE_USER_SPACE`, `CHANGE_USER_SPACE_BINARY`, `CHANGE_USER_SPACE_ATTRIBUTES`, `MQSEND`, `MQRECEIVE`, `MQRECEIVECLOB`, `MQRECEIVEALL`, `MQRECEIVEALLCLOB` |
+| Write, rename or remove files in the IFS | `IFS_WRITE`, `IFS_WRITE_BINARY`, `IFS_WRITE_UTF8`, `IFS_RENAME`, `IFS_UNLINK`, `QTEMP_TO_IFS`, `GENERATE_PDF`, `GENERATE_SPREADSHEET` |
+| Reach another server or send mail | `HTTP_GET`, `HTTP_GET_BLOB`, `HTTP_GET_VERBOSE`, `HTTP_GET_BLOB_VERBOSE`, `HTTP_POST`, `HTTP_POST_BLOB`, `HTTP_POST_VERBOSE`, `HTTP_POST_BLOB_VERBOSE`, `HTTP_PUT`, `HTTP_PUT_BLOB`, `HTTP_PUT_VERBOSE`, `HTTP_PUT_BLOB_VERBOSE`, `HTTP_PATCH`, `HTTP_PATCH_BLOB`, `HTTP_PATCH_VERBOSE`, `HTTP_PATCH_BLOB_VERBOSE`, `HTTP_DELETE`, `HTTP_DELETE_BLOB`, `HTTP_DELETE_VERBOSE`, `HTTP_DELETE_BLOB_VERBOSE`, `HTTPGETCLOB`, `HTTPGETBLOB`, `HTTPGETCLOBVERBOSE`, `HTTPGETBLOBVERBOSE`, `HTTPPOSTCLOB`, `HTTPPOSTBLOB`, `HTTPPOSTCLOBVERBOSE`, `HTTPPOSTBLOBVERBOSE`, `HTTPPUTCLOB`, `HTTPPUTBLOB`, `HTTPPUTCLOBVERBOSE`, `HTTPPUTBLOBVERBOSE`, `HTTPDELETECLOB`, `HTTPDELETEBLOB`, `HTTPDELETECLOBVERBOSE`, `HTTPDELETEBLOBVERBOSE`, `HTTPCLOB`, `HTTPBLOB`, `HTTPCLOBVERBOSE`, `HTTPBLOBVERBOSE`, `HTTPHEAD`, `SEND_EMAIL` |
+| End jobs, threads or statements | `CANCEL_SQL`, `FIND_AND_CANCEL_QSQSRVR_SQL`, `END_IDLE_SQE_THREADS`, `END_JOBS` |
+| Change profiles, validation lists or environment variables, or reply to messages | `CHANGE_USER_PROFILE`, `CHANGE_USRPRF`, `ADD_VALIDATION_LIST_ENTRY`, `CHANGE_VALIDATION_LIST_ENTRY`, `REMOVE_VALIDATION_LIST_ENTRY`, `PUTENV`, `REPLY_INQUIRY_MESSAGES`, `INQUIRY_RESPONDER`, `SWAP_DYNUSRPRF`, `WLM_SET_CLIENT_INFO` |
+| The plan cache, database monitors and query options | `CHANGE_PLAN_CACHE_SIZE`, `CLEAR_PLAN_CACHE`, `DUMP_PLAN_CACHE`, `DUMP_PLAN_CACHE_PROPERTIES`, `DUMP_PLAN_CACHE_TOPN`, `DUMP_SNAP_SHOT_PROPERTIES`, `DUMP_SQL_CURSORS`, `START_PLAN_CACHE_EVENT_MONITOR`, `END_PLAN_CACHE_EVENT_MONITOR`, `END_ALL_PLAN_CACHE_EVENT_MONITORS`, `MODIFY_PLAN_CACHE`, `MODIFY_PLAN_CACHE_PROPERTIES`, `IMPORT_PC_EVENT_MONITOR`, `IMPORT_PC_SNAPSHOT`, `REMOVE_PC_EVENT_MONITOR`, `REMOVE_PC_SNAPSHOT`, `REMOVE_PERFORMANCE_MONITOR`, `OVERRIDE_QAQQINI`, `OVERRIDE_TABLE`, `ADD_QUERY_THRESHOLD`, `REMOVE_QUERY_THRESHOLD` |
+| Create, change or remove database objects, statistics, journal receivers or spooled files | `GENERATE_SQL`, `GENERATE_SQL_OBJECTS`, `EXTRACT_STATEMENTS`, `CREATE_SQL_SAMPLE`, `CREATE_XML_SAMPLE`, `CREATE_SAMPLE_DB`, `HARVEST_INDEX_ADVICE`, `ACT_ON_INDEX_ADVICE`, `REMOVE_INDEXES`, `RESET_TABLE_INDEX_STATISTICS`, `RESTART_IDENTITY`, `RESET_ENVIRONMENTAL_LIMITS`, `SET_COLUMN_ATTRIBUTE`, `DELETE_OLD_JOURNAL_RECEIVERS`, `DELETE_OLD_SPOOLED_FILES`, `CLEANUP_RECEIVERS`, `ADD_TRACKED_JOB_QUEUE`, `REMOVE_TRACKED_JOB_QUEUE`, `CLEAR_TRACKED_JOB_INFO` |
+| The system's configuration, devices and auditing | `SET_SERVER_SBS_ROUTING`, `SET_PASE_SHELL_INFO`, `SET_JVM`, `CHANGE_SERVICE_TOOLS_SERVER`, `ADD_TIME_SERVER`, `REMOVE_TIME_SERVER`, `UNLOCK_DEVICE`, `FACTORY_RESET_DEVICE`, `CHANGE_IOP`, `CHANGE_DISK_PATHS`, `ADD_ISCSI_TARGET`, `CHANGE_ISCSI_TARGET`, `REMOVE_ISCSI_TARGET`, `CREATE_LOCKING_POLICY`, `DELETE_LOCKING_POLICY`, `ADD_DEVICE_LOCKING_POLICY`, `CHANGE_DEVICE_LOCKING_POLICY`, `REMOVE_DEVICE_LOCKING_POLICY`, `SYSAUDIT_START`, `SYSAUDIT_START_BATCH`, `SYSAUDIT_END` |
 
 ## Exit codes
 
@@ -255,7 +281,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `ok` | `true` when the script returned a result |
 | `script` | The script's name, its SHA-256 and the path of the copy kept in the run folder |
 | `run` | The run id, mode, elapsed time, and the run it resumed or replayed |
-| `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path |
+| `sources` | Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that ran the reads |
 | `result` or `error` | The return value, or the error with its code, call reference (`ref`) and script line (`at.line`) |
 | `evidence` | One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it |
 | `changes` | One entry per proposed change: its token, verb, table, affected rows and whether it was applied |

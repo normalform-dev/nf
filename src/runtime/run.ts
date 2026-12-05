@@ -58,6 +58,12 @@ function connectorOf(adapter: Adapter): { connector?: { package: string | null; 
   return { connector: { package: typeof c.package === "string" ? c.package : null, version: typeof c.version === "string" ? c.version : null } };
 }
 
+/** The qualified database job of the source's reader, which the mapepire adapter reports on Db2 for i. */
+function jobOf(adapter: Adapter): { job?: string } {
+  const job = (adapter as { job?: unknown }).job;
+  return typeof job === "string" && job ? { job } : {};
+}
+
 export interface EnvelopeError {
   code: string;
   message: string;
@@ -103,6 +109,8 @@ export interface Envelope {
     writer?: { user: string };
     /** The custom connector that served this source: its package and version, both null for a connector named by a path. */
     connector?: { package: string | null; version: string | null };
+    /** The qualified job name (number/user/name) of the source's reader, on Db2 for i. */
+    job?: string;
   }[];
   result?: unknown;
   error?: EnvelopeError;
@@ -428,6 +436,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           identity: { user: id.user, can_write: id.canWrite },
           read_only: [...(id.canWrite ? [] : ["identity"]), adapter.card.features.readOnly].filter((v, i, a) => a.indexOf(v) === i),
           ...connectorOf(adapter),
+          ...jobOf(adapter),
         });
         semaphores.set(name, new Semaphore(concurrency));
       }
