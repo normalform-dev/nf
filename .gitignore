@@ -3,4 +3,5 @@ dist/
 .nf/
 *.log
 .env
+.claude/
 bench/data/
