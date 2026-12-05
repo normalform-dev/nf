@@ -17,8 +17,10 @@ export const ARMS = ["A", "B", "nf"];
 /** Characters of one tool result the model sees. Longer results are cut, in every arm alike. */
 export const MAX_TOOL_CHARS = 20_000;
 /**
- * Rows one statement fetches, in every arm: execute_sql in A and B, and a call without its own limit in nf.
- * The harness keeps all of them for scoring; the model sees what fits in MAX_TOOL_CHARS.
+ * Rows one statement fetches in A and B, and a call without its own limit in nf, and the rows of a submitted
+ * answer that count, in every arm. An nf call can set a higher limit and arm B can call execute_sql more than
+ * once, so the cap on the answer is what keeps a result of more rows from counting in one arm only.
+ * The model sees what fits in MAX_TOOL_CHARS.
  */
 export const MAX_ROWS = 10_000;
 
@@ -37,7 +39,7 @@ const SUBMIT = {
 
 const COMMON = `You answer a question about a PostgreSQL database by using the tools you have. Nobody will answer questions from you, so decide for yourself.
 
-When you have the answer, call submit_answer with the id of the tool result that holds it. That result must be exactly the answer table: the columns the question asks for, in the order it asks for them, and one row per answer. Leave out columns the question does not ask for, and do not add labels, totals or explanations to the table. The database is read-only.`;
+When you have the answer, call submit_answer with the id of the tool result that holds it. That result must be exactly the answer table: the columns the question asks for, in the order it asks for them, and one row per answer. Leave out columns the question does not ask for, and do not add labels, totals or explanations to the table. Only the first ${MAX_ROWS} rows of an answer count. The database is read-only.`;
 
 /** The answer table of a result: an array of rows, each an array of values in column order. */
 export function toRows(value) {
@@ -92,7 +94,7 @@ export async function createArm(name, { pool, database }) {
       if (tool === "submit_answer") {
         const id = String(input?.result_id ?? "");
         if (!results.has(id)) return { text: `there is no tool result ${id}. The ids are ${[...results.keys()].join(", ") || "none yet"}`, isError: true };
-        return { answer: toRows(results.get(id)), resultId: id };
+        return { answer: toRows(results.get(id)).slice(0, MAX_ROWS), resultId: id };
       }
       const fn = arm.handlers[tool];
       if (!fn) return { text: `no tool ${tool}`, isError: true };
@@ -169,9 +171,9 @@ The function's return value is the code's result, and it gets an id. You see at 
 
 const NF_REFUSED = new Set(["READ_ONLY", "DENIED", "REFUSED"]);
 /**
- * nf's default budget caps a run at 100,000 rows read and a result of 1,000,000 bytes, and arms A and B have
- * neither cap, so an answer of 10,000 wide rows would fail in nf alone. The nf arm lifts both meters, so that
- * every arm is held only to MAX_ROWS rows per statement. The statement and time budgets keep nf's defaults.
+ * nf's default budget caps a run at 100,000 rows read and a result of 1,000,000 bytes. Arms A and B have
+ * neither cap, so an answer of 10,000 wide rows would fail in nf alone, and code in arm B may read any number
+ * of rows across its calls. The nf arm lifts both meters; the statement and time budgets keep nf's defaults.
  */
 const NF_BUDGET = { rows: Number.MAX_SAFE_INTEGER, resultBytes: Number.MAX_SAFE_INTEGER };
 const NF_STATEMENTS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply"]);

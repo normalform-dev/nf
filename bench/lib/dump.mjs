@@ -2,10 +2,27 @@
 // so the filter must agree with psql about where every statement ends and where COPY data begins and ends.
 // Otherwise a line the filter takes for COPY data could reach psql as SQL or as a meta-command such as \!.
 
-// The statements a plain pg_dump of tables writes. Anything else stops the load. Each pattern is checked
-// only after lex() has accepted the statement, so no pattern needs to guard against a second statement.
+// The settings pg_dump writes, word for word. A setting with another value is refused: psql itself follows
+// client_encoding, and under an encoding such as SJIS it reads a quote after some bytes as part of a
+// character, so it would no longer agree with lex() about where a string ends.
+const SETTINGS = new Set([
+  "SET statement_timeout = 0;",
+  "SET lock_timeout = 0;",
+  "SET idle_in_transaction_session_timeout = 0;",
+  "SET transaction_timeout = 0;",
+  "SET client_encoding = 'UTF8';",
+  "SET standard_conforming_strings = on;",
+  "SET check_function_bodies = false;",
+  "SET xmloption = content;",
+  "SET client_min_messages = warning;",
+  "SET row_security = off;",
+  "SET default_tablespace = '';",
+  "SET default_table_access_method = heap;",
+]);
+
+// The other statements a plain pg_dump of tables writes. Anything else stops the load. Each pattern is
+// checked only after lex() has accepted the statement, so no pattern needs to guard against a second statement.
 const ALLOWED = [
-  /^SET [a-z_]+ = [^;\\]*;$/,
   /^SELECT pg_catalog\.set_config\('search_path', '', false\);$/,
   /^SELECT pg_catalog\.setval\('public\.[\w"]+', \d+, (true|false)\);$/,
   /^CREATE TABLE public\.[\w"]+ \([^\\]*\);$/s,
@@ -93,6 +110,9 @@ export async function* filterDump(lines, keep) {
   };
   for await (const line of lines) {
     n++;
+    // psql reads its input as C strings, so it would drop the rest of a line after a NUL and see a quote
+    // or a line end where this filter does not. PostgreSQL text holds no NUL, so a dump never needs one.
+    if (line.includes("\0")) refuse("a NUL character", line);
     if (inCopy) {
       // psql also ends COPY data at \. followed by a carriage return, which this filter would not.
       if (line === "\\.\r") refuse("a COPY terminator with a carriage return", line);
@@ -118,7 +138,7 @@ export async function* filterDump(lines, keep) {
       if (wanted) yield text + "\n";
       continue;
     }
-    if (!ALLOWED.some((re) => re.test(text))) refuse("not a statement pg_dump writes for a table", text);
+    if (!SETTINGS.has(text) && !ALLOWED.some((re) => re.test(text))) refuse("not a statement pg_dump writes for a table", text);
     if (wanted) yield text + "\n";
   }
   if (inCopy || stmt.length) throw new Error("the dump ends inside a statement");

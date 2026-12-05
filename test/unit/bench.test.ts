@@ -172,6 +172,9 @@ describe("filterDump", () => {
     ["a backslash inside quotes", "CREATE TABLE public.t (a text DEFAULT E'\\'');"],
     ["a meta-command between statements", "SET statement_timeout = 0;\n\\! id"],
     ["a COPY terminator with a carriage return", "COPY public.t (a) FROM stdin;\n1\n\\.\r\n\\! id\n\\."],
+    ["a NUL, which ends a line early in psql", "SET default_tablespace = '\0';\nCOPY public.t (a) FROM stdin;\n';\n\\echo x\n\\."],
+    ["a client encoding that psql would lex differently", "SET client_encoding = 'SJIS';\nSET default_tablespace = 'x\u00c1';\nCOPY public.t (a) FROM stdin;\n' \\echo x\n\\."],
+    ["a setting pg_dump does not write", "SET application_name = 'x';"],
     ["a statement not on the list", "DROP TABLE public.t;"],
     ["a dump that ends inside a statement", "CREATE TABLE public.t (a text DEFAULT 'q);"],
   ])("refuses %s", async (_why, dump) => {

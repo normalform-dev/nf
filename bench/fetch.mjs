@@ -13,7 +13,7 @@
 // this script writes itself from a SQLite file opened read-only. Both load as bench_owner, a role with no privilege
 // outside its own databases, into the databases bird and beaver, never into shop.
 import { execFileSync, spawn } from "node:child_process";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { Readable } from "node:stream";
@@ -222,8 +222,15 @@ async function load(db, source) {
       child.on("error", reject);
       child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`psql exited ${code}: ${stderr.trim()}`))));
     });
+    // \restrict (psql 17.6 and later) makes psql refuse every meta-command until \unrestrict with this key,
+    // which the input cannot know. It backs up the dump filter: a line the filter and psql read differently
+    // still cannot run \!. An older psql stops the load at \restrict, as an unknown command.
+    const restricted = async function* () {
+      yield `\\restrict ${randomBytes(16).toString("hex")}\n`;
+      yield* source;
+    };
     // When psql fails, its own message is the error, not the broken pipe it leaves behind.
-    const [sent, done] = await Promise.allSettled([pipeline(Readable.from(source), child.stdin), exited]);
+    const [sent, done] = await Promise.allSettled([pipeline(Readable.from(restricted()), child.stdin), exited]);
     if (done.status === "rejected") throw done.reason;
     if (sent.status === "rejected") throw sent.reason;
     await finishDatabase(db);
