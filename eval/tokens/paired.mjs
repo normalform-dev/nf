@@ -195,7 +195,12 @@ async function ask(name, qs, { maxSpend }) {
       const arm = await createPairArm(a, { pool, database: q.database, notesDir: join(NOTES_ROOT, q.db_id) });
       let rec;
       try {
-        const out = await solve({ client, model: SETTINGS.model, effort: SETTINGS.effort, maxTurns: SETTINGS.max_turns, arm, question: q });
+        const out = await solve({ client, model: SETTINGS.model, effort: SETTINGS.effort, maxTurns: SETTINGS.max_turns, arm, question: q, keepTranscript: name === "estimate" });
+        // The estimate keeps its conversations, to read how each arm uses its prompt.
+        if (out.transcript) {
+          mkdirSync(join(DATA, "transcripts"), { recursive: true });
+          writeFileSync(join(DATA, "transcripts", `${name}-${a}-${q.id}.json`), JSON.stringify(out.transcript, null, 2));
+        }
         const tokens = { ...out.usage, input: out.usage.uncached + out.usage.cacheWrite + out.usage.cacheRead };
         const g = await gold(q);
         const s = out.answer ? score(out.answer, g, q.gold, { orderDetermined: q.gold_order !== "undetermined" }) : { correct: false, correctSet: false };
