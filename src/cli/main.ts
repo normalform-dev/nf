@@ -20,7 +20,7 @@ import { listSources } from "./sources.js";
 import { serveStdio } from "../mcp/index.js";
 import { hintOf } from "../runtime/hints.js";
 import { guideCommand } from "./guide.js";
-import { BUDGET_KEYS, commandHelp, type OptionValues, optionsOf, parseOptionsOf, TOP_COMMANDS, topHelp, VERSION } from "./options.js";
+import { BUDGET_KEYS, commandHelp, formOf, formOptions, type OptionValues, optionsOf, parseOptionsOf, TOP_COMMANDS, topHelp, VERSION } from "./options.js";
 
 // --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
 const COMPACT = process.argv.slice(2).includes("--compact");
@@ -159,6 +159,14 @@ async function main(argv: string[]): Promise<number> {
   if (parsed.values.help) return help(commandHelp(cmd));
   const { positionals } = parsed;
   const values = parsed.values as OptionValues;
+  // The parse takes the options of every form of the command, so an option of a sibling form, such as --by on
+  // notes reject, is refused here, before a config is looked for.
+  const form = formOf(cmd, positionals);
+  if (form) {
+    const takes = formOptions(form).map((o) => o.name);
+    const extra = Object.keys(values).find((k) => !takes.includes(k));
+    if (extra) throw new UsageError(`nf ${form} takes no --${extra}. It takes --${takes.join(", --")}`);
+  }
 
   if (cmd === "check") {
     const script = readScript(positionals[0]);
@@ -322,8 +330,8 @@ async function main(argv: string[]): Promise<number> {
     };
     if ((sub === "list" || sub === "check") && !id) {
       const status = values.status;
-      if (status !== undefined && (sub !== "list" || !STATUSES.includes(status as NoteStatus)))
-        throw new UsageError(sub === "list" ? `--status ${status}: use ${STATUSES.join(", ")}` : "nf notes check takes no --status");
+      // nf notes check takes no --status: the check of each form's options refused it already.
+      if (status !== undefined && !STATUSES.includes(status as NoteStatus)) throw new UsageError(`--status ${status}: use ${STATUSES.join(", ")}`);
       const r = await checkNotes(dir, configured, connect);
       if (sub === "list") {
         out({ notes: r.notes.filter((n) => status === undefined || n.status === status), invalid: r.invalid, unchecked: r.unchecked });

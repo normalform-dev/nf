@@ -423,3 +423,7 @@ The eval ran in two rounds. The first had 79 cases; main passed 74, and a first 
 
 - *Send the gold request* in docs/drafts/bird-gold-request.md, which asks the BIRD team for the LiveSQLBench, BIRD-Interact and BIRD-CRITIC solutions.
 - *Whether the claims eval runs in CI.* It needs a few minutes and a PostgreSQL server with `dblink`, which the official image has.
+
+### Phase 4b: `nf guide`'s error index (PR #49)
+
+The default guide gives a one-line `next` only to the codes whose owner is `script`, and lists the codes a person fixes or decides by name, one line per owner, under a heading that says to stop and tell the person what the message says. docs/design/usage.md asked for a `next` on every code, and now records the change. Printing all of them was rejected because the twelve extra lines would take about 1,450 bytes, and the default on `examples/nf.yaml` already sits near its 12,000-byte cap; the agent's next step for each of those codes is to stop, and the failure's own `error.next` and `nf guide <CODE>` carry the rest for the person.

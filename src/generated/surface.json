@@ -435,7 +435,7 @@
       "exit": 6,
       "owner": "script",
       "meaning": "A budget of the run is spent: its statements, rows, result bytes or artifact bytes.",
-      "next": "Spend less: aggregate in SQL, merge statements, and return totals or save() the rows. If the question needs more, run it again with a larger --budget.",
+      "next": "Spend less: aggregate in SQL, merge statements, and return totals or save() the rows. If the question still needs more, and the script's own meta.budget set this limit, raise meta.budget; otherwise stop and tell the person which limit is too small and how much the question needs.",
       "endsRun": true
     },
     {
@@ -451,7 +451,7 @@
       "exit": 6,
       "owner": "script",
       "meaning": "The run's time budget is spent.",
-      "next": "Make the statements fewer or cheaper. If the question needs more time, run it again with a larger --budget seconds=<n>.",
+      "next": "Make the statements fewer or cheaper. If the question still needs more, and the script's own meta.budget set this limit, raise meta.budget; otherwise stop and tell the person which limit is too small and how much the question needs.",
       "endsRun": true
     },
     {
@@ -845,7 +845,7 @@
     {
       "field": "sources",
       "required": true,
-      "description": "Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms"
+      "description": "Each source's engine, version, conformance level, the version of the adapter contract its adapter implements (`contract`), reading identity and read-only mechanisms. `writer` names the writer identity, and is present only on a source where a `propose` or `apply` ran. `connector` is present on a `type: module` source and gives the connector's `package` and `version`, both `null` for a connector named by a path, and its `level`: `\"proven\"` when [`nf adapter test`](#the-conformance-suite) proved the card's level for that package and version, and `\"declared\"` otherwise. `job` is present on a Db2 for i source and gives the qualified name (`number/user/name`) of the database job on the IBM i that the reader signed on in. When a statement passes its deadline and the Mapepire server does not answer the cancel within two seconds, `nf` stops that server and starts a new one, so the reads after it run in another job that `job` does not name"
     },
     {
       "field": "result",
@@ -865,7 +865,7 @@
     {
       "field": "evidence",
       "required": true,
-      "description": "One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it"
+      "description": "One entry per call: the statement, its canonical form, parameters, rows, timing, and whether the journal answered it. A call of a named tool has `kind: \"tool\"` and names the tool in `tool`; its `statement` is the tool's statement as sent and its `params` are the bound values, a value filled from the run's identity included. A [workspace](#workspace) load adds an entry of kind `load`, whose `table` names the workspace table and whose `from` gives the ref of the call whose rows filled it, when `nf` can tell"
     },
     {
       "field": "changes",
@@ -885,12 +885,12 @@
     {
       "field": "warnings",
       "required": true,
-      "description": "Things the caller should know, such as a result cut at its row limit, a reading identity that may write, or a call that failed without ending the run"
+      "description": "Things the caller should know, such as a result cut at its row limit, a reading identity that may write, a change with a weaker binding, or a call that failed without ending the run"
     },
     {
       "field": "budget",
       "required": true,
-      "description": "Each limit and how much of it the run spent"
+      "description": "Each limit and how much of it the run spent, with `artifact_bytes` for `save()` and `estimated_rows` when that limit is set"
     }
   ],
   "limits": [

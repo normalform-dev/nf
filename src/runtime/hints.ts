@@ -17,6 +17,14 @@ export interface CodeDoc {
 const STOP = "Stop and tell the person what the message says:";
 
 /**
+ * The last sentence of the advice for a spent budget. A script cannot raise a limit that nf.yaml or --budget sets,
+ * and the design forbids the agent to ask for one, so the advice is to restructure first, then to raise the
+ * script's own meta.budget when that is what set the limit, and otherwise to ask the person.
+ */
+export const MORE_BUDGET =
+  "If the question still needs more, and the script's own meta.budget set this limit, raise meta.budget; otherwise stop and tell the person which limit is too small and how much the question needs.";
+
+/**
  * The documentation of every error code. It is declared against `Code`, so a code added to `CODES` in errors.ts
  * without an entry here fails the typecheck. No `next` coaches a script to rephrase a statement past the guard.
  */
@@ -99,7 +107,7 @@ export const CODE_DOCS = {
   BUDGET_EXCEEDED: {
     meaning: "A budget of the run is spent: its statements, rows, result bytes or artifact bytes.",
     owner: "script",
-    next: "Spend less: aggregate in SQL, merge statements, and return totals or save() the rows. If the question needs more, run it again with a larger --budget.",
+    next: `Spend less: aggregate in SQL, merge statements, and return totals or save() the rows. ${MORE_BUDGET}`,
   },
   ESTIMATE_EXCEEDED: {
     meaning: "The optimizer expects a statement to return more rows than the run allows per statement, so it was not run.",
@@ -109,7 +117,7 @@ export const CODE_DOCS = {
   TIME_EXCEEDED: {
     meaning: "The run's time budget is spent.",
     owner: "script",
-    next: "Make the statements fewer or cheaper. If the question needs more time, run it again with a larger --budget seconds=<n>.",
+    next: `Make the statements fewer or cheaper. ${MORE_BUDGET}`,
   },
   APPROVAL_REQUIRED: {
     meaning: "The change was not proposed in this run, its token is not approved, an apply() of the token already started in this run, or the ledger shows that an earlier run applied it or may have.",

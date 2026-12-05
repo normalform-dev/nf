@@ -23,17 +23,22 @@ import { type MemberDoc, surface } from "./surface.js";
 export const GUIDE_BYTES = 12_000;
 export const GUIDE_ALL_BYTES = 40_000;
 
-/** The command that runs a script from the shell, and the script it reads from stdin. */
+/**
+ * The command that runs a script from the shell, and the script it reads from stdin. It queries the example shop,
+ * and test/pg/guide.test.ts runs it there, so the first example an agent copies works.
+ */
 export const SKELETON = `nf run - --args '{"year": 2025}' <<'EOF'
 export const meta = {
-  name: "revenue-by-region",
-  description: "Revenue by region for one year",
+  name: "revenue-by-month",
+  description: "Revenue by month for one year",
   args: { type: "object", required: ["year"], properties: { year: { type: "integer" } } },
 };
 export default async function (args) {
   // A value in \${...} is a bound parameter; sql.id, sql.bucket and sql.decimal are portable fragments.
-  return await sql\`SELECT region, \${sql.decimal(sql\`SUM(amount)\`, 2)} AS revenue
-    FROM orders WHERE EXTRACT(YEAR FROM order_date) = \${args.year} GROUP BY region\`;
+  const month = sql.bucket("month", sql.id("o", "order_date"));
+  return await sql\`SELECT \${month} AS month, \${sql.decimal(sql\`SUM(l.amount)\`, 2)} AS revenue
+    FROM order_lines l JOIN orders o ON o.id = l.order_id
+    WHERE EXTRACT(YEAR FROM o.order_date) = \${args.year} GROUP BY \${month} ORDER BY 1\`;
 }
 EOF`;
 
@@ -146,6 +151,7 @@ async function sourcesSection(input: GuideInput): Promise<string> {
   if (!input.sources.length) return "";
   const lines = new Map<string, string[]>();
   const writes = new Map<string, boolean>();
+  const versions = new Map<string, string>();
   const listed = await listSources(
     { path: input.configPath ?? "nf.yaml" },
     {
@@ -154,6 +160,7 @@ async function sourcesSection(input: GuideInput): Promise<string> {
       inspect: (name, adapter) => {
         const card = adapter.card;
         writes.set(name, Boolean(adapter.transaction));
+        if (card.version) versions.set(name, card.version);
         lines.set(name, [
           ...(card.notes?.length ? [`- Notes from the dialect card: ${card.notes.join(" ")}`] : []),
           `- Names: ${FOLDS[card.identifiers.unquotedFold] ?? "an unquoted name keeps its case"}, and \`sql.id\` quotes every name with \`${card.identifiers.quote}\`. The portable fragments become:`,
@@ -173,9 +180,19 @@ async function sourcesSection(input: GuideInput): Promise<string> {
       return;
     }
     const level = l.level ? `level ${l.level}: ${LEVELS[l.level]}` : "level unknown, because it has no conformance report";
-    out.push(`- Engine: ${l.engine ?? "unknown"}${l.check ? "" : ` (signed on to nothing, so the level comes from the conformance report)`}, ${level}`);
-    // Signed on, the adapter says whether it has a write path; offline, the configuration does.
-    out.push((described.writes ?? src.writer !== undefined) ? `- Writer: ${src.writer ?? "configured"}, so \`propose\` runs a change in a transaction that is rolled back` : "- Writer: none, so the source only reads and `propose` is refused");
+    // The engine's version is known only from an adapter that signed on.
+    const version = versions.get(l.name);
+    out.push(`- Engine: ${l.engine ?? "unknown"}${version ? ` ${version}` : ""}${l.check ? "" : ` (signed on to nothing, so the level comes from the conformance report)`}, ${level}`);
+    // Signed on, the adapter says whether it has a write path; offline, the configuration does. A writer is of use
+    // only where the run allows propose, which an observe-only MCP server does not.
+    const writer = described.writes ?? src.writer !== undefined;
+    out.push(
+      !writer
+        ? "- Writer: none, so the source only reads and `propose` is refused"
+        : input.modes.includes("propose")
+          ? `- Writer: ${src.writer ?? "configured"}, so \`propose\` runs a change in a transaction that is rolled back`
+          : `- Writer: ${src.writer ?? "configured"}, but this server allows observe only, so \`propose\` is refused`,
+    );
     if (src.restricted?.length) out.push(`- Restricted columns, whose values arrive only as keyed tokens: ${src.restricted.join(", ")}. Return the tokens, or count and join on them; never filter on the column to learn its values`);
     out.push(...described.lines, "");
   });
@@ -196,7 +213,7 @@ function allowsSection(input: GuideInput): string {
     "## What this run allows",
     "",
     `- Modes: ${input.modes.map((m) => modes[m]).join("; ")}.${input.mcp ? " This server never applies a change; a person applies it with `nf run --mode apply --approve <token>`." : ""}`,
-    `- Limits: ${limits}${input.limits.estimatedRows === undefined ? "; estimatedRows is off" : ""}. \`--budget\` and \`meta.budget\` can only lower them. Each \`sql\` call returns at most 1000 rows unless \`.opts({ limit })\` says otherwise, and a cut result is named in \`warnings\`.`,
+    `- Limits: ${limits}${input.limits.estimatedRows === undefined ? "; estimatedRows is off" : ""}. \`meta.budget\` can only lower them. Never pass a larger \`--budget\` to get past a limit: restructure the script, or tell the person how much the question needs. Each \`sql\` call returns at most 1000 rows unless \`.opts({ limit })\` says otherwise, and a cut result is named in \`warnings\`.`,
   ];
   if (input.notesDir) out.push(`- Field notes: ${input.notesDir} ${existsSync(input.notesDir) ? "exists" : "does not exist yet"}. \`notes.propose\` writes a proposed note there, and a person accepts it with \`nf notes accept\`.`);
   else out.push("- Field notes: none, so `notes.propose` is refused.");
@@ -209,12 +226,19 @@ function allowsSection(input: GuideInput): string {
 function toolsSection(input: GuideInput): string {
   const out: string[] = [];
   if (input.tools.length) {
-    out.push("## Named tools", "", "A script calls each as `tools.<name>({ ... })`, and gets rows as from a `sql` call.", "");
+    out.push(
+      "## Named tools",
+      "",
+      'A script calls each as `tools.<name>({ ... })`, or as `tools["<name>"]({ ... })` when the name is not a JavaScript identifier, such as a name with a hyphen, and gets rows as from a `sql` call.',
+      "",
+    );
     for (const t of input.tools) {
       const params = Object.entries(t.parameters.properties)
         .map(([k, v]) => `${k}${t.parameters.required.includes(k) ? "" : "?"}: ${String(v.type ?? "unknown")}`)
         .join(", ");
-      out.push(clampLine(`- \`tools.${t.name}({ ${params} })\` on ${t.source}: ${firstSentence(t.description)}`, 240));
+      // tools.revenue-by-region would read as a subtraction, so such a name takes the bracket form.
+      const call = /^[A-Za-z_$][\w$]*$/.test(t.name) ? `tools.${t.name}` : `tools[${JSON.stringify(t.name)}]`;
+      out.push(clampLine(`- \`${call}({ ${params} })\` on ${t.source}: ${firstSentence(t.description)}`, 240));
     }
     out.push("");
   }
@@ -249,8 +273,9 @@ function errorsSection(mcp: boolean | undefined): string {
   for (const owner of Object.keys(OWNERS)) {
     const codes = surface().codes.filter((c) => c.owner === owner);
     if (!codes.length) continue;
-    // A script can fix its own codes, so each gets its next step. For the others the first sentence of every next is
-    // the same, to stop and tell the person, so the group's heading carries it and the codes share one line.
+    // A script can fix its own codes, so each gets its next step. For the others the agent's whole next step is to
+    // stop and tell the person what the message says, so the group's heading carries it and the codes share one
+    // line; the rest of each next is for the person, and the failure's error.next and the code's topic carry it.
     if (owner === "script") {
       out.push("", `${OWNERS[owner]}:`, "");
       for (const c of codes) out.push(clampLine(`- \`${c.code}\`: ${firstSentence(c.next)}`, 120));
@@ -394,7 +419,9 @@ function metaTopic(): string {
 }
 
 function envelopeTopic(): string {
-  return ["## The envelope", "", "Every run prints one, on every database. Read `ok`, then `result` or `error.next`, then `warnings` and `evidence`.", "", ...surface().envelope.map((e) => `- \`${e.field}\`${e.required ? "" : " (optional)"}: ${e.description}`)].join("\n");
+  // The descriptions are the reference's rows, whose links point into the reference, so a link keeps only its text.
+  const unlink = (s: string) => s.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1");
+  return ["## The envelope", "", "Every run prints one, on every database. Read `ok`, then `result` or `error.next`, then `warnings` and `evidence`.", "", ...surface().envelope.map((e) => `- \`${e.field}\`${e.required ? "" : " (optional)"}: ${unlink(e.description)}`)].join("\n");
 }
 
 /** Every code, grouped by who fixes it. A code marked "ends the run" ends it even inside parallel and pipeline. */

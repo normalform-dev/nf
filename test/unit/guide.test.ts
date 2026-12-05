@@ -50,7 +50,7 @@ describe("the default guide", () => {
   it("describes each source: engine, level in words, writer, folding, restricted columns, notes and rendered fragments", async () => {
     const text = await guideText(input());
     expect(text).toContain("### shop (the default source)");
-    expect(text).toContain("- Engine: fake-sqlite, level 3: reads, describe and explain, propose");
+    expect(text).toContain("- Engine: fake-sqlite 1, level 3: reads, describe and explain, propose");
     expect(text).toContain("- Writer: nf_writer");
     expect(text).toContain("main.customers.email");
     expect(text).toContain("an unquoted name keeps its case");
@@ -78,6 +78,33 @@ describe("the default guide", () => {
     expect(mcp).toContain("This server never applies a change");
     expect(mcp).not.toContain("`propose` runs a write");
     expect(mcp).toContain("`save()` is refused");
+    // An observe-only server refuses propose, so the writer line does not say that propose runs.
+    expect(mcp).toContain("- Writer: nf_writer, but this server allows observe only, so `propose` is refused");
+    expect(mcp).not.toContain("`propose` runs a change");
+    const proposing = await guideText(input({ modes: ["observe", "propose"], mcp: true }));
+    expect(proposing).toContain("- Writer: nf_writer, so `propose` runs a change in a transaction that is rolled back");
+  });
+
+  it("says that a larger --budget is not the way past a limit", async () => {
+    const text = await guideText(input());
+    expect(text).toContain("`meta.budget` can only lower them. Never pass a larger `--budget` to get past a limit");
+    expect(text).not.toMatch(/--budget` and `meta\.budget` can only lower/);
+  });
+
+  it("writes a named tool whose name is not an identifier in the bracket form", async () => {
+    const parameters = { properties: { region: { type: "string" }, year: { type: "integer" } }, required: ["region", "year"] };
+    const text = await guideText(
+      input({
+        tools: [
+          { name: "revenue-by-region", description: "Revenue of one region.", source: "shop-pg", parameters },
+          { name: "my_orders", description: "My orders.", source: "shop-pg", parameters: { properties: {}, required: [] } },
+        ],
+      }),
+    );
+    expect(text).toContain('- `tools["revenue-by-region"]({ region: string, year: integer })` on shop-pg: Revenue of one region');
+    expect(text).toContain("- `tools.my_orders({  })` on shop-pg");
+    expect(text).not.toContain("tools.revenue-by-region");
+    expect(text).toContain('or as `tools["<name>"]({ ... })` when the name is not a JavaScript identifier');
   });
 
   it("lists every global and member of script.d.ts under ## Script globals", async () => {
@@ -99,8 +126,9 @@ describe("the default guide", () => {
   });
 
   it("lists no tables", async () => {
+    // The skeleton in "How to run a script" queries the example shop; nothing after it names a table.
     const text = await guideText(input());
-    expect(text).not.toMatch(/order_lines|regions/);
+    expect(text.slice(text.indexOf("## Sources"))).not.toMatch(/order_lines|regions/);
   });
 
   it("lists a source that fails to sign on with its code and next step, and still prints the rest", async () => {

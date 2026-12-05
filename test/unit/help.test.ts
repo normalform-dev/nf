@@ -2,7 +2,7 @@
 // nf guide, and a USAGE error names the command's options and ends with the help to run.
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { commandHelp, optionsOf, TOP_COMMANDS, topHelp } from "../../src/cli/options.js";
+import { commandHelp, formOptions, optionsOf, TOP_COMMANDS, topHelp } from "../../src/cli/options.js";
 import { cli } from "./packed.js";
 
 const nf = (...args: string[]) => {
@@ -68,6 +68,25 @@ describe("USAGE errors", () => {
     expect(error.message).toMatch(/^nf sources takes no --mode\. It takes .*--check.*\. Run nf sources --help\.$/);
     for (const o of optionsOf("sources")) expect(error.message).toContain(`--${o.name}`);
     expect(error).toMatchObject({ code: "USAGE", see: "nf guide USAGE", next: expect.any(String) });
+  });
+
+  it("refuses an option of a sibling form, such as --by on notes reject, before it reads nf.yaml", () => {
+    for (const [args, form, flag] of [
+      [["notes", "reject", "zzz", "--by", "adam"], "notes reject", "by"],
+      [["notes", "check", "--status", "proposed"], "notes check", "status"],
+      [["scripts", "--from-run", "run_aaaaaaaaaaaa"], "scripts", "from-run"],
+      [["scripts", "save", "x", "--from-run", "run_aaaaaaaaaaaa", "--tools-file", "t.yaml"], "scripts save", "tools-file"],
+    ] as const) {
+      const r = nf(...args, "--config", "/nonexistent/nf.yaml");
+      expect(r.status, args.join(" ")).toBe(2);
+      const { error } = JSON.parse(r.stdout);
+      expect(error.code, args.join(" ")).toBe("USAGE");
+      expect(error.message).toMatch(new RegExp(`^nf ${form} takes no --${flag}\\. It takes --config.*\\. Run nf ${form.split(" ")[0]} --help\\.$`));
+      for (const o of formOptions(form)) expect(error.message).toContain(`--${o.name}`);
+    }
+    // The form's own options still parse: notes accept takes --by.
+    const r = nf("notes", "accept", "zzz", "--by", "adam", "--config", "/nonexistent/nf.yaml");
+    expect(JSON.parse(r.stdout).error.code).toBe("NO_CONFIG");
   });
 
   it("ends every USAGE message with the help to run", () => {

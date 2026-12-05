@@ -427,6 +427,20 @@ export const optionsOf = (cmd: string): readonly OptionDoc[] => {
   return (OPTIONS as readonly OptionDoc[]).filter((o) => o.commands.some((c) => forms.has(c)));
 };
 
+/**
+ * The form a command line names: the command and its first argument when they make a form, such as notes accept or
+ * runs show, and otherwise the command itself when it is a form. undefined when neither is, as for a bare nf notes.
+ */
+export function formOf(cmd: string, positionals: readonly string[]): string | undefined {
+  const forms = formsOf(cmd).map((c) => c.name);
+  const named = positionals[0] !== undefined ? `${cmd} ${positionals[0]}` : undefined;
+  if (named && forms.includes(named)) return named;
+  return forms.includes(cmd) ? cmd : undefined;
+}
+
+/** The options one form takes, in the table's order. */
+export const formOptions = (form: string): readonly OptionDoc[] => (OPTIONS as readonly OptionDoc[]).filter((o) => o.commands.includes(form));
+
 /** The options nf mcp takes. It refuses the others, such as --source and --auth, rather than ignore them. */
 export const MCP_OPTIONS = new Set(optionsOf("mcp").map((o) => o.name));
 
