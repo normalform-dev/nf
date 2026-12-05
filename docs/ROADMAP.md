@@ -9,6 +9,7 @@ This plan turns the design in [Normal Form: a universal agent language for SQL d
 | 2 · Db2 for i and JDBC | A fork of Mapepire that accepts any JDBC driver, one `mapepire` adapter over it used first for Db2 for i, the rule for which engines get native Node adapters instead, and one envelope schema shared with `ibmi run` | Done. The suite passes on a real IBM i and on PostgreSQL through its JDBC driver, and the revenue script gives the same result on Db2 for i, on PostgreSQL through the `mapepire` adapter and on PostgreSQL through the native adapter, with schema-valid envelopes whose evidence has the same refs and kinds |
 | 3 · Workspace and catalog content | `local`, catalog search, samples and profiles, field notes that a person accepts, restricted columns, then the design's full benchmark | One test per part passes (listed under phase 3), and the full benchmark's results file is committed with the decision it leads to |
 | 4 · Surfaces | An MCP server, the import of MCP Toolbox's `tools.yaml`, named tools, the remaining CLI commands and trace tags | Done. An unchanged fixture `tools.yaml` loads and runs, and an MCP client with only the server's three tools gets the oracle's revenue figures |
+| 4b · Self-explanation, usage docs and skills | Errors that say what to do next, help on every command, `nf guide` and an MCP `guide` tool, a reference generated from the contracts, tested examples and recovery pairs, one agent skill, a usage docs suite, and a fresh-agent evaluation | A drift test keeps every copy of the surface in step with its source, every example and recovery pair runs, every new docs page passes a cold reader, and an agent given only `nf`'s own output meets the evaluation's criteria |
 | 5 · Standard | The spec draft, the public benchmark, the proposal upstream | Two outside reviews are answered in the spec, a rerun of the published benchmark by someone outside the project is recorded, and so is the name check |
 
 ## Why PostgreSQL comes first
@@ -167,6 +168,21 @@ Phase 4 makes Normal Form reachable without a shell and from teams that already 
 - A fixture `tools.yaml`, written for this gate against the shop database, loads unchanged. It has a PostgreSQL source, two tools, a toolset and an `authService` with a parameter filled from a token claim.
 - Each tool runs as `tools.<name>(...)` from a script and as an MCP tool.
 - An MCP client that has only the server's three tools runs the revenue question and gets the oracle's figures, including Central at 1,463,915.10.
+
+## Phase 4b: self-explanation, usage docs and skills
+
+Phase 4b makes `nf` explain itself to a coding agent that has only a shell or only an MCP client, so that the agent can use the full scripting surface from `nf`'s own output, and it gives people a usage docs suite. It comes after phase 4 because it describes the surfaces phase 4 built, and before phase 5 because phase 5's outside reviewers and the person who reruns the benchmark are cold readers who need it. Its decisions are in [design/usage.md](design/usage.md).
+
+Every error carries a `next` sentence and a `see` command, written per cause, and a result cut at the default row limit carries a warning. Every command has `--help`. `nf guide` prints, in one short call, how to run a script, what each configured source can do, what this run allows, the named tools and saved scripts, an index of every global and every error, and topics for depth; `nf mcp` offers the same text as a fourth fixed tool, `guide`. The reference's tables, the guide and the MCP descriptions are generated from `spec/script.d.ts`, a typed table of error documentation, a table of CLI options and the envelope schema, so they cannot drift. Worked examples and a failing and fixed script for each error an agent can fix run in CI. One skill, `normalform`, teaches when to use nf and how to behave at refusals and approvals, and sends the agent to `nf guide` for facts. The docs suite has an overview, a quickstart, eight task guides, the generated reference and a troubleshooting page.
+
+**Gate:**
+
+- The drift test in `npm test` passes, and the type check fails if any error code lacks its documentation.
+- `nf <command> --help` and `nf guide` work for every command and stay within their size limits, and an MCP client gets the guide from the `guide` tool.
+- Every example and every recovery pair runs in `npm run test:pg`.
+- Each new docs page has passed a cold reader, and the quickstart's commands have been run.
+- The fresh-agent evaluation's results file is committed and meets the criteria that design/usage.md fixes, or the log records which criterion failed after two revision rounds.
+- A headless Claude Code session with the skill and `nf mcp` answers the revenue question with the oracle's figures.
 
 ## Phase 5: standard
 
