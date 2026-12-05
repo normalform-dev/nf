@@ -235,7 +235,7 @@ sources:
 
 Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a reading role that can write, and [docs/security.md](docs/security.md) explains why.
 
-If an agent may join or group on a column but should never see its values, such as an email address, list it under the source as `restricted: [public.customers.email]`. The script then gets keyed tokens in place of its values, and `nf` refuses with `RESTRICTED` a statement that would return the column inside an expression. The [reference](docs/reference.md#restricted-columns) explains the rule, and [docs/security.md](docs/security.md#restricted-columns) says what it does not prevent.
+If an agent may join or group on a column but should never see its values, such as an email address, list it under the source as `restricted: [public.customers.email]`. The script then gets keyed tokens in place of its values, and `nf` refuses with `RESTRICTED` a statement that would return the column inside an expression. The [reference](docs/reference.md#restricted-columns) explains the rule, and [docs/security.md](docs/security.md#restricted-columns) says what it does not prevent: a script written to extract the values can rebuild them through filters and joins on the column, so only the database's column privileges keep them from a script you do not trust.
 
 To read Db2 for i on an IBM i, use a source of `type: mapepire` with `engine: db2i`, which [docs/db2i.md](docs/db2i.md) sets up.
 

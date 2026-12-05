@@ -816,7 +816,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // data has changed, including by applying the change.
       const pre = verb === "DELETE" || (verb === "UPDATE" && pk.length) ? rowsDigest(res.before) : null;
       const post = verb === "UPDATE" ? rowsDigest(res.after) : null;
-      const token = "chg_" + sha([ev.source, r.canonical, r.params, affected, pre, post]).slice(0, 16);
+      // The digests are of raw rows, restricted values included, and the token leaves the host. On a source
+      // with restricted columns it is keyed, so that it cannot confirm a guessed value; elsewhere it is plain.
+      const binding = [ev.source, r.canonical, r.params, affected, pre, post];
+      const keyed = restricted.get(ev.source);
+      const token = "chg_" + (keyed ? keyed.digest(binding) : sha(binding)).slice(0, 16);
       let before = (verb === "UPDATE" && !pk.length ? [] : [...res.before].sort(order)).slice(0, SAMPLE);
       let after = [...res.after].sort(order).slice(0, SAMPLE);
       const limited = restricted.get(ev.source)?.samples(r.text, tableName, before, after);
@@ -858,6 +862,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (last?.state === "applying")
           stop("APPROVAL_REQUIRED", `change ${token} was already applied in run ${last.run}, or may have been: that run did not record whether its commit succeeded, so the token stays refused until a person checks the data and removes that line from ${ledger.path}`);
       }
+      // The statement is set before it runs, so that failed() withholds an engine message that an exposed
+      // statement's error may quote a restricted value in, and the journal names the statement that failed.
+      Object.assign(ev, { statement: p!.text, params: p!.params });
       // The write, and for an UPDATE read by key, the reads and the second write.
       takeStatements(p!.verb === "UPDATE" && p!.pk.length && p!.affected ? Math.ceil(p!.affected / KEY_CHUNK) + 2 : 1);
       ledger?.append({ token, run: runId, source: ev.source, state: "applying" });

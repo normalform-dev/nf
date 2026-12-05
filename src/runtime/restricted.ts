@@ -182,6 +182,16 @@ export class Restricted {
     return { before: before.map((r) => this.tokenizeRow(r, names)), after: withheld ? [] : after.map((r) => this.tokenizeRow(r, names)), withheld };
   }
 
+  /**
+   * A digest keyed with the project's token key, as hexadecimal HMAC-SHA256 over the JSON text of `x`. A
+   * proposed change's token is this digest on a source with restricted columns, because the token binds the
+   * change's raw rows, and an unkeyed digest of them would let anyone who holds the token and the rest of a
+   * row confirm a guessed restricted value offline.
+   */
+  digest(x: unknown): string {
+    return createHmac("sha256", this.key).update(JSON.stringify(x)).digest("hex");
+  }
+
   /** The message that replaces an engine's own message on an exposed statement, which may quote a value. */
   withheldMessage(code: string, sqlstate: string | undefined): string {
     return `${code}${sqlstate ? ` (SQLSTATE ${sqlstate})` : ""}: the engine's message is withheld, because the statement is exposed to a restricted column and the message may quote a value`;

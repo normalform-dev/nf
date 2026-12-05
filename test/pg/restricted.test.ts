@@ -187,6 +187,46 @@ describe("the attempts of the gate, each of which returns tokens or is refused",
     expect(out.envelope.warnings.join(" ")).toMatch(/after sample is withheld/);
   });
 
+  it("an engine error while an approved change is applied keeps its code and SQLSTATE and withholds the message", async () => {
+    // Change B fails only once change A has been applied, so its proposal succeeds and its apply quotes a name.
+    const a = "sql`UPDATE customers SET signup_date = DATE '1900-01-01' WHERE id = 1`";
+    const b = "sql`UPDATE customers SET region_id = CASE WHEN signup_date = DATE '1900-01-01' THEN name::int ELSE region_id END WHERE id = 1`";
+    const before = (await admin.query("SELECT signup_date::text AS d FROM customers WHERE id = 1")).rows[0].d as string;
+    try {
+      const proposed = await attempt(`export default async () => [(await propose(${a})).token, (await propose(${b})).token]`, { mode: "propose", concurrency: 1 });
+      expect(proposed.exit, JSON.stringify(proposed.envelope.error)).toBe(EXIT.ok);
+      const out = await attempt(`export default async () => { const a = await propose(${a}); const b = await propose(${b}); await apply(a); return apply(b); }`, {
+        mode: "apply",
+        approve: proposed.envelope.result as string[],
+        concurrency: 1,
+      });
+      expect(out.exit).toBe(EXIT.query);
+      expect(out.envelope.error).toMatchObject({ code: "TYPE", sqlstate: "22P02", message: expect.stringContaining("withheld") });
+    } finally {
+      await admin.query("UPDATE customers SET signup_date = $1::date WHERE id = 1", [before]);
+    }
+  });
+
+  it("a proposed change's token is keyed, so it cannot confirm a guessed restricted value", async () => {
+    // The token binds the change's raw rows. With the project's key it is the same in every run, and with
+    // another key it differs, so that a reader without the key cannot recompute it from a guessed value.
+    const q = "export default async () => (await propose(sql`UPDATE customers SET region_id = region_id WHERE id = 7`)).token";
+    const first = await attempt(q, { mode: "propose" });
+    expect(first.envelope.result).toMatch(/^chg_[0-9a-f]{16}$/);
+    expect((await attempt(q, { mode: "propose" })).envelope.result).toBe(first.envelope.result);
+    const other = await attempt(q, { mode: "propose", tokenKeyFile: join(tmp, "other", "token.key") });
+    expect(other.envelope.result).toMatch(/^chg_[0-9a-f]{16}$/);
+    expect(other.envelope.result).not.toBe(first.envelope.result);
+    // The keyed token still applies its change once, as an unkeyed one does.
+    const applied = await attempt("export default async () => apply(await propose(sql`UPDATE customers SET region_id = region_id WHERE id = 7`))", {
+      mode: "apply",
+      approve: [first.envelope.result as string],
+      concurrency: 1,
+    });
+    expect(applied.exit, JSON.stringify(applied.envelope.error)).toBe(EXIT.ok);
+    expect(applied.envelope.changes).toMatchObject([{ token: first.envelope.result, applied: true }]);
+  });
+
   it("a statement that names no exposed table is not affected", async () => {
     const out = await attempt("export default async () => (await sql`SELECT count(*)::int AS n FROM orders`)[0].n");
     expect(out.envelope.result).toBe(20000);
