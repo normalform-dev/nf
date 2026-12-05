@@ -21,7 +21,7 @@ It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client.
 
 ## Add it to the client
 
-Each client starts the server as a command with arguments. Use absolute paths, because the client does not start it in your project's folder, so `nf` cannot find your `nf.yaml` by searching up from the folder it starts in.
+Each client starts the server as a command with arguments. Pass `--config` with the absolute path of your `nf.yaml`, and use absolute paths elsewhere too, because the client does not start the server in your project's folder. Without `--config` or `NF_CONFIG`, `nf mcp` reads `nf.yaml` only in the folder the client starts it in and never searches that folder's parents, as the other commands do, so that the server's sources do not change with the client's working folder.
 
 In Claude Code, add it with `claude mcp add`, giving each environment variable with `-e`:
 
@@ -45,7 +45,7 @@ In Claude Desktop, and in a project's `.mcp.json` for Claude Code, add an entry 
 
 Restart Claude Desktop after you change its configuration. Other MCP clients that can start a server on stdio take the same command, arguments and environment.
 
-For a Toolbox file without an `nf.yaml`, pass `--tools-file /path/to/tools.yaml` in place of `--config`. To offer only one of its toolsets, add `--toolset <name>`.
+For a Toolbox file without an `nf.yaml`, pass `--tools-file /path/to/tools.yaml` in place of `--config`, and the server serves the Toolbox file's sources alone. To offer only one of its toolsets, add `--toolset <name>`.
 
 ## Ask a question
 
