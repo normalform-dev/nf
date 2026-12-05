@@ -1,6 +1,6 @@
 # Security
 
-This page explains what keeps a Normal Form run from changing a database, what it does not protect against, and how to set up the two database identities.
+This page explains what keeps a Normal Form run from changing a database, what it does not protect against, how to set up the two database identities, and how `nf` handles the tokens of MCP Toolbox auth services.
 
 ## What protects a run
 
@@ -36,6 +36,23 @@ Use two roles: one that can only read, and one for changes. Never use the role t
 
 To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`. For a source served by a connector, this shows what the connector reports, which it may not have checked against the engine (see [Connectors](#connectors)).
 
+## Tokens and claims
+
+A named tool from an MCP Toolbox file can take a parameter from a claim of a signed-in user's token, as [Use an MCP Toolbox tools.yaml](toolbox.md#act-for-a-signed-in-user) shows. The token comes from the host, never from the script: from `--auth <service>=<file>` on the command line, from `identity` in the library, and, for the MCP server, from the variables `NF_AUTH_<SERVICE>`.
+
+| What | How `nf` handles it |
+|---|---|
+| Verification | Before the script starts, `nf` checks each token's signature against the service's published keys, then its audience and expiry, and for a Google token its issuer. A token that fails any check stops the run with `AUTH_REQUIRED`, and the message says which check failed without repeating the token |
+| The claims | They stay in the `nf` process. The script never sees the token or its claims, and cannot pass a value for a claim-filled parameter: `nf` refuses one with `BAD_ARGS`. A claim's value must pass the checks its parameter declares, such as `allowedValues` and `maxValue`, and one that fails stops the run with `AUTH_REQUIRED`, in a message that names the check and not the value |
+| The envelope and the journal | They hold a claim's value only where a parameter binds it, in that call's `params`, because the evidence records what was sent. The token and the other claims, such as the subject, appear nowhere |
+| Replays | A call's journal key includes the values a token filled, so a resumed or replayed run answers a tool call from the journal only under a token with the same claims. A replay therefore verifies the token again, which reaches the authorization server |
+
+A claim-filled parameter and `--toolset` limit only what the named tools read. They do not limit what the script reads, because every run's script also has `sql` and `catalog` on the same sources, and those read whatever the source's reading identity may read. In MCP Toolbox a tool is a client's only way to the data, so a tool that filters rows by the signed-in user keeps each user to their own rows; in `nf` it does not, since the script can send its own `SELECT` without that filter. To keep a user to their own rows, give the source a reading identity whose grants, or row-level security policies, allow only those rows.
+
+Keep token files readable only by you, and pass them by file rather than on the command line, where other users of the machine could see them in the process list. An `authorizationServer` with `http://` lets anyone on the network path replace the keys and forge tokens, so use `https://` outside a test; the envelope warns about `http://`.
+
+A tool's statement is checked when the file loads: `nf` refuses one that writes, such as an `INSERT` or a data-modifying `WITH`. That check reads the statement's text, so the reading identity and the engine's read-only session remain what stops a write, as for any `sql` call. A Toolbox template parameter, which Toolbox pastes into the statement's text, is accepted only as the name of a table that the catalog has, or of a column of a table the call reads, and `nf` quotes it.
+
 ## Connectors
 
 A connector named in a `type: module` source runs inside the `nf` process, outside the sandbox, with the same access to files, network and environment variables as `nf` itself. Installing one is like installing a database driver, so install only connectors you trust, and pin their versions.
@@ -45,6 +62,34 @@ A connector that states conformance level 1 cannot make its engine refuse a writ
 The envelope's `sources[].connector` records the package name and version of the connector that served each source, so a run can be traced to the code that ran it. Its `level` is `"proven"` only when `nf adapter test` passed for that package and version at the level the card states, and `"declared"` otherwise. A proven level says that the connector behaved as its card states against the seeded shop on this machine. It does not check the account a production source signs on as, so `readOnlyAccount` still rests on your own check. `nf adapter test` sends writes to the read path, and at level 3 it writes through the writer, so run it only against a database that holds the seeded shop and nothing else. Before any of those writes it reads the row counts of the shop's tables, customer 42 and orders 7 and 8, and stops with `NOT_SEEDED` when they do not match the seeded shop, which keeps a source that points at the wrong database from being changed. A level 2 connector proves that its engine refuses writes only with `READ_ONLY`: a `DENIED` shows the account's privileges, not the engine's read-only mode.
 
 The example SQLite connector opens its file read-only and runs only `SELECT`, `WITH` and `VALUES`, alone or after `EXPLAIN`. It refuses every other statement before SQLite compiles it, because SQLite applies many `PRAGMA` settings, some of them for the whole process, while it compiles them. It runs each statement in a child process, which it kills at the statement's deadline. It reports a file that the `nf` process can write as an identity that may write, so make the file read-only, as [Write a connector](connectors.md) shows.
+
+## Db2 for i
+
+A [Db2 for i source](db2i.md) has no role that the engine guarantees can only read, so `nf` puts these layers on its read path instead:
+
+| Protection | What it does |
+|---|---|
+| The profile's authority | Every read runs as the user profile in `nf.yaml`. The objects that profile cannot change are the floor, as on PostgreSQL |
+| A connection that refuses changes | The reading connection is opened with the jt400 property `access=read call`, which refuses `INSERT`, `UPDATE`, `DELETE`, DDL and `SET` before they reach Db2 |
+| Commitment control and a rollback after each statement | The reading connection runs under commitment control, and `nf` rolls back after every statement. A change hidden inside a query, such as `SELECT * FROM FINAL TABLE (INSERT ...)`, therefore fails on a table that is not journaled and is rolled back on one that is |
+| Identity checks at sign-on | `nf` reads the profile's special authorities from `QSYS2.USER_INFO`, together with those its group profiles give it, and refuses a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` with `IDENTITY_UNSAFE` unless the source sets `allowSpecialAuthorities` |
+| Statements refused in every mode | `nf` refuses `SET`, `CALL`, calls of the system routines that act outside the statement, such as `QSYS2.QCMDEXC` and `QSYS2.IFS_WRITE`, and JDBC escape clauses such as `{call X}`, which jt400 would turn into a `CALL`. It refuses them in `propose` and `apply` runs too, because on Db2 for i neither the connection nor commitment control stops a program. The [reference](reference.md#the-guard-of-observe-mode) lists the routines |
+
+`nf` reports every Db2 for i profile as one that may write, because a new object grants `*PUBLIC` the `*CHANGE` authority unless its library or a system value says otherwise, and `nf` does not read the authority of every object at sign-on. A Db2 for i source must therefore set `allowWritableReader: true`, and every envelope carries a warning that the reading identity may write.
+
+A profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` can reach every object on the system, including programs that a user-defined function or a trigger runs, so `nf` refuses it even when the source sets `allowWritableReader`. Set `allowSpecialAuthorities: true` on the source only when no other profile is available, such as on a test system. `nf` then accepts the profile, and every envelope carries a warning that names the special authorities, so a run with them can be told apart from an ordinary one.
+
+These layers do not cover:
+
+- **Programs that run inside a statement.** A trigger, a user-defined function or a view can call a program, and `nf` does not see it. Such a program's effect outside the database, such as a data queue entry or an IFS file, is not undone by the rollback.
+- **Tables that are not journaled.** Commitment control refuses a change to them, but a program that changes them with commitment control `*NONE` is not refused.
+
+To set up the profile:
+
+1. Create a user profile for `nf` with no special authorities and `LMTCPB(*YES)`.
+2. Grant it `*USE` authority to the tables agents may read and to their library, and nothing more.
+3. Make sure `*PUBLIC` has `*EXCLUDE` or `*USE` authority to the tables the profile must not change, because the profile holds whatever `*PUBLIC` holds.
+4. Run `nf catalog` and check that `identity.reasons` names no special authority.
 
 ## allowWritableReader
 

@@ -22,7 +22,7 @@ export default async function (args: { year: number }) {
       JOIN customers c ON c.id = o.customer_id
       JOIN regions r ON r.id = c.region_id
       WHERE o.order_date >= ${from} AND o.order_date < ${to}
-      GROUP BY 1, 2 ORDER BY 1, 2`.opts({ label: "revenue by region and month" }),
+      GROUP BY r.name, ${month} ORDER BY 1, 2`.opts({ label: "revenue by region and month" }),
     () => sql<Top>`
       SELECT c.id, c.name, ${revenue} AS revenue
       FROM order_lines l

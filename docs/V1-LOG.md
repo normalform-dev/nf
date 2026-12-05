@@ -155,3 +155,57 @@ These rules hold throughout: the repositories stay private, nothing is published
 **Deferred.** A `--level` flag for `nf adapter test`; slow statements and read keys that each engine can configure, which Db2's upper-case names will need; proof for connectors named by a path.
 
 **Housekeeping.** I removed the worktrees and local branches of every merged phase 1 part. The benchmark's loaded data (4.1 GB, git-ignored) moved from the run's worktree to `bench/data` in the main checkout, so the phase 3 run can reuse it with `node bench/pg.mjs start`.
+
+### Phase 2: the `mapepire` adapter and Db2 for i (PR #12)
+
+**What changed.** `src/adapters/mapepire/` is one adapter over the Mapepire server, which it starts as a child process, with two engine profiles as data: `db2i` through jt400 and `postgresql` through pgjdbc. `nf.yaml` accepts `type: mapepire` with `engine: db2i | postgresql`. The envelope has an optional `sources[].job`, which names the IBM i job the reader signed on in. `docs/db2i.md` is the setup page, and `examples/mapepire/` holds the IBM i seed script and an example `nf.yaml`. The shop data lives in the library `NFSCRATCH` on the IBM i, and nothing outside that library was created or changed.
+
+**The phase 2 gate is met, locally.** The conformance kit reaches level 3 on PostgreSQL through pgjdbc and level 2 on the real IBM i (7.4), which is the level the `db2i` card states. The revenue script gives the same result on native PostgreSQL, on PostgreSQL through `mapepire` and on Db2 for i through `mapepire`, every envelope is valid against the shared schema, and the evidence has the same refs and kinds in the same order. I ran these 84 tests myself on the merged branch with the IBM i credentials loaded only into the test command. CI cannot run them, because the server is built from the private `mapepire-jdbc` repository: they run in CI only once the repository has a `MAPEPIRE_REPO_TOKEN` secret, which I did not create.
+
+**Which profile the IBM i ran as.** The only profile available is of class `*SECOFR` and holds `*ALLOBJ`, `*SECADM` and `*SERVICE`. The adapter reports such an identity as unsafe, as the contract defines it, and the gate ran with a new opt-in, `allowSpecialAuthorities: true`, which adds a warning naming those authorities to every envelope. A profile with no special authorities, and IBM i releases other than 7.4, are untested. **For you:** a reading profile without special authorities would let the gate run as the design intends.
+
+**Decisions.**
+
+- *Db2 for i is level 2.* It has no `RETURNING` on `UPDATE` or `DELETE`, so `propose` cannot record a change's rows, and a writer on a `db2i` source stops with `BAD_CONFIG`. Rewriting `RETURNING` into `FINAL TABLE` was rejected because it covers only `INSERT`.
+- *On Db2 for i the guard applies in every mode, not only in `observe`.* The review showed that the bridge applies the card's guard only in `observe`, so a script in a `propose` run could have called `QSYS2.QCMDEXC` through a read. The native PostgreSQL adapter keeps the old rule, because its reads in `propose` already run in a read-only transaction.
+- *`CALL` and `SET` are session statements on Db2 for i*, because jt400's `read call` mode lets a `CALL` through, and a called program can do anything the profile may do. JDBC escape syntax (`{call ...}`) and statements that start with no word (`? = CALL ...`) are refused, because both slipped past the guard in review.
+- *Reads run with autocommit off and are rolled back after every statement.* An early probe showed that `SELECT ... FROM FINAL TABLE (INSERT ...)` gets past jt400's `read call` check, and it inserted one row into `NFSCRATCH.REGIONS` before commitment control was added; the library was reseeded. With autocommit off, Db2 refuses it.
+- *The `db2i` guard list has 146 system routines*, chosen by what they do (run CL, write the IFS, reach other servers, end jobs, change profiles), each checked to exist in `QSYS2.SYSROUTINES`. Choosing by `SQL_DATA_ACCESS` was rejected because it marks `IFS_WRITE` and `HTTP_POST` as `NO SQL`.
+- *Each client runs one statement at a time*, because pgjdbc and jt400 cancel whatever runs on the connection, and a call that passes its deadline without an answer to the cancel makes the adapter restart the server. The design note's `QSYS2.CANCEL_SQL` fallback was dropped, because it must run from another job and the reader is the only connection; `phase2.md` now says so.
+- *Result labels with no lower-case letter arrive in lower case on Db2 for i*, so `revenue.ts` reads the same keys on every engine, and `nf types` uses the same rule. The catalog keeps names as Db2 stores them. The example revenue script now groups by expressions, because Db2 for i refuses `GROUP BY 1, 2`.
+- *The conformance kit changed in three small ways* so that it runs on Db2 for i: its revenue script groups by expressions, the guard cases reuse the suite's adapter instead of starting about 150 Java servers, and it takes `allowUnsafeIdentity`.
+
+**Deferred.** Row estimates and plans on Db2 for i; unique keys in the Mapepire catalog; the writer's job in the envelope; running the Mapepire server on the IBM i itself.
+
+**Housekeeping.** The Mapepire jars the build produced are kept in the main checkout's git-ignored `.nf/mapepire`, which is where the adapter now looks by default.
+
+### Phase 3 design
+
+`docs/design/phase3.md` (PR #15) fixes the decisions for the workspace, catalog content, field notes, restricted columns and the full benchmark. A review of my first draft changed three of them before any build started:
+
+- *Restricted columns are keyed on tables, not on the column's name.* My first rule counted mentions of the column's name, and the review showed four ways around it: a star select with a filter on the column, aliasing through a subquery, a whole-row cast such as `c::text`, and a view. The rule now treats every statement that names a table holding a restricted column, any view, or a function that runs SQL text or reads a whole row as *exposed*, and in an exposed statement every result column must trace to a base column or the statement is refused with `RESTRICTED`. The guarantee is that no raw value leaves; learning about values through a filter is not prevented, and the database's column privileges remain the hard boundary. A stricter rule that also refused filters on the column was rejected because it could not be checked reliably from the statement's text. Only the native PostgreSQL adapter reports column origins in this phase.
+- *The workspace reads nothing outside itself.* DuckDB can read files and URLs, which would let a script read `.env` or the token key, so the workspace opens with external access off and its configuration locked, and `local.sql` is read-only.
+- *The kill criterion is fixed before the run*: C beats B on BEAVER only if it answers more questions correctly and an exact one-sided McNemar test gives p ≤ 0.10. Arms A, B and `nf` reuse their baseline records for questions whose gold answer did not change, so the run pays mainly for arm C.
+
+The first wave of phase 3 (field notes, restricted columns, the workspace and the check of BEAVER's gold answers) started after that note merged.
+
+### Phase 4 wave 1: the Toolbox import and named tools (PR #22), CLI commands, saved scripts, trace tags and the library (PR #21)
+
+**What changed.** `nf` reads an MCP Toolbox `tools.yaml` unchanged, named in `nf.yaml` under `toolbox:` or with `--tools-file`. Its `postgres` sources join the run's sources, and its `postgres-sql` tools become named tools that a script calls as `tools.<name>({...})`, each recorded as an evidence entry of the new kind `tool`. A parameter filled from a token claim takes its value from the run's identity, which `nf run --auth <service>=<file>` supplies and `nf` verifies with `jose` before the script starts; a missing or bad token stops the run with `AUTH_REQUIRED` (exit 5). The CLI gains `nf sources [--check]`, `nf runs [show <id>]`, saved scripts (`scripts/<name>.ts` with `@param` lines, the `args` global, `nf scripts`, `nf scripts save`, `nf run --script`), trace tags (`--sql-commenter` or `traceTags: true`) and a package entry point that exports `run`, the adapters, `runConformance` and `loadConfig`. The first two items of the phase 4 gate hold: the fixture `tools.yaml` loads unchanged, and each tool runs from a script with the claim parameter filled from a token that the test signs against a local key server. The MCP server, which the third item needs, comes next.
+
+**Decisions.**
+
+- *Where the design note and Toolbox's documentation disagreed, Toolbox won.* Defaults are written `${VAR:default}`, a generic auth service names `audience` and `authorizationServer`, `kind: group` is read as a toolset, and parameters may carry `allowedValues`, `minValue` and the other checks Toolbox lists.
+- *A check that the file declares is enforced or refused, never dropped.* `secure`, `map` and `escape` parameters, tool-level scopes and `mcpEnabled` services stop the load with `BAD_CONFIG`. The review found that a claim-filled parameter skipped its declared `allowedValues` and `maxValue`; it now passes them, and a claim that fails one stops the run with `AUTH_REQUIRED`.
+- *A claim-filled parameter may not be optional or have a default*, so that a call without a token cannot run as somebody.
+- *A named tool reuses the `sql` path in the bridge*, so it gets the guard, the budgets, the journal and the trace tags without a second executor. The review found that the catalog reads behind a template parameter ran outside the budgets; they now spend the statement and time budgets like any call.
+- *A tool's statement must be one read* (starting with `SELECT`, `WITH`, `VALUES` or `TABLE`), checked with `nf`'s lexer, because a named tool runs on the read path. The read-only session remains the real boundary.
+- *The journal key of a tool call includes the values the claims filled*, so resuming or replaying a run under another identity never serves the first identity's rows. A replay with `--auth` therefore verifies its tokens again.
+- *`nf run` reads tokens only from files*, never from the command line, where other users of the machine could see them; `NF_AUTH_<SERVICE>` is read only by the coming MCP server.
+- *Trace tags leave the evidence unchanged*, including for a statement the engine rejects, whose error position the host maps back to the untagged text. A statement that ends inside an open literal or comment is sent untagged rather than risk changing its meaning.
+- *A saved script's arguments are checked inside `run()`*, so a bad argument ends with `BAD_ARGS` in a full envelope from the CLI and from a library caller alike, and `meta` is read without the arguments, as `nf check` reads it.
+- *The package stays private.* Its `exports` map exists so that a host can import it from a checkout or a packed file; publishing to npm is yours to decide.
+
+**Merge.** The two parts conflicted only where both added options and table rows. I resolved the conflicts keeping both sides and connected `nf sources` to the Toolbox sources, which the CLI part had left as a hook, with a test. Then 443 unit tests and 144 PostgreSQL tests passed locally, and so did CI.
+
+**Deferred.** `secure`, `map` and multi-identifier template parameters; Toolbox's MCP-wide authorization; Toolbox source types other than `postgres`; `--limit` and pruning for `nf runs`. Verification against real Google tokens and a real Toolbox binary loading the fixture is untested.

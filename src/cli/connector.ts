@@ -6,6 +6,7 @@ import { registerHooks } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Adapter, AdapterError, ErrorCode, Transaction } from "../../spec/adapter.js";
+import { connectMapepire } from "../adapters/mapepire/index.js";
 import { connectPostgres } from "../adapters/postgres/index.js";
 import { DbError, SignOnError, StopError, UsageError } from "../runtime/errors.js";
 import type { SourceConfig } from "./config.js";
@@ -29,7 +30,7 @@ export const conformancePath = (configDir: string, source: string) => join(confi
  * package and version and shows that the connector reached the level its card states. A connector named by a
  * path has no version that the report could be tied to, so its level is always declared.
  */
-function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknown): "proven" | "declared" {
+export function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknown): "proven" | "declared" {
   if (!info.package || !info.version) return "declared";
   try {
     const r = JSON.parse(readFileSync(conformancePath(dir, source), "utf8")) as { connector?: { package?: unknown; version?: unknown }; declared?: unknown; reached?: unknown };
@@ -41,7 +42,9 @@ function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknow
 
 /** Connect one source of nf.yaml, whose path is configPath. */
 export function connectSource(s: SourceConfig, configPath: string): Promise<Adapter> {
-  return s.type === "module" ? connectModule(s, dirname(configPath)) : connectPostgres(s);
+  if (s.type === "module") return connectModule(s, dirname(configPath));
+  if (s.type === "mapepire") return connectMapepire({ ...s, engine: s.engine! });
+  return connectPostgres(s);
 }
 
 const isPath = (m: string) => m === "." || m === ".." || m.startsWith("./") || m.startsWith("../") || isAbsolute(m);
@@ -68,7 +71,7 @@ function resolveImport(name: string, dir: string): string {
 }
 
 /** The file a source's module names, and for a package, its name and version. */
-function locate(name: string, module: string, dir: string): ConnectorInfo {
+export function locate(name: string, module: string, dir: string): ConnectorInfo {
   const bad = (why: string) => new UsageError(`sources.${name}.module: ${why}`, "BAD_CONFIG");
   if (isPath(module)) {
     const path = resolve(dir, module);

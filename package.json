@@ -4,6 +4,16 @@
   "private": true,
   "description": "Normal Form: an agent writes one script per question; the database side answers with one evidence envelope",
   "type": "module",
+  "main": "dist/src/index.js",
+  "types": "dist/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.d.ts",
+      "import": "./dist/src/index.js"
+    },
+    "./spec/*": "./spec/*",
+    "./package.json": "./package.json"
+  },
   "license": "UNLICENSED",
   "bin": {
     "nf": "dist/src/cli/main.js"
@@ -18,17 +28,19 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run test/unit test/mapepire/client.test.ts",
+    "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts",
     "test:mapepire": "vitest run test/mapepire --no-file-parallelism",
     "test:pg": "vitest run test/pg --no-file-parallelism",
     "db:up": "podman compose up -d --wait || docker compose up -d --wait",
     "db:down": "podman compose down -v || docker compose down -v",
     "db:seed": "node examples/seed.mjs",
+    "db:seed:ibmi": "node examples/mapepire/seed-ibmi.mjs",
     "bench": "npm run build && node bench/run.mjs"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "ajv": "^8.20.0",
+    "jose": "^6.3.0",
     "pg": "^8.23.1",
     "pg-connection-string": "^2.14.1",
     "pg-cursor": "^2.22.1",
