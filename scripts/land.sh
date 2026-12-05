@@ -9,7 +9,7 @@
 # waits again. It then merges only that head commit (gh --match-head-commit), waits for main's own CI
 # run on the merge commit, and releases the lock. A green run on an older base never counts.
 #
-# Exit codes: 0 landed and main is green; 10 the rebase conflicts (the worktree is kept, resolve the
+# Exit codes: 0 landed and main is green; 14 another session took over the lock; 10 the rebase conflicts (the worktree is kept, resolve the
 # conflict there, push the branch, and run the script again); 11 main kept moving; 12 the pull request's
 # CI failed; 13 main's CI failed on the merge commit; 2 usage.
 set -euo pipefail
@@ -25,6 +25,8 @@ say() { printf '[land #%s] %s\n' "$PR" "$*" >&2; }
 state=$(gh pr view "$PR" --json state -q .state)
 [ "$state" = OPEN ] || { say "pull request is $state, not OPEN"; exit 2; }
 branch=$(gh pr view "$PR" --json headRefName -q .headRefName)
+target=$(gh pr view "$PR" --json baseRefName -q .baseRefName)
+[ "$target" = main ] || { say "pull request targets $target, not main"; exit 2; }
 
 # Wait for a CI run of the given event on the given commit, then return its conclusion.
 ci_on() {
@@ -39,23 +41,44 @@ ci_on() {
   gh run view -R "$REPO" "$run" --json conclusion -q .conclusion
 }
 
+# A fresh lock commit for every push, so the lock's age counts from when it was taken or renewed.
+lock_commit() { git commit-tree "$EMPTY_TREE" -m "landing #$PR ($branch)"; }
+
 take_lock() {
-  local c
-  c=$(git commit-tree "$EMPTY_TREE" -m "landing #$PR ($branch)")
+  local c fails=0
+  c=$(lock_commit)
   until git push -q origin "$c:refs/heads/$LOCK" --force-with-lease="refs/heads/$LOCK:" 2>/dev/null; do
     if git fetch -q origin "$LOCK" 2>/dev/null; then
+      fails=0
       local held age
       held=$(git log -1 --format=%s FETCH_HEAD)
       age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
       if [ "$age" -gt "$STALE_SECONDS" ]; then
         say "lock is ${age}s old ($held); taking it over"
-        git push -q origin "$c:refs/heads/$LOCK" --force-with-lease="refs/heads/$LOCK:$(git rev-parse FETCH_HEAD)" && return 0
+        c=$(lock_commit)
+        if git push -q origin "$c:refs/heads/$LOCK" --force-with-lease="refs/heads/$LOCK:$(git rev-parse FETCH_HEAD)"; then
+          LOCK_SHA=$c
+          return 0
+        fi
       else
         say "waiting for the lock: $held"
       fi
+    else
+      fails=$((fails + 1))
+      [ "$fails" -lt 10 ] || { say "cannot push or read $LOCK on origin; check access"; exit 2; }
     fi
     sleep 30
+    c=$(lock_commit)
   done
+  LOCK_SHA=$c
+}
+
+# Renew the lock with a fresh commit, and stop if another session took it over.
+renew_lock() {
+  local c
+  c=$(lock_commit)
+  git push -q origin "$c:refs/heads/$LOCK" --force-with-lease="refs/heads/$LOCK:$LOCK_SHA" 2>/dev/null \
+    || { LOCK_SHA=""; say "lost the lock to another session; stopping"; exit 14; }
   LOCK_SHA=$c
 }
 
@@ -70,6 +93,7 @@ cleanup() {
   if [ -z "$KEEP_WT" ]; then git worktree remove --force "$WT" 2>/dev/null || true; fi
 }
 trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
 
 take_lock
 say "holding the lock"
@@ -77,6 +101,7 @@ git fetch -q origin main "$branch"
 git worktree add -q --detach "$WT" "origin/$branch"
 
 for _ in 1 2 3; do
+  renew_lock
   git -C "$WT" fetch -q origin main
   base=$(git -C "$WT" rev-parse origin/main)
   if ! git -C "$WT" merge-base --is-ancestor "$base" HEAD; then
@@ -97,8 +122,10 @@ for _ in 1 2 3; do
     say "main moved while CI ran; going again"
     continue
   fi
+  renew_lock
   gh pr merge -R "$REPO" "$PR" --squash --match-head-commit "$head"
-  merged=$(gh pr view -R "$REPO" "$PR" --json mergeCommit -q .mergeCommit.oid)
+  merged=$(gh pr view -R "$REPO" "$PR" --json mergeCommit -q '.mergeCommit.oid // empty')
+  [ -n "$merged" ] || { say "merged, but GitHub gave no merge commit; check main's CI by hand"; exit 13; }
   say "merged as ${merged:0:7}; waiting for main's CI"
   git push -q origin --delete "$branch" 2>/dev/null || true
   result=$(ci_on "$merged" push)
