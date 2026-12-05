@@ -187,9 +187,12 @@ const NF_REFUSED = new Set(["READ_ONLY", "DENIED", "REFUSED"]);
 /**
  * nf's default budget caps a run at 100,000 rows read and a result of 1,000,000 bytes. Arms A and B have
  * neither cap, so an answer of 10,000 wide rows would fail in nf alone, and code in arm B may read any number
- * of rows across its calls. The nf arm lifts both meters; the statement and time budgets keep nf's defaults.
+ * of rows across its calls. The nf and C arms lift both meters; the statement and time budgets keep nf's defaults.
+ * The rows meter is lifted to a billion rather than to Number.MAX_SAFE_INTEGER, because a workspace load in arm C
+ * may read every row the budget has left, and the PostgreSQL adapter passes that count to the pg driver's cursor,
+ * which writes it as a 32-bit number and fails above 2^32 - 1; no benchmark answer comes near either number.
  */
-const NF_BUDGET = { rows: Number.MAX_SAFE_INTEGER, resultBytes: Number.MAX_SAFE_INTEGER };
+const NF_BUDGET = { rows: 1_000_000_000, resultBytes: Number.MAX_SAFE_INTEGER };
 const NF_STATEMENTS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply"]);
 /** The name of the run's workspace among the sources of evidence entries. */
 const WORKSPACE = "local";
