@@ -75,7 +75,7 @@ describe("nf command line", () => {
         // In a folder with no nf.yaml and no NF_CONFIG, loading a config first would report NO_CONFIG instead.
         const { exit, doc } = nf(empty, args);
         expect(exit).toBe(2);
-        expect(doc).toEqual({ ok: false, error: { code: "USAGE", message: expect.stringContaining("Commands: run, check, catalog, types") } });
+        expect(doc).toEqual({ ok: false, error: { code: "USAGE", message: expect.stringContaining("Commands: run, check, catalog, types"), next: expect.any(String), see: "nf guide USAGE" } });
       });
     }
   });
