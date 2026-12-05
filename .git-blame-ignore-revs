@@ -1,0 +1,4 @@
+# Biome reformat of src/, scripts/, packages/adapter-kit/src and test/ (PR #63).
+# It also holds that PR's small lint fixes, because the PR landed as one squash commit.
+# Use with: git config blame.ignoreRevsFile .git-blame-ignore-revs
+194f16fbd49ab4dc14fe17123507dfaa98321696
