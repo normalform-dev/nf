@@ -1,0 +1,22 @@
+# The MCP Toolbox file of task F8, in Toolbox's flat format. Its source is the shop copy that the harness makes with
+# scripts/test-db.mjs; the harness sets NF_EVAL_SHOP_DB to that copy's name, and NF_PGHOST and NF_PGPORT when they
+# are set. The task's nf.yaml names only this file, so its source is the project's default source.
+kind: source
+name: shop
+type: postgres
+host: ${NF_PGHOST:127.0.0.1}
+port: ${NF_PGPORT:54329}
+database: ${NF_EVAL_SHOP_DB:nf_eval_shop}
+user: nf_reader
+password: ${NF_READER_PASSWORD:nf-reader-dev}
+---
+kind: tool
+name: sku-units
+type: postgres-sql
+source: shop
+description: Units sold of one SKU, summed over every order line.
+parameters:
+  - name: sku
+    type: string
+    description: The SKU, such as SKU-0042.
+statement: SELECT sku, SUM(quantity) AS units FROM order_lines WHERE sku = $1 GROUP BY sku

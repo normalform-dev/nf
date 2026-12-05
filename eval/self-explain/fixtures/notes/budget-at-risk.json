@@ -1,0 +1,8 @@
+{
+  "about": "The field note of task F2. The harness proposes it through the nf under test, with the evidence statement below, and accepts it as eval-fixture before the agent starts, so the note's id and columns digest are the ones that build computes. Nothing else in the project says what at risk means.",
+  "source": "student_club",
+  "table": "budget",
+  "column": "remaining",
+  "text": "The treasurer flags a budget line as at risk when its remaining amount is less than 10% of its amount (remaining < 0.1 * amount). An event is at risk when any of its budget lines is at risk.",
+  "evidence": "SELECT budget_id, amount, remaining FROM budget LIMIT 5"
+}
