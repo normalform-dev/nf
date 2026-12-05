@@ -32,7 +32,7 @@ export const ARMS = ["cold", "skill", "mcp", "pasted"];
 export const SYSTEM_COLD = "You can run the nf command in this folder. Answer the question.";
 /** The mcp arm's system prompt, before the server's own instructions, which a real MCP client passes to its model. */
 export const SYSTEM_MCP = "You can use the tools of the nf MCP server. Answer the question.";
-export const MODEL = "claude-sonnet-5-5";
+export const MODEL = "claude-haiku-5-5";
 export const EFFORT = "medium";
 /** Model turns per transcript: five more than the benchmark's 20, because finding the surface costs turns. */
 export const MAX_TURNS = 25;

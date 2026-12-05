@@ -6,7 +6,7 @@ The harness never changes `nf`, and it imports the benchmark's libraries in `ben
 
 ## The four arms
 
-Every arm uses `claude-sonnet-5-5` at effort `medium`, and each transcript may take at most 25 turns.
+Every arm uses `claude-haiku-5-5` at effort `medium`, because Adam asked that every evaluation that needs a model use Haiku, and each transcript may take at most 25 turns. The pasted arm therefore runs arm C's prompt on Haiku too, so its numbers are not comparable with the full benchmark's, which ran on Sonnet.
 
 | Arm | What the agent has |
 |---|---|
@@ -125,7 +125,7 @@ node eval/self-explain/run.mjs --max-spend 50
 | `--resume` | Run only the transcripts that today's results file lacks or that stopped on an API or harness error | off |
 | `--concurrency` | How many transcripts run at once | 4 |
 | `--shop-db` | The name of the shop copy; the writable copy adds `_w`, and F4's archive copy adds `_a` | `nf_eval_shop` |
-| `--model`, `--effort`, `--max-turns` | The model, its effort and the turn limit of each transcript | `claude-sonnet-5-5`, `medium`, 25 |
+| `--model`, `--effort`, `--max-turns` | The model, its effort and the turn limit of each transcript | `claude-haiku-5-5`, `medium`, 25 |
 
 The harness writes every transcript to `eval/results/self-explain-<date>.json` as soon as it ends, so a run that stops can go on with `--resume`. A later run on the same day merges its transcripts into the same file, keyed by arm, variant, task and trial, and it refuses to do so when its model, effort, turn limit, seed or trials differ from the file's. The file keeps a running total of the spend in `spent_usd`, which a transcript that failed after its conversation still adds to, and every run on the same day counts it against `--max-spend`, so continuing a stopped run with `--resume` cannot spend the cap a second time. To go past the cap on purpose, pass a higher `--max-spend`.
 

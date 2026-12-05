@@ -630,7 +630,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     const { file, doc } = await main(["--arms", "cold", "--tasks", "q1", ...stubArgs], deps(client));
     expect(client.requests[0].system[0].text).toBe(SYSTEM_COLD);
     expect(client.requests[0].tools.map((x: { name: string }) => x.name)).toEqual(["nf"]);
-    expect(client.requests[0].model).toBe("claude-sonnet-5-5");
+    expect(client.requests[0].model).toBe("claude-haiku-5-5");
     expect(client.requests[0].output_config).toEqual({ effort: "medium" });
     expect(client.requests[0].messages[0].content).toMatch(/How many\?[\s\S]*the answer table/);
     const [x] = doc.transcripts;
