@@ -188,3 +188,24 @@ These rules hold throughout: the repositories stay private, nothing is published
 - *The kill criterion is fixed before the run*: C beats B on BEAVER only if it answers more questions correctly and an exact one-sided McNemar test gives p ≤ 0.10. Arms A, B and `nf` reuse their baseline records for questions whose gold answer did not change, so the run pays mainly for arm C.
 
 The first wave of phase 3 (field notes, restricted columns, the workspace and the check of BEAVER's gold answers) started after that note merged.
+
+### Phase 4 wave 1: the Toolbox import and named tools (PR #22), CLI commands, saved scripts, trace tags and the library (PR #21)
+
+**What changed.** `nf` reads an MCP Toolbox `tools.yaml` unchanged, named in `nf.yaml` under `toolbox:` or with `--tools-file`. Its `postgres` sources join the run's sources, and its `postgres-sql` tools become named tools that a script calls as `tools.<name>({...})`, each recorded as an evidence entry of the new kind `tool`. A parameter filled from a token claim takes its value from the run's identity, which `nf run --auth <service>=<file>` supplies and `nf` verifies with `jose` before the script starts; a missing or bad token stops the run with `AUTH_REQUIRED` (exit 5). The CLI gains `nf sources [--check]`, `nf runs [show <id>]`, saved scripts (`scripts/<name>.ts` with `@param` lines, the `args` global, `nf scripts`, `nf scripts save`, `nf run --script`), trace tags (`--sql-commenter` or `traceTags: true`) and a package entry point that exports `run`, the adapters, `runConformance` and `loadConfig`. The first two items of the phase 4 gate hold: the fixture `tools.yaml` loads unchanged, and each tool runs from a script with the claim parameter filled from a token that the test signs against a local key server. The MCP server, which the third item needs, comes next.
+
+**Decisions.**
+
+- *Where the design note and Toolbox's documentation disagreed, Toolbox won.* Defaults are written `${VAR:default}`, a generic auth service names `audience` and `authorizationServer`, `kind: group` is read as a toolset, and parameters may carry `allowedValues`, `minValue` and the other checks Toolbox lists.
+- *A check that the file declares is enforced or refused, never dropped.* `secure`, `map` and `escape` parameters, tool-level scopes and `mcpEnabled` services stop the load with `BAD_CONFIG`. The review found that a claim-filled parameter skipped its declared `allowedValues` and `maxValue`; it now passes them, and a claim that fails one stops the run with `AUTH_REQUIRED`.
+- *A claim-filled parameter may not be optional or have a default*, so that a call without a token cannot run as somebody.
+- *A named tool reuses the `sql` path in the bridge*, so it gets the guard, the budgets, the journal and the trace tags without a second executor. The review found that the catalog reads behind a template parameter ran outside the budgets; they now spend the statement and time budgets like any call.
+- *A tool's statement must be one read* (starting with `SELECT`, `WITH`, `VALUES` or `TABLE`), checked with `nf`'s lexer, because a named tool runs on the read path. The read-only session remains the real boundary.
+- *The journal key of a tool call includes the values the claims filled*, so resuming or replaying a run under another identity never serves the first identity's rows. A replay with `--auth` therefore verifies its tokens again.
+- *`nf run` reads tokens only from files*, never from the command line, where other users of the machine could see them; `NF_AUTH_<SERVICE>` is read only by the coming MCP server.
+- *Trace tags leave the evidence unchanged*, including for a statement the engine rejects, whose error position the host maps back to the untagged text. A statement that ends inside an open literal or comment is sent untagged rather than risk changing its meaning.
+- *A saved script's arguments are checked inside `run()`*, so a bad argument ends with `BAD_ARGS` in a full envelope from the CLI and from a library caller alike, and `meta` is read without the arguments, as `nf check` reads it.
+- *The package stays private.* Its `exports` map exists so that a host can import it from a checkout or a packed file; publishing to npm is yours to decide.
+
+**Merge.** The two parts conflicted only where both added options and table rows. I resolved the conflicts keeping both sides and connected `nf sources` to the Toolbox sources, which the CLI part had left as a hook, with a test. Then 443 unit tests and 144 PostgreSQL tests passed locally, and so did CI.
+
+**Deferred.** `secure`, `map` and multi-identifier template parameters; Toolbox's MCP-wide authorization; Toolbox source types other than `postgres`; `--limit` and pruning for `nf runs`. Verification against real Google tokens and a real Toolbox binary loading the fixture is untested.
