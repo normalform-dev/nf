@@ -74,7 +74,7 @@ The server reads the saved scripts and named tools when it starts, so restart th
 
 The server sends MCP instructions, which most clients give their model before the first call. In at most 2,000 characters they say to call `guide` first and never rely on a remembered API, to write one script per question and call `run`, to read `warnings` for a result cut at its row limit, to follow `error.next` but never work around a refusal or raise a budget to get past a limit, never to apply a change but to stop after `propose` and give the person the change's token, affected rows and sample, and to report the answer with the run id. A client that cannot install a skill, such as Claude Desktop, gets the skill's rules this way.
 
-The `run` tool's description holds the skeleton of a script and one line for each global, generated from `spec/script.d.ts`, so it never lists fewer globals than a script has. When the server refuses a call before any run starts, such as `apply` or an unknown source, the tool result is marked as an error and its text is JSON of the shape `{ "error": { "code", "message", "next", "see" } }`, where `next` says what to do and `see` names the `guide` topic that explains the code.
+The `run` tool's description holds the skeleton of a script and one line for each global, generated from `spec/script.d.ts`, so it never lists fewer globals than a script has. When the server refuses a call before any run starts, such as `apply`, an unknown source, an argument of the wrong type or an unknown tool, the tool result is marked as an error and its text is JSON of the shape `{ "error": { "code", "message", "next", "see" } }`, where `next` says what to do and `see` names the `guide` topic that explains the code.
 
 ## Tools that act for a signed-in user
 

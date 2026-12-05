@@ -165,13 +165,22 @@ export default async function (args) { return { n: (await sql\`SELECT id FROM re
       [{ script: SCRIPT, mode: "replay" }, /mode replay: use observe or propose/],
       [{ script: "  " }, /the script is empty/],
       [{ script: SCRIPT, source: "nope" }, /there is no source nope. Sources: shop/],
-      [{}, /Input validation error[\s\S]*script/],
-      [{ script: 42 }, /Input validation error/],
+      [{}, /run: script: .*expected string, received undefined/],
+      [{ script: 42 }, /run: script: .*expected string, received number/],
     ] as const) {
       const r = await call(c, "run", args);
       expect(r.isError, JSON.stringify(args)).toBe(true);
       expect(r.content[0]!.text).toMatch(pattern);
     }
+    // Arguments that fail a tool's input schema are refused by nf, not as the SDK's plain text, with next and see.
+    for (const [name, args, path] of [["run", {}, "script"], ["run", { script: 42 }, "script"], ["search", {}, "text"], ["describe", { tables: "orders" }, "tables"]] as const) {
+      const error = json(await call(c, name, args)).error;
+      expect(error, `${name} ${JSON.stringify(args)}`).toMatchObject({ code: "BAD_ARGS", next: expect.stringContaining(name), see: "nf guide BAD_ARGS" });
+      expect(error.message).toMatch(new RegExp(`^${name}: ${path}: `));
+    }
+    const unknown = await call(c, "nosuchtool", {});
+    expect(unknown.isError).toBe(true);
+    expect(json(unknown).error).toMatchObject({ code: "USAGE", message: "there is no tool nosuchtool. Tools: search, describe, run, guide", next: expect.stringContaining("search, describe, run, guide"), see: "nf guide USAGE" });
     expect(json(await call(c, "run", { script: "  " })).error).toMatchObject({ code: "BAD_ARGS", next: expect.any(String), see: "nf guide BAD_ARGS" });
     expect(json(await call(c, "run", { script: SCRIPT, source: "nope" })).error).toMatchObject({ code: "NO_SOURCE", next: "Pick one of these sources: shop.", see: "nf guide NO_SOURCE" });
     expect(listRuns(runsDir)).toEqual([]);
@@ -370,7 +379,7 @@ describe("saved scripts as tools", () => {
     expect(typeof json(r).result).toBe("number");
     const bad = await call(c, "region-customers", { region: 1 });
     expect(bad.isError).toBe(true);
-    expect(bad.content[0]!.text).toMatch(/Input validation error/);
+    expect(json(bad).error).toMatchObject({ code: "BAD_ARGS", message: expect.stringMatching(/^region-customers: region: .*expected string/), next: expect.any(String), see: "nf guide BAD_ARGS" });
     expect(listRuns(runsDir)).toHaveLength(1);
   });
 

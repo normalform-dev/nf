@@ -3,7 +3,8 @@
 // the guard, the budgets, the journal and a run folder like any nf run, and nf runs lists it. The server never
 // applies a change: run offers observe and propose only, because applying needs a person's approval on the CLI.
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { CallToolRequestSchema, type CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import * as z from "zod";
 import type { Adapter, CatalogColumn, CatalogKey, CatalogTable } from "../../spec/adapter.js";
 import { guideText, type GuideInput, SKELETON } from "../cli/guide.js";
@@ -214,8 +215,14 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   }
 
   const server = new McpServer({ name: "nf", version: o.version ?? "0.1.0" }, { instructions: INSTRUCTIONS });
+  /** Each tool's input schema and handler, by name, for the call handler at the end, which checks the arguments itself. */
+  const callable = new Map<string, { schema: z.ZodType; handle: (args: unknown, extra: unknown) => CallToolResult | Promise<CallToolResult> }>();
+  const register = <S extends z.ZodRawShape | z.ZodType>(name: string, config: { description: string; inputSchema: S }, handle: ToolCallback<S>) => {
+    server.registerTool(name, config, handle);
+    callable.set(name, { schema: config.inputSchema instanceof z.ZodType ? config.inputSchema : z.object(config.inputSchema as z.ZodRawShape), handle: handle as never });
+  };
 
-  server.registerTool(
+  register(
     "search",
     {
       description: `Find the tables and columns whose names hold the text, in the default schema of every source, the accepted field notes whose text holds it, and the named tools and saved scripts whose name or description holds it. The text is matched whole and in any case, so give one word or part of a name, such as region. It returns at most ${SEARCH_LIMIT} tables, columns and notes, tables first. Each saved script or named tool it finds is also a tool of this server that you can call by its name.`,
@@ -235,7 +242,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     },
   );
 
-  server.registerTool(
+  register(
     "describe",
     {
       description: "Without a statement: the TypeScript row type of each table in a source's default schema (or of the tables named), as nf types writes it, with each table's keys and accepted field notes, and each column's native type, whether it may be null and whether it is restricted. With a statement: the columns it would return, from the engine's own parser, without running it.",
@@ -274,7 +281,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     },
   );
 
-  server.registerTool(
+  register(
     "run",
     {
       description: runDescription(),
@@ -318,7 +325,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     scripts: scripts.map((s) => ({ name: s.name, description: s.description, params: s.params })),
     mcp: true,
   });
-  server.registerTool(
+  register(
     "guide",
     {
       description:
@@ -333,7 +340,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
 
   for (const t of tools) {
     const auth = t.authRequired.length ? ` It acts for the token of ${t.authRequired.join(" or ")}, which the server was started with.` : "";
-    server.registerTool(
+    register(
       t.name,
       { description: `${sentence(t.description)}${auth} A named tool of source ${t.source}; returns the run's envelope, whose result is the rows.`, inputSchema: inputSchemaOf(t.parameters, `the named tool ${t.name}`, warn) },
       async (values: unknown) => refusing(async () => {
@@ -350,7 +357,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   }
 
   for (const s of scripts) {
-    server.registerTool(
+    register(
       s.name,
       { description: `${sentence(s.description)} A saved script; runs in observe mode and returns the run's envelope.`, inputSchema: inputSchemaOf(s.inputSchema, `the saved script ${s.name}`, warn) },
       async (values: unknown) => refusing(async () => {
@@ -359,5 +366,24 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
       }),
     );
   }
+  // The SDK answers a call to an unknown tool, or one whose arguments fail the tool's input schema, with plain text.
+  // nf answers both as refuse() does, so that they carry next and see as every other refusal does, and gives a call
+  // that passes to the tool's handler with the parsed arguments, as the SDK would. This replaces the SDK's handler,
+  // so it is set after the last tool.
+  server.server.setRequestHandler(CallToolRequestSchema, async ({ params }, extra) => {
+    const tool = callable.get(params.name);
+    const list = [...callable.keys()].join(", ");
+    if (!tool) return refuse("USAGE", `there is no tool ${params.name}. Tools: ${list}`, `Call one of these tools: ${list}. The guide tool explains each one.`);
+    const parsed = await tool.schema.safeParseAsync(params.arguments ?? {});
+    if (!parsed.success) {
+      const why = parsed.error.issues.map((i) => `${i.path.length ? i.path.join(".") : "the arguments"}: ${i.message}`).join("; ");
+      return refuse("BAD_ARGS", `${params.name}: ${why}`, `Call ${params.name} with the arguments its input schema lists, of the types it gives.`);
+    }
+    try {
+      return await tool.handle(parsed.data, extra);
+    } catch (e) {
+      return refuse("INTERNAL", (e as Error)?.message ?? String(e));
+    }
+  });
   return server;
 }
