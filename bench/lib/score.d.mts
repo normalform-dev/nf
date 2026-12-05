@@ -7,4 +7,5 @@ export declare function score(
   predicted: readonly (readonly unknown[])[],
   gold: readonly (readonly unknown[])[],
   goldSql: string,
+  options?: { orderDetermined?: boolean },
 ): { correct: boolean; correctSet: boolean; ordered: boolean };
