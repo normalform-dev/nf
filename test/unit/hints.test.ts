@@ -147,9 +147,10 @@ describe("messages and script API comments that name apply", () => {
     expect(ordersApply("this run is in observe mode: apply needs a run started in apply mode with the change's token approved")).toBe(false);
   });
 
-  it("are at no stop() or StopError raise site in src", () => {
-    const messages = siteAdvice({ stop: 1, StopError: 1 });
+  it("are at no raise site in src, the MCP server's refusals included", () => {
+    const messages = siteAdvice({ stop: 1, refuse: 1, StopError: 1, UsageError: 0, SignOnError: 1 });
     expect(messages.some((m) => /was not proposed in this run/.test(m.next))).toBe(true);
+    expect(messages.some((m) => /^run: this server never applies a change/.test(m.next))).toBe(true);
     expect(messages.filter((m) => ordersApply(m.next))).toEqual([]);
   });
 

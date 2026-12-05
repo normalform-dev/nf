@@ -144,11 +144,11 @@ export default async function (args) { return { n: (await sql\`SELECT id FROM re
     expect(json(r)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/boom/) } });
   });
 
-  it("refuses apply and tells the caller to apply from the CLI, before any run", async () => {
+  it("refuses apply and says that a person applies the change from the CLI, before any run", async () => {
     const c = await connect(base({ maxMode: "propose" }));
     const r = await call(c, "run", { script: SCRIPT, mode: "apply" });
     expect(r).toMatchObject({ isError: true });
-    expect(r.content[0]!.text).toMatch(/never applies a change\. Apply it from the CLI with nf run --mode apply --approve <token>/);
+    expect(r.content[0]!.text).toMatch(/never applies a change; a person applies it from the CLI with nf run --mode apply --approve <token>/);
     // The refusal is JSON with the code, the next step and the guide topic, as an envelope's error is.
     expect(json(r)).toEqual({ error: { code: "REFUSED", message: expect.stringMatching(/never applies a change/), next: expect.stringMatching(/^Stop and give the person/), see: "nf guide REFUSED" } });
     expect(listRuns(runsDir)).toEqual([]);
@@ -394,6 +394,20 @@ describe("saved scripts as tools", () => {
     const r = await call(c, "region-customers", { region: "Central" });
     expect(r.isError).toBe(true);
     expect(json(r)).toEqual({ error: { code: "USAGE", message: expect.stringMatching(/^no saved script region-customers/), next: expect.any(String), see: "nf guide USAGE" } });
+  });
+
+  it("refuses a call whose handler fails with an error that is not nf's own as INTERNAL, with advice that asks for no run id", async () => {
+    const configPath = project({ "region-customers": SAVED });
+    const c = await connect(base({ configPath }));
+    // The file becomes a folder, so reading it fails with Node's EISDIR before any run starts.
+    const file = join(configPath, "..", "scripts", "region-customers.ts");
+    rmSync(file);
+    mkdirSync(file);
+    const r = await call(c, "region-customers", { region: "Central" });
+    expect(r.isError).toBe(true);
+    expect(json(r)).toEqual({ error: { code: "INTERNAL", message: expect.stringMatching(/EISDIR/), next: expect.stringMatching(/the tool region-customers and the message/), see: "nf guide INTERNAL" } });
+    expect(json(r).error.next).not.toMatch(/run id/);
+    expect(listRuns(runsDir)).toEqual([]);
   });
 });
 

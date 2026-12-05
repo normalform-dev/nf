@@ -295,7 +295,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     async ({ script, args, mode, source }) => {
       const m = mode ?? "observe";
       if (m === "apply")
-        return refuse("REFUSED", "run: this server never applies a change. Apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token that a propose run gave", "Stop and give the person the change's token, its affected rows and its sample from the propose run; only the person applies it.");
+        return refuse("REFUSED", "run: this server never applies a change; a person applies it from the CLI with nf run --mode apply --approve <token>, after approving the token that a propose run gave", "Stop and give the person the change's token, its affected rows and its sample from the propose run; only the person applies it.");
       if (m !== "observe" && m !== "propose") return refuse("BAD_ARGS", `run: mode ${m}: use observe or propose`);
       if (m === "propose" && maxMode === "observe")
         return refuse("REFUSED", "run: this server was started for observe mode only; start it with nf mcp --mode propose to propose changes", "Stop and tell the person that proposing a change needs the server started with nf mcp --mode propose.");
@@ -382,7 +382,9 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     try {
       return await tool.handle(parsed.data, extra);
     } catch (e) {
-      return refuse("INTERNAL", (e as Error)?.message ?? String(e));
+      // A fault inside the handler, such as a saved script that can no longer be read, may come before any run
+      // starts, so its advice names the tool rather than INTERNAL's default, which asks for a run id.
+      return refuse("INTERNAL", (e as Error)?.message ?? String(e), `This is a fault in nf, not in the call, so stop and tell the person the tool ${params.name} and the message.`);
     }
   });
   return server;

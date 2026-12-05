@@ -115,7 +115,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "scripts",
     usage: "nf scripts",
     summary:
-      "Lists the [saved scripts](#saved-scripts) in `scripts/` beside `nf.yaml`, each with its description, parameters and the JSON Schema of its arguments. A script that cannot be read is listed with its `error` instead of stopping the list",
+      "Lists the [saved scripts](#saved-scripts) in `scripts/` beside `nf.yaml`, each with its description, parameters and the JSON Schema of its arguments. A script that cannot be read is listed with its `error`, which holds `code`, `message`, `next` and `see`, instead of stopping the list. A failure that is not one of nf's own errors, such as a file that cannot be opened, has the code `INTERNAL`",
     prints: '`{"dir": <path>, "scripts": [{name, path, description, params, inputSchema}, ...]}`',
     example: "nf scripts",
   },

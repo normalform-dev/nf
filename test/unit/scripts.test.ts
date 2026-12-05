@@ -110,6 +110,21 @@ describe("saved scripts", () => {
     rmSync(join(scripts, "not a name.ts"));
   });
 
+  it("are listed, when one cannot be read, with an error that carries next and see and a code from the reference", async () => {
+    writeFileSync(join(scripts, "syntax.ts"), "export const meta = { name: 'b', description: 'b' ;\n");
+    // A folder named like a script cannot be read, as an unreadable file cannot, and fails with Node's EISDIR.
+    mkdirSync(join(scripts, "folder.ts"));
+    const list = await listSavedScripts(config);
+    rmSync(join(scripts, "syntax.ts"));
+    rmSync(join(scripts, "folder.ts"), { recursive: true });
+    const syntax = list.find((s) => s.name === "syntax");
+    expect(syntax).toMatchObject({ error: { code: "SCRIPT_SYNTAX", message: expect.any(String), next: expect.any(String), see: "nf guide SCRIPT_SYNTAX" } });
+    const folder = list.find((s) => s.name === "folder");
+    expect(folder).toMatchObject({ error: { code: "INTERNAL", message: expect.stringMatching(/EISDIR/), see: "nf guide INTERNAL" } });
+    expect(folder && "error" in folder && folder.error.next).toMatch(/its path and the message/);
+    expect(folder && "error" in folder && folder.error.next).not.toMatch(/run id/);
+  });
+
   it("run with their args checked against the @param lines, which end the run with BAD_ARGS in its envelope", async () => {
     const good = await runSavedScript(config, "orders", { sources, runsDir: null, args: { region: "East", limit: 5 } });
     expect(good.envelope).toMatchObject({ ok: true, result: { region: "East", since: null, limit: 5 }, script: { name: "orders-of-region" } });
