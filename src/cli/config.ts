@@ -37,6 +37,8 @@ export interface Config {
   /** Where run folders are kept, relative to the config file. */
   runsDir?: string;
   budget?: Record<string, number>;
+  /** Add a trace comment to each statement a run sends, as --sql-commenter does. */
+  traceTags?: boolean;
 }
 
 const ENV = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
@@ -111,11 +113,14 @@ export function loadConfig(explicit?: string): Config {
       if (problem) throw new UsageError(`${path}: budget.${problem}`, "BAD_CONFIG");
     }
   }
+  const traceTags = (doc as { traceTags?: unknown }).traceTags;
+  if (traceTags !== undefined && typeof traceTags !== "boolean") throw new UsageError(`${path}: traceTags: use true or false`, "BAD_CONFIG");
   return {
     path,
     sources,
     ...(raw.runsDir ? { runsDir: resolve(dirname(path), raw.runsDir) } : {}),
     ...(raw.budget ? { budget: raw.budget } : {}),
+    ...(traceTags ? { traceTags } : {}),
   };
 }
 

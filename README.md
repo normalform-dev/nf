@@ -243,6 +243,10 @@ To read Db2 for i on an IBM i, use a source of `type: mapepire` with `engine: db
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
 - [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example, and how `nf adapter test` checks that a connector reaches the level its card states.
+- To keep a script that answered a question well, save it with `nf scripts save <name> --from-run <run id>`, which you can find with `nf runs`, and run it again later with `nf run --script <name> --args '{...}'`. The reference's [Saved scripts](docs/reference.md#saved-scripts) section describes the file and its `@param` lines.
+- `nf sources --check` signs on to every source in `nf.yaml` and tells you whether a run would accept its identity, before any script runs.
+- `nf run --sql-commenter` tags each statement with its run id and evidence ref, so that a database administrator can find a run's statements in the server's views and logs. See [Trace tags](docs/reference.md#trace-tags).
+- To run scripts from your own program instead of the command line, import the package, as [Use nf as a library](docs/reference.md#use-nf-as-a-library) shows.
 - [docs/ROADMAP.md](docs/ROADMAP.md) describes the phases after this one.
 
 ## Development
