@@ -189,8 +189,24 @@ async function runTask({ q, a }) {
     try {
       g = await gold(q);
     } catch (e) {
-      // The tokens are spent whatever the scorer does, so the record keeps their cost.
-      return { id: q.id, dataset: q.dataset, arm: a, stop: "harness_error", detail: `the gold query failed: ${e?.message ?? e}`, correct: false, correct_set: false, turns: out.turns, tokens, cost_usd: usd };
+      // The tokens are spent whatever the scorer does, so the record keeps their cost. It also keeps the
+      // arm's counters, because summarize() takes the means of every record that has tokens.
+      return {
+        id: q.id,
+        dataset: q.dataset,
+        arm: a,
+        stop: "harness_error",
+        detail: `the gold query failed: ${e?.message ?? e}`,
+        correct: false,
+        correct_set: false,
+        turns: out.turns,
+        tokens,
+        statements: arm.stats.statements,
+        refused: arm.stats.refused,
+        errors: arm.stats.errors,
+        tool_calls: arm.stats.toolCalls,
+        cost_usd: usd,
+      };
     }
     const s = out.answer ? score(out.answer, g, q.gold) : { correct: false, correctSet: false, ordered: null };
     return {
@@ -222,15 +238,20 @@ async function runTask({ q, a }) {
 
 let next = 0;
 let stoppedBySpend = false;
+// The questions with at least one arm run or started. The spend limit stops only before a question that is
+// not among them, so that every question in the results has all its arms.
+const started = new Set(records.map((r) => r.id));
 async function worker() {
   while (next < tasks.length) {
-    // Checked before each run starts, so the runs already in flight can take the total a little past it.
-    if (spent >= maxSpend) {
+    // Checked before each run starts, so the runs already in flight, and the other arms of a question
+    // already started, can take the total a little past it.
+    if (spent >= maxSpend && !started.has(tasks[next].q.id)) {
       if (!stoppedBySpend) say(`stopping: $${spent.toFixed(2)} spent reaches --max-spend ${maxSpend}`);
       stoppedBySpend = true;
       return;
     }
     const t = tasks[next++];
+    started.add(t.q.id);
     let r;
     try {
       r = await runTask(t);
