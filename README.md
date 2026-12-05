@@ -24,7 +24,7 @@ sequenceDiagram
 Four terms recur in this README:
 
 - **Run mode.** The person or program that starts a run chooses `observe` (read only, the default), `propose` (try a write and roll it back) or `apply` (commit a change whose token was approved). The script cannot change it.
-- **Envelope.** The JSON document a run prints. It holds the result or the error, each statement with its row count, the sources and the identities the run signed on as, and how much of each budget the run spent.
+- **Envelope.** The JSON document a run prints. It holds the result or the error, each statement with its row count, the sources and the identities the run signed on as, and how much of each budget the run spent. Every error in it says in `next` what to do about it and names in `see` the `nf guide` command that explains its code, and its warnings name any result that was cut at the default limit of 1000 rows.
 - **Budgets.** Limits on statements, rows, seconds, estimated rows, the size of the result and the bytes saved to files. A run that reaches one stops.
 - **Source.** A database the script may use, defined in `nf.yaml`.
 
@@ -233,7 +233,7 @@ sources:
     ssl: true
 ```
 
-Save it at the top of your project and commit it. `nf` finds it from any subfolder of the repository, and `--config` names another file. Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a reading role that can write, and [docs/security.md](docs/security.md) explains why.
+Save it at the top of your project and commit it. `nf` finds it from any subfolder of the repository, and `--config` names another file. `nf mcp` is the exception: register it with `--config` and the file's absolute path, as [docs/mcp.md](docs/mcp.md) shows. Replace `db.example.com`, `sales` and the role name with your own. Leave out `writer` to keep the source read-only. `nf` refuses to sign on as a superuser or as a reading role that can write, and [docs/security.md](docs/security.md) explains why.
 
 If an agent may join or group on a column but should never see its values, such as an email address, list it under the source as `restricted: [public.customers.email]`. The script then gets keyed tokens in place of its values, and `nf` refuses with `RESTRICTED` a statement that would return the column inside an expression. The [reference](docs/reference.md#restricted-columns) explains the rule, and [docs/security.md](docs/security.md#restricted-columns) says what it does not prevent: a script written to extract the values can rebuild them through filters and joins on the column, so only the database's column privileges keep them from a script you do not trust.
 

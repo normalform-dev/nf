@@ -1,0 +1,363 @@
+// Errors that say what to do next: every code has a documented meaning, owner and next step; the envelope's errors
+// carry next and see, while the journal and the sandbox never get them; a run that can be resumed says so; a result
+// cut at the default limit is named in a warning; and a misspelled member or global lists what exists.
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { parse } from "yaml";
+import { findConfig } from "../../src/cli/config.js";
+import { CODES, UsageError } from "../../src/runtime/errors.js";
+import { CODE_DOCS, hintOf, MORE_BUDGET, type Owner, SCRIPT_GLOBALS } from "../../src/runtime/hints.js";
+import { run } from "../../src/runtime/run.js";
+import { fakeAdapter, opts } from "./fake.js";
+
+const tmp = mkdtempSync(join(tmpdir(), "nf-hints-"));
+const runsDir = () => join(tmp, "runs" + Math.random().toString(16).slice(2));
+
+const OWNERS: Record<Owner, string[]> = {
+  script: [
+    "UNKNOWN_COLUMN", "UNKNOWN_TABLE", "SYNTAX", "TYPE", "TIMEOUT", "OTHER", "REFUSED", "READ_ONLY", "RESTRICTED", "BUDGET_EXCEEDED",
+    "ESTIMATE_EXCEEDED", "TIME_EXCEEDED", "REPLAY_MISS", "SCRIPT_ERROR", "SCRIPT_UNKNOWN_COLUMN", "SCRIPT_CPU_LIMIT", "SCRIPT_MEMORY_LIMIT",
+    "SCRIPT_STACK_LIMIT", "SCRIPT_BAD_STATEMENT", "BAD_ARTIFACT_NAME", "RESULT_INVALID", "USAGE", "BAD_SCRIPT", "SCRIPT_SYNTAX", "BAD_META",
+    "BAD_ARGS", "TOO_MANY_SOURCES", "NO_SOURCE", "BAD_RUN_ID", "NO_SUCH_RUN",
+  ],
+  operator: ["SIGN_ON_FAILED", "IDENTITY_UNSAFE", "IDENTITY_MAY_WRITE", "DENIED", "BAD_CONFIG", "NO_CONFIG", "ADAPTER_CONTRACT", "NOT_SEEDED", "AUTH_REQUIRED"],
+  approval: ["APPROVAL_REQUIRED", "CHANGE_DRIFTED"],
+  nf: ["INTERNAL"],
+};
+
+describe("CODE_DOCS", () => {
+  it("documents every code, with exactly one owner", () => {
+    const docs = CODE_DOCS as Record<string, { meaning: string; owner: Owner; next: string }>;
+    expect(Object.keys(docs).sort()).toEqual(Object.keys(CODES).sort());
+    for (const [code, doc] of Object.entries(docs)) {
+      expect(doc.meaning, code).toMatch(/\S.*\.$/);
+      expect(doc.next, code).toMatch(/\S.*\.$/);
+      expect(OWNERS[doc.owner], code).toContain(code);
+    }
+    expect(Object.values(OWNERS).flat().sort()).toEqual(Object.keys(CODES).sort());
+  });
+
+  it("tells the agent to stop for every operator and approval code", () => {
+    for (const code of [...OWNERS.operator, ...OWNERS.approval]) expect(CODE_DOCS[code as keyof typeof CODE_DOCS].next, code).toMatch(/^Stop and tell the person what the message says/);
+  });
+
+  it("names the legitimate path for READ_ONLY and RESTRICTED and forbids the workaround", () => {
+    expect(CODE_DOCS.READ_ONLY.next).toMatch(/propose\(\).*--mode propose/);
+    expect(CODE_DOCS.READ_ONLY.next).toMatch(/Never rewrite the statement/);
+    expect(CODE_DOCS.RESTRICTED.next).toMatch(/tokens/);
+    expect(CODE_DOCS.RESTRICTED.next).toMatch(/local\.table/);
+    expect(CODE_DOCS.RESTRICTED.next).toMatch(/Never filter on the restricted column/);
+  });
+});
+
+describe("hintOf", () => {
+  it("gives the table's next, or the raise site's own", () => {
+    expect(hintOf("SYNTAX")).toEqual({ next: CODE_DOCS.SYNTAX.next, see: "nf guide SYNTAX" });
+    expect(hintOf("REFUSED", "Do this instead.")).toEqual({ next: "Do this instead.", see: "nf guide REFUSED" });
+  });
+  it("gives an unknown code INTERNAL's entry", () => {
+    expect(hintOf("NO_SUCH_CODE")).toEqual({ next: CODE_DOCS.INTERNAL.next, see: "nf guide NO_SUCH_CODE" });
+    expect(hintOf("constructor").next).toBe(CODE_DOCS.INTERNAL.next);
+  });
+});
+
+const badColumn = { match: /nope/, error: { code: "UNKNOWN_COLUMN" as const, message: 'column "nope" does not exist' } };
+const good = { match: /FROM orders/, rows: [{ id: 1 }, { id: 2 }] };
+
+describe("next and see in the envelope", () => {
+  it("are on the top-level error", async () => {
+    const { exit, envelope } = await run(opts("export default async () => sql`SELECT nope FROM t`", fakeAdapter("db", [badColumn])));
+    expect(exit).toBe(3);
+    expect(envelope.error).toMatchObject({ code: "UNKNOWN_COLUMN", ref: "q1", next: CODE_DOCS.UNKNOWN_COLUMN.next, see: "nf guide UNKNOWN_COLUMN" });
+    expect(envelope.evidence[0]!.error).toMatchObject({ next: CODE_DOCS.UNKNOWN_COLUMN.next, see: "nf guide UNKNOWN_COLUMN" });
+  });
+
+  it("are on an evidence error inside parallel, and the warning ends with the next sentence", async () => {
+    const script = "export default async () => (await parallel([() => sql`SELECT nope FROM t`.opts({ label: 'bad' }), () => sql`SELECT id FROM orders`])).map((r) => r && r.length)";
+    const { exit, envelope } = await run(opts(script, fakeAdapter("db", [badColumn, good])));
+    expect(exit).toBe(0);
+    expect(envelope.result).toEqual([null, 2]);
+    expect(envelope.evidence[0]!.error).toMatchObject({ code: "UNKNOWN_COLUMN", next: CODE_DOCS.UNKNOWN_COLUMN.next, see: "nf guide UNKNOWN_COLUMN" });
+    expect(envelope.evidence[1]!.error).toBeUndefined();
+    expect(envelope.warnings).toContain(`q1 (bad) failed: UNKNOWN_COLUMN. ${CODE_DOCS.UNKNOWN_COLUMN.next}`);
+  });
+
+  it("carry a raise site's own next, which the script that catches the error never sees", async () => {
+    const lines: string[] = [];
+    const script = "export default async () => { try { await propose(sql`UPDATE orders SET id = 1`); } catch (e) { log(JSON.stringify(Object.keys(e))); } return 1; }";
+    const { exit, envelope } = await run({ ...opts(script, fakeAdapter("db", [], { writer: true })), progress: (m) => lines.push(m) });
+    expect(exit).toBe(4);
+    expect(envelope.error).toMatchObject({ code: "REFUSED", see: "nf guide REFUSED" });
+    expect(envelope.error!.next).toMatch(/--mode propose/);
+    expect(envelope.error!.next).not.toBe(CODE_DOCS.REFUSED.next);
+    expect(envelope.evidence[0]!.error!.next).toBe(envelope.error!.next);
+    const logged = lines.find((l) => l.includes("["));
+    expect(logged).toBeDefined();
+    expect(logged).not.toMatch(/next|see/);
+  });
+
+  it("are never journaled, and a replay ends the same way with the advice added again", async () => {
+    const dir = runsDir();
+    const script = "export default async () => { const r = await parallel([() => sql`SELECT nope FROM t`]); await sql`SELECT nope FROM t2`; return r; }";
+    const first = await run(opts(script, fakeAdapter("db", [badColumn]), { runsDir: dir }));
+    expect(first.exit).toBe(3);
+    const journal = readFileSync(join(dir, first.envelope.run.id, "journal.jsonl"), "utf8");
+    expect(journal).toMatch(/UNKNOWN_COLUMN/);
+    for (const line of journal.split("\n").filter(Boolean)) {
+      const entry = JSON.parse(line) as { error?: Record<string, unknown> };
+      expect(entry.error).toBeDefined();
+      expect(Object.keys(entry.error!).sort()).toEqual(["code", "message"]);
+    }
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: first.envelope.run.id });
+    expect({ exit: again.exit, code: again.envelope.error?.code, message: again.envelope.error?.message }).toEqual({
+      exit: first.exit, code: first.envelope.error?.code, message: first.envelope.error?.message,
+    });
+    expect(again.envelope.error).toMatchObject({ next: CODE_DOCS.UNKNOWN_COLUMN.next, see: "nf guide UNKNOWN_COLUMN" });
+    expect(again.envelope.evidence[0]!.error).toMatchObject({ next: CODE_DOCS.UNKNOWN_COLUMN.next, see: "nf guide UNKNOWN_COLUMN" });
+  });
+
+  it("are never journaled for a journaled refusal that has a raise site's own next", async () => {
+    const dir = runsDir();
+    const script = "export default async () => { const r = await sql`SELECT id FROM orders`; await notes.propose({ table: 'orders', text: 'x', evidence: [r.ref] }); }";
+    const first = await run(opts(script, fakeAdapter("db", [good]), { runsDir: dir }));
+    expect(first.exit).toBe(4);
+    expect(first.envelope.error).toMatchObject({ code: "REFUSED", see: "nf guide REFUSED" });
+    expect(first.envelope.error!.next).toMatch(/notes\.propose/);
+    const entries = readFileSync(join(dir, first.envelope.run.id, "journal.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l) as { kind: string; error?: object });
+    const refusal = entries.find((e) => e.kind === "note");
+    expect(Object.keys(refusal!.error!).sort()).toEqual(["code", "message"]);
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: first.envelope.run.id });
+    expect({ exit: again.exit, code: again.envelope.error?.code, message: again.envelope.error?.message }).toEqual({
+      exit: first.exit, code: first.envelope.error?.code, message: first.envelope.error?.message,
+    });
+    // The replay gives the raise site's advice too, not REFUSED's default about writes.
+    expect(again.envelope.error!.next).toBe(first.envelope.error!.next);
+  });
+
+  it("point a workspace refusal to local.table and local.sql, in a replay too", async () => {
+    const dir = runsDir();
+    const script = "export default async () => local.sql`CREATE TABLE t (id INTEGER)`";
+    const { exit, envelope } = await run(opts(script, fakeAdapter("db", []), { runsDir: dir }));
+    expect(exit).toBe(4);
+    expect(envelope.error!.code).toBe("READ_ONLY");
+    expect(envelope.error!.next).toMatch(/local\.table.*local\.sql/);
+    expect(envelope.error!.next).not.toMatch(/propose/);
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: envelope.run.id });
+    expect(again.exit).toBe(4);
+    expect(again.envelope.error!.next).toBe(envelope.error!.next);
+    expect(again.envelope.evidence[0]!.error!.next).toBe(envelope.evidence[0]!.error!.next);
+  });
+
+  it("tell the agent to stop on a view or function refused in every mode, in a replay too", async () => {
+    // The PostgreSQL adapter's refusal as src/adapters/postgres/index.ts words it; test/pg/effects.test.ts raises the real one.
+    const outside = {
+      match: /region_lock/,
+      error: { code: "READ_ONLY" as const, message: "nf_effects.region_lock is a view whose effect can outlive the transaction (its definition calls pg_try_advisory_lock), so nf refuses a statement that names it" },
+    };
+    const dir = runsDir();
+    const script = "export default async () => sql`SELECT count(*) AS n FROM nf_effects.region_lock`";
+    const first = await run(opts(script, fakeAdapter("db", [outside]), { runsDir: dir }));
+    expect(first.exit).toBe(4);
+    expect(first.envelope.error!.next).toMatch(/^Stop and tell the person.*every mode, propose included/);
+    expect(first.envelope.error!.next).not.toMatch(/--mode propose/);
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: first.envelope.run.id });
+    expect(again.exit).toBe(4);
+    expect(again.envelope.error!.next).toBe(first.envelope.error!.next);
+    expect(again.envelope.evidence[0]!.error!.next).toBe(first.envelope.evidence[0]!.error!.next);
+  });
+});
+
+describe("the resume hint", () => {
+  const script = "export default async () => { await sql`SELECT id FROM orders`; return sql`SELECT nope FROM t`; }";
+  const resume = (id: string) => ` Fix the statement and rerun with --resume ${id}; the calls the journal can answer are not sent again.`;
+
+  it("is added when a run with a journal fails with exit 3 after a call succeeded", async () => {
+    const dir = runsDir();
+    const { exit, envelope } = await run(opts(script, fakeAdapter("db", [badColumn, good]), { runsDir: dir }));
+    expect(exit).toBe(3);
+    expect(envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next + resume(envelope.run.id));
+    // The evidence entry keeps the code's own advice.
+    expect(envelope.evidence[1]!.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
+    // A replay has no journal of its own to resume from.
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: envelope.run.id });
+    expect(again.exit).toBe(3);
+    expect(again.envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
+  });
+
+  it("is left out without a journal, and when no call succeeded", async () => {
+    const noJournal = await run(opts(script, fakeAdapter("db", [badColumn, good])));
+    expect(noJournal.envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
+    const first = await run(opts("export default async () => sql`SELECT nope FROM t`", fakeAdapter("db", [badColumn]), { runsDir: runsDir() }));
+    expect(first.envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
+  });
+
+  it("is left out when only calls that a resume sends again succeeded", async () => {
+    // A resume reads notes afresh, so catalog.search and catalog.notes are sent again, and so is every workspace
+    // statement, whose answer depends on the tables the resumed run loads.
+    for (const script of [
+      "export default async () => { await catalog.search('orders'); return sql`SELECT nope FROM t`; }",
+      "export default async () => { await catalog.notes('orders'); return sql`SELECT nope FROM t`; }",
+      "export default async () => { await local.table('w', [{ id: 1 }]); await local.sql`SELECT id FROM w`; return sql`SELECT nope FROM t`; }",
+    ]) {
+      const { exit, envelope } = await run(opts(script, fakeAdapter("db", [badColumn]), { runsDir: runsDir() }));
+      expect(exit, script).toBe(3);
+      expect(envelope.evidence.some((ev) => !ev.error), script).toBe(true);
+      expect(envelope.error!.next, script).toBe(CODE_DOCS.UNKNOWN_COLUMN.next);
+    }
+  });
+
+  it("is added after a load whose query a resume answers from the journal", async () => {
+    const dir = runsDir();
+    const failing = "export default async () => { await local.table('w', sql`SELECT id FROM orders`); return sql`SELECT nope FROM t`; }";
+    const first = await run(opts(failing, fakeAdapter("db", [badColumn, good]), { runsDir: dir }));
+    expect(first.exit).toBe(3);
+    expect(first.envelope.error!.next).toBe(CODE_DOCS.UNKNOWN_COLUMN.next + resume(first.envelope.run.id));
+    const fixed = "export default async () => { await local.table('w', sql`SELECT id FROM orders`); return (await local.sql`SELECT count(*) AS n FROM w`)[0].n; }";
+    const resumed = await run(opts(fixed, fakeAdapter("db", [good]), { runsDir: dir, resume: first.envelope.run.id }));
+    expect(resumed.exit).toBe(0);
+    expect(resumed.envelope.evidence.find((ev) => ev.kind === "sql" && ev.source === "db")!.cached).toBe(true);
+  });
+});
+
+describe("the advice for a spent budget", () => {
+  it("never tells the agent to raise a limit with --budget", () => {
+    for (const [code, doc] of Object.entries(CODE_DOCS)) expect(doc.next, code).not.toMatch(/--budget/);
+    expect(CODE_DOCS.BUDGET_EXCEEDED.next).toContain(MORE_BUDGET);
+    expect(CODE_DOCS.TIME_EXCEEDED.next).toContain(MORE_BUDGET);
+  });
+
+  it("says to restructure, then to raise meta.budget or ask the person", async () => {
+    const two = "export default async () => { await sql`SELECT id FROM orders`; return sql`SELECT id FROM orders WHERE id = 1`; }";
+    const fromCaller = await run(opts(two, fakeAdapter("db", [good]), { budget: { statements: 1 } }));
+    const fromMeta = await run(opts(`export const meta = { name: "two", description: "two", budget: { statements: 1 } };\n${two}`, fakeAdapter("db", [good])));
+    for (const { exit, envelope } of [fromCaller, fromMeta]) {
+      expect(exit).toBe(6);
+      expect(envelope.error!.code).toBe("BUDGET_EXCEEDED");
+      expect(envelope.error!.next).toMatch(/^Send fewer statements/);
+      expect(envelope.error!.next).toContain(MORE_BUDGET);
+      expect(envelope.error!.next).not.toMatch(/--budget/);
+    }
+  });
+});
+
+describe("the warning for a result cut at the default limit", () => {
+  const big = { match: /FROM big/, rows: Array.from({ length: 1001 }, (_, i) => ({ id: i })) };
+  const cut = (ref: string, label: string) =>
+    `${ref} (${label}) returned 1000 rows and was cut at the default limit of 1000, so a result built from it may be incomplete. Aggregate in SQL, set .opts({ limit }), or load the query with local.table, which is not cut.`;
+
+  it("names a sql call that set no limit, on a fresh run, a resume and a replay", async () => {
+    const dir = runsDir();
+    const script = "export default async () => (await sql`SELECT id FROM big`.opts({ label: 'all ids' })).length";
+    const first = await run(opts(script, fakeAdapter("db", [big]), { runsDir: dir }));
+    expect(first.envelope.result).toBe(1000);
+    expect(first.envelope.evidence[0]!.truncated).toBe(true);
+    expect(first.envelope.warnings).toEqual([cut("q1", "all ids")]);
+    const resumed = await run(opts(script, fakeAdapter("db", [big]), { runsDir: dir, resume: first.envelope.run.id }));
+    expect(resumed.envelope.evidence[0]!.cached).toBe(true);
+    expect(resumed.envelope.warnings).toEqual([cut("q1", "all ids")]);
+    const replayed = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: first.envelope.run.id });
+    expect(replayed.envelope.warnings).toEqual([cut("q1", "all ids")]);
+  });
+
+  it("is absent with .opts({ limit }), for catalog.sample and for a catalog call", async () => {
+    const limited = await run(opts("export default async () => (await sql`SELECT id FROM big`.opts({ limit: 5 })).length", fakeAdapter("db", [big])));
+    expect(limited.envelope.evidence[0]!.truncated).toBe(true);
+    expect(limited.envelope.warnings).toEqual([]);
+
+    // A null limit is the default limit, so the warning names it.
+    const nullLimit = await run(opts("export default async () => (await sql`SELECT id FROM big`.opts({ limit: null })).length", fakeAdapter("db", [big])));
+    expect(nullLimit.envelope.warnings).toEqual([cut("q1", "SELECT id FROM big")]);
+
+    const sampled = await run(opts("export default async () => (await catalog.sample('orders', 5)).length", fakeAdapter("db", [{ match: /orders/, rows: big.rows }])));
+    expect(sampled.envelope.result).toBe(5);
+    expect(sampled.envelope.evidence.some((e) => e.truncated)).toBe(true);
+    expect(sampled.envelope.warnings).toEqual([]);
+
+    // A search is cut at its own limit of 50 rows, which the warning does not name.
+    const many = fakeAdapter("db", []);
+    many.catalog.tables = async () => Array.from({ length: 60 }, (_, i) => ({ schema: "public", name: `t_${i}`, kind: "table" as const, rows: 1 }));
+    many.catalog.columns = async () => [];
+    const searched = await run(opts("export default async () => (await catalog.search('t_')).length", many));
+    expect(searched.exit).toBe(0);
+    expect(searched.envelope.evidence[0]).toMatchObject({ kind: "catalog", truncated: true });
+    expect(searched.envelope.warnings).toEqual([]);
+  });
+});
+
+describe("a misspelled member or global", () => {
+  it("lists a member's siblings", async () => {
+    const { exit, envelope } = await run(opts("export default async () => catalog.searh('x')", fakeAdapter("db", [])));
+    expect(exit).toBe(1);
+    expect(envelope.error!.code).toBe("SCRIPT_ERROR");
+    expect(envelope.error!.message).toMatch(/catalog has no member searh\. Its members: .*search/);
+  });
+
+  it("lists the members of sql, notes, local and budget too", async () => {
+    for (const [expr, what] of [["sql.idd", "sql"], ["notes.add", "notes"], ["local.tabel", "local"], ["budget.row", "budget"]]) {
+      const { envelope } = await run(opts(`export default async () => ${expr}`, fakeAdapter("db", [])));
+      expect(envelope.error!.message, expr).toMatch(new RegExp(`${what} has no member`));
+    }
+  });
+
+  it("gives an unknown global a next that lists the globals", async () => {
+    const { exit, envelope } = await run(opts("export default async () => sqll`SELECT 1`", fakeAdapter("db", [])));
+    expect(exit).toBe(1);
+    expect(envelope.error).toMatchObject({ code: "SCRIPT_ERROR", see: "nf guide SCRIPT_ERROR" });
+    expect(envelope.error!.message).toMatch(/^ReferenceError: .*sqll/);
+    expect(envelope.error!.next).toBe(`Use a name the script defines or one of the globals: ${SCRIPT_GLOBALS.join(", ")}.`);
+  });
+
+  it("lists exactly the globals the prelude defines", async () => {
+    const prelude = readFileSync(new URL("../../src/runtime/prelude.js", import.meta.url), "utf8");
+    const block = prelude.slice(prelude.indexOf("const globals = {"), prelude.indexOf("\n  };", prelude.indexOf("const globals = {")));
+    const defined = [...block.matchAll(/^ {4}(\w+)[:,(]/gm)].map((m) => m[1]);
+    expect([...defined].sort()).toEqual([...SCRIPT_GLOBALS].sort());
+    const { envelope } = await run(opts(`export default async () => ${JSON.stringify(SCRIPT_GLOBALS)}.filter((n) => typeof globalThis[n] === "undefined")`, fakeAdapter("db", [])));
+    expect(envelope.result).toEqual([]);
+  });
+});
+
+describe("NO_CONFIG", () => {
+  const saved = process.env.NF_CONFIG;
+  afterEach(() => {
+    if (saved === undefined) delete process.env.NF_CONFIG;
+    else process.env.NF_CONFIG = saved;
+  });
+
+  it("gives a minimal nf.yaml for one PostgreSQL source when no file was named", () => {
+    delete process.env.NF_CONFIG;
+    // An empty folder in the system's temporary folder, which is in no repository, so that discovery reads only
+    // this folder and finds no nf.yaml, both when it walks up and when it reads one folder, as nf mcp does.
+    const empty = mkdtempSync(join(tmpdir(), "nf-hints-noconfig-"));
+    const cwd = process.cwd();
+    for (const opts of [{}, { walk: false }]) {
+      let error: unknown;
+      try {
+        process.chdir(empty);
+        findConfig(undefined, opts);
+      } catch (e) {
+        error = e;
+      } finally {
+        process.chdir(cwd);
+      }
+      expect(error).toBeInstanceOf(UsageError);
+      const e = error as UsageError;
+      expect(e.code).toBe("NO_CONFIG");
+      expect(e.next).toMatch(/^Stop and tell the person what the message says/);
+      const yaml = parse(e.next!.slice(e.next!.indexOf("sources:"))) as { sources: Record<string, Record<string, unknown>> };
+      const [source] = Object.values(yaml.sources);
+      expect(source).toMatchObject({ type: "postgres", password: "${NF_READER_PASSWORD}" });
+    }
+  });
+
+  it("keeps the table's advice for a file named with --config", () => {
+    try {
+      findConfig(join(tmp, "nope.yaml"));
+      expect.unreachable();
+    } catch (e) {
+      expect((e as UsageError).next).toBeUndefined();
+    }
+  });
+});

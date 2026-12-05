@@ -181,10 +181,58 @@ describe("finding nf.yaml", () => {
     expect(nf(folder("i/sub/deeper"), ["runs"]).doc).toEqual({ runsDir: join(real, "i", "kept-runs"), runs: [] });
   });
 
+  it("does not count a .git in the home folder as a repository root: a folder under it in no repository of its own reads only itself", () => {
+    // A dotfiles repository in the home folder, an nf.yaml in projects/, and two projects: bar is no repository, foo is one.
+    const userHome = repo("hg/home", { "projects/nf.yaml": source("projects"), "projects/bar/src/x": "", "projects/foo/nf.yaml": source("foo"), "projects/foo/src/x": "" });
+    mkdirSync(join(userHome, "projects", "foo", ".git"));
+    const HOME = userHome;
+    expect(sources(join(userHome, "projects", "bar", "src"), [], { HOME })).toBe("NO_CONFIG");
+    expect(sources(join(userHome, "projects"), [], { HOME })).toEqual([["projects", join(real, "hg", "home", "projects", "nf.yaml")]]);
+    // A repository below the home folder still finds its root's nf.yaml from a subfolder.
+    expect(sources(join(userHome, "projects", "foo", "src"), [], { HOME })).toEqual([["foo", join(real, "hg", "home", "projects", "foo", "nf.yaml")]]);
+  });
+
+  it("nf mcp reads nf.yaml only in the folder it starts in, and with only --tools-file serves the Toolbox files alone", () => {
+    const tools = readFileSync(join(root, "test", "fixtures", "toolbox", "tools.yaml"), "utf8");
+    const top = repo("mcp", { "nf.yaml": source("db"), "sub/tools.yaml": tools });
+    const sub = join(top, "sub");
+    const mcp = (cwd: string, args: string[] = []) => {
+      const env: Record<string, string | undefined> = { ...process.env, HOME: home };
+      delete env.NF_CONFIG;
+      delete env.NF_RUNS_DIR;
+      // An empty stdin ends the session at once, after the server has said what it serves.
+      const r = spawnSync(process.execPath, [cli, "mcp", "--no-journal", ...args], { cwd, input: "", encoding: "utf8", env });
+      return { exit: r.status, stderr: r.stderr };
+    };
+    expect(mcp(top)).toEqual({ exit: 0, stderr: expect.stringContaining("serving db on stdio") });
+    const below = mcp(sub);
+    expect(below.exit).toBe(2);
+    expect(below.stderr).toContain("NO_CONFIG: no nf.yaml or nf.yml in this folder: pass --config, or set NF_CONFIG");
+    expect(mcp(sub, ["--tools-file", "tools.yaml"])).toEqual({ exit: 0, stderr: expect.stringContaining("serving shop-pg on stdio") });
+    expect(mcp(sub, ["--config", join(top, "nf.yaml")])).toEqual({ exit: 0, stderr: expect.stringContaining("serving db on stdio") });
+    // The other commands still find the root's nf.yaml from the same folder.
+    expect(sources(sub)).toEqual([["db", join(real, "mcp", "nf.yaml")]]);
+  });
+
+  it("writes .nf/.gitignore when the runs folder is inside the .nf beside nf.yaml, and nowhere else", () => {
+    const script = "export const meta = { name: \"q\", description: \"q\" };\nexport default async function () { return 1; }\n";
+    const inside = repo("runs-in", { "nf.yaml": source("db") + "runsDir: .nf/runs\n", "src/q.ts": script });
+    // The run fails to sign on at port 1, after nf has made its runs folder.
+    nf(join(inside, "src"), ["run", "q.ts", "--quiet"]);
+    expect(existsSync(join(inside, ".nf", "runs"))).toBe(true);
+    expect(readFileSync(join(inside, ".nf", ".gitignore"), "utf8")).toBe("# Created by nf automatically.\n*\n");
+    const outside = repo("runs-out", { "nf.yaml": source("db") + "runsDir: kept-runs\n", "src/q.ts": script });
+    nf(join(outside, "src"), ["run", "q.ts", "--quiet"]);
+    expect(existsSync(join(outside, "kept-runs"))).toBe(true);
+    expect(existsSync(join(outside, "kept-runs", ".gitignore"))).toBe(false);
+    expect(existsSync(join(outside, ".nf"))).toBe(false);
+  });
+
   it("(l) nf help prints the new --config default", () => {
     const r = spawnSync(process.execPath, [cli, "help"], { cwd: home, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home } });
     expect(r.stderr).toContain("--config <file>        nf.yaml (default: $NF_CONFIG; without it the nearest nf.yaml or nf.yml from here up to the\n                         repository root)");
     expect(r.stderr).toContain("into --out (default\n                                     .nf/types beside nf.yaml) that checks the scripts in --scripts (default\n                                     scripts/ beside nf.yaml)");
     expect(r.stderr).toContain("When no nf.yaml or nf.yml is found, the files are the whole configuration");
+    expect(r.stderr).toContain("Without --config\n                                     or NF_CONFIG it reads nf.yaml only in the folder it starts in, not its parents");
   });
 });
