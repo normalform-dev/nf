@@ -1,9 +1,16 @@
 // A fake adapter for the runtime's unit tests. It answers from a list of rules, records every
-// statement it was sent, and can be told to fail, to be slow, or to be an unsafe identity.
-import type { Adapter, Column, DialectCard, ExecuteResult, Identity } from "../../spec/adapter.js";
+// statement it was sent, and can be told to fail, to be slow, or to be an unsafe identity. In shop mode
+// it answers from the seeded shop in an in-memory SQLite database instead, at level 3, so that the
+// conformance suite can run against it; a rule still wins over the database there.
+import { randomUUID } from "node:crypto";
+import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { defineAdapter, type DriverColumn, type DriverRow, portableType } from "../../packages/adapter-kit/src/index.js";
+import type { Adapter, CatalogColumn, CatalogKey, Column, DialectCard, ExecuteResult, Identity } from "../../spec/adapter.js";
 import { DbError } from "../../src/runtime/errors.js";
 import { render } from "../../src/runtime/render.js";
 import type { RunOptions } from "../../src/runtime/run.js";
+// @ts-expect-error: a plain JavaScript module without types
+import { DDL, generate } from "../../examples/seed.mjs";
 
 export interface Rule {
   match: RegExp;
@@ -44,7 +51,8 @@ const card = (writer: boolean): DialectCard => ({
 const columnsOf = (rows: Record<string, unknown>[]): Column[] =>
   Object.keys(rows[0] ?? {}).map((name) => ({ name, type: typeof rows[0]![name] === "number" ? "integer" : "text", nativeType: null }));
 
-export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Partial<Identity>; writer?: boolean; card?: Partial<DialectCard> } = {}): Fake {
+export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Partial<Identity>; writer?: boolean; card?: Partial<DialectCard>; shop?: ShopDatabase } = {}): Fake {
+  if (opts.shop) return shopAdapter(name, rules, opts.shop, opts);
   const sent: string[] = [];
   const answered = new Map<Rule, number>();
   const find = (text: string) => {
@@ -131,3 +139,171 @@ export function opts(script: string, adapter: Fake | Fake[], extra: Partial<RunO
 }
 
 export { render };
+
+// ------------------------------------------------------------------ shop mode
+
+/** The seeded shop in a shared in-memory SQLite database. It lives until close(), across every adapter that opens it. */
+export interface ShopDatabase {
+  uri: string;
+  close(): void;
+}
+
+/** Create the shop's four tables with the rows of examples/seed.mjs. */
+export function shopDatabase(): ShopDatabase {
+  const uri = `file:nf-fake-shop-${randomUUID()}?mode=memory&cache=shared`;
+  const db = new DatabaseSync(uri);
+  db.exec("BEGIN");
+  for (const d of DDL as string[]) db.exec(d);
+  for (const [table, rows] of Object.entries(generate() as Record<string, (string | number)[][]>)) {
+    const insert = db.prepare(`INSERT INTO ${table} VALUES (${rows[0]!.map(() => "?").join(", ")})`);
+    for (const row of rows) insert.run(...row);
+  }
+  db.exec("COMMIT");
+  return { uri, close: () => db.close() };
+}
+
+const shopCard = (): DialectCard => ({
+  ...card(true),
+  engine: "fake-sqlite",
+  parameters: { style: "question" },
+  identifiers: { quote: '"', unquotedFold: "none" },
+  catalog: "sqlite_master",
+  features: { describe: true, describeExpressionTypes: false, exactDecimal: false, rowEstimate: false, returning: true, readOnly: "connection", concurrentStatements: false },
+  guard: { sideEffectRoutines: ["load_extension"], sessionStatements: ["PRAGMA", "ATTACH"] },
+});
+
+/** SQLite's errors carry a result code and a message, not a SQLSTATE. */
+function sqliteError(e: unknown) {
+  const o = e as { code?: string; errcode?: number; message?: string };
+  if (o?.code !== "ERR_SQLITE_ERROR") return undefined;
+  const m = String(o.message);
+  const code = (Number(o.errcode) & 0xff) === 8 ? "READ_ONLY" : /no such column/.test(m) ? "UNKNOWN_COLUMN" : /no such table/.test(m) ? "UNKNOWN_TABLE" : /syntax error|incomplete input/.test(m) ? "SYNTAX" : "OTHER";
+  return { code, message: m } as const;
+}
+
+/**
+ * A fake of level 3 over the shop. Reads go through a connection with query_only on, so the engine refuses a
+ * write; transactions go through a second connection. A matching rule answers instead of the database, and
+ * honours the deadline and cancel: SQLite runs a statement synchronously, so the conformance suite's slow
+ * statement must be a rule. SQLite has neither `RETURNING t.*` nor `FOR UPDATE`, so the write path rewrites
+ * the first and drops the second, which the bridge adds to the statements of propose and apply.
+ */
+function shopAdapter(name: string, rules: Rule[], shop: ShopDatabase, opts: { identity?: Partial<Identity>; card?: Partial<DialectCard> }): Fake {
+  const reader = new DatabaseSync(shop.uri);
+  reader.exec("PRAGMA query_only = ON");
+  const writer = new DatabaseSync(shop.uri);
+  const sent: string[] = [];
+  const prepare = (db: DatabaseSync, text: string) => {
+    const stmt = db.prepare(text);
+    stmt.setReadBigInts(true);
+    stmt.setReturnArrays(true);
+    return stmt;
+  };
+  const columnsOf = (stmt: StatementSync): DriverColumn[] => stmt.columns().map((c) => ({ name: c.name, nativeType: c.type }));
+  const all = (text: string, params: (string | number)[] = []) => reader.prepare(text).all(...params) as Record<string, string | number | null>[];
+  const primaryKey = (table: string) => all("SELECT name FROM pragma_table_info(?) WHERE pk > 0 ORDER BY pk", [table]).map((r) => String(r.name));
+  const tableOf = (table: string) => (table.startsWith("main.") ? table.slice(5) : table);
+  const delay = (ms: number, signal: AbortSignal) =>
+    new Promise<void>((ok, no) => {
+      const timer = setTimeout(ok, ms);
+      signal.addEventListener("abort", () => (clearTimeout(timer), no(new DbError({ code: "TIMEOUT", message: "fake: cancelled" }))), { once: true });
+    });
+
+  const adapter = defineAdapter({
+    name,
+    card: { ...shopCard(), ...opts.card },
+    identity: { user: "reader", safe: true, canWrite: false, reasons: [], ...opts.identity },
+    writerUser: "writer",
+    fragments: {
+      bucket: (unit, expr) => `strftime('${{ year: "%Y", month: "%Y-%m", day: "%Y-%m-%d" }[unit]}', ${expr})`,
+      decimal: (expr, scale) => `printf('%.${scale}f', ${expr})`,
+    },
+    async execute(text, params, { maxRows, signal }) {
+      sent.push(text);
+      const rule = rules.find((r) => r.match.test(text));
+      if (rule) {
+        if (rule.delayMs) await delay(rule.delayMs, signal);
+        if (rule.error) throw new DbError(rule.error);
+        return { rows: rule.rows ?? [], ...(rule.columns ? { columns: rule.columns } : {}) };
+      }
+      const stmt = prepare(reader, text);
+      // Read the rows here, so that no statement is left open on the shared database when a write follows.
+      const rows: DriverRow[] = [];
+      for (const row of stmt.iterate(...(params as (string | number)[]))) if (rows.push(row as unknown as unknown[]) > maxRows) break;
+      return { columns: columnsOf(stmt), rows };
+    },
+    describe(text) {
+      sent.push(`describe ${text}`);
+      return columnsOf(prepare(reader, text));
+    },
+    async explain(text, params) {
+      sent.push(`explain ${text}`);
+      return { estimatedRows: null, plan: all(`EXPLAIN QUERY PLAN ${text}`, params as (string | number)[]).map((r) => String(r.detail)).join("\n") };
+    },
+    cancel(callId) {
+      if (callId === undefined) fake.cancelled++;
+      else fake.cancelledCalls.push(callId);
+    },
+    catalog: {
+      schemas: async () => [{ schema: "main", default: true }],
+      tables: async () =>
+        all("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").map((r) => ({ schema: "main", name: String(r.name), kind: "table" as const, rows: null })),
+      async columns(table) {
+        const t = tableOf(table);
+        const pk = new Set(primaryKey(t));
+        return all('SELECT cid, name, type, "notnull" AS nn, dflt_value FROM pragma_table_info(?) ORDER BY cid', [t]).map((r): CatalogColumn => {
+          const p = portableType(String(r.type));
+          return {
+            schema: "main", table: t, name: String(r.name), position: Number(r.cid) + 1, type: p.type, nativeType: String(r.type),
+            scale: p.scale ?? null, nullable: !r.nn, default: r.dflt_value === null ? null : String(r.dflt_value), primaryKey: pk.has(String(r.name)),
+          };
+        });
+      },
+      async keys(table) {
+        const t = tableOf(table);
+        const keys: CatalogKey[] = [{ schema: "main", table: t, kind: "primary", name: null, columns: primaryKey(t), references: null }];
+        for (const r of all('SELECT "table" AS ref, "from" AS col, "to" AS refcol FROM pragma_foreign_key_list(?) ORDER BY id, seq', [t]))
+          keys.push({ schema: "main", table: t, kind: "foreign", name: null, columns: [String(r.col)], references: { schema: "main", table: String(r.ref), columns: [String(r.refcol)] } });
+        return keys;
+      },
+    },
+    async transaction(fn, { commit }) {
+      writer.exec("BEGIN");
+      try {
+        const out = await fn({
+          execute(text, params) {
+            sent.push(text);
+            const stmt = prepare(writer, text.replace(/\bRETURNING\s+[^\s,]+\.\*\s*$/i, "RETURNING *").replace(/\s+FOR\s+UPDATE\s*$/i, ""));
+            const columns = columnsOf(stmt);
+            if (columns.length) return { columns, rows: stmt.all(...(params as (string | number)[])) as unknown as unknown[][] };
+            return { rows: [], affectedRows: Number(stmt.run(...(params as (string | number)[])).changes) };
+          },
+        });
+        writer.exec(commit ? "COMMIT" : "ROLLBACK");
+        return out;
+      } catch (e) {
+        writer.exec("ROLLBACK");
+        throw e;
+      }
+    },
+    mapError: sqliteError,
+    close() {
+      reader.close();
+      writer.close();
+      fake.closed = true;
+    },
+  });
+  const fake: Fake = Object.assign(adapter, {
+    sent,
+    closed: false,
+    cancelled: 0,
+    cancelledCalls: [] as string[],
+    callIds: [] as (string | undefined)[],
+  });
+  const execute = adapter.execute;
+  fake.execute = (text, params, o) => {
+    fake.callIds.push(o.callId);
+    return execute(text, params, o);
+  };
+  return fake;
+}

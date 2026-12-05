@@ -68,7 +68,14 @@
             "description": "The custom connector that served this source (type: module). package and version are null for a connector named by a path",
             "required": ["package", "version"],
             "additionalProperties": false,
-            "properties": { "package": { "type": ["string", "null"] }, "version": { "type": ["string", "null"] } }
+            "properties": {
+              "package": { "type": ["string", "null"] },
+              "version": { "type": ["string", "null"] },
+              "level": {
+                "enum": ["proven", "declared"],
+                "description": "proven when the source's conformance report (.nf/conformance/<source>.json beside nf.yaml, written by nf adapter test) names this package and version and shows that it reached the level its card states; declared otherwise, and always for a connector named by a path. Runs recorded before this field existed lack it"
+              }
+            }
           }
         }
       }
