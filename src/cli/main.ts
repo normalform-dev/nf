@@ -4,11 +4,11 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { connectPostgres } from "../adapters/postgres/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
+import { connectSource } from "./connector.js";
 import { tablesDts, tsconfig } from "./typesgen.js";
 
 const VERSION = "0.1.0";
@@ -98,7 +98,7 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
   const specs: Record<string, SourceSpec> = {};
   for (const name of names) {
     const s = resolveSource(cfg, name);
-    specs[name] = { connect: () => connectPostgres(s), allowWritableReader: s.allowWritableReader === true };
+    specs[name] = { connect: () => connectSource(s, cfg.path), allowWritableReader: s.allowWritableReader === true };
   }
   return specs;
 }
@@ -184,7 +184,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "catalog" || cmd === "types") {
     if (names.length !== 1) throw new UsageError(`${cmd} reads one source`);
     const s = resolveSource(cfg, names[0]!);
-    const adapter = await connectPostgres(s);
+    const adapter = await connectSource(s, cfg.path);
     try {
       if (cmd === "catalog") {
         const table = positionals[0];

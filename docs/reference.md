@@ -51,7 +51,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | Field | Default | Interpolated | Meaning |
 |---|---|---|---|
 | `sources.<name>` | None | | One source. The name may hold letters, digits, `_` and `-`, and starts with a letter or `_` |
-| `sources.<name>.type` | None | No | `postgres`, the only type in 0.1.0 |
+| `sources.<name>.type` | None | No | `postgres` for the PostgreSQL adapter, or `module` for a custom connector. The fields from `url` to `connectTimeoutMs` below belong to `postgres` |
 | `sources.<name>.url` | None | Yes | A PostgreSQL connection URL. After its variables are filled in, it must start with `postgres://` or `postgresql://` in any letter case, or the command stops with `BAD_CONFIG` before it signs on. An empty value, such as one that `${URL:-}` gives, counts as no URL, and a socket path is not accepted. The separate fields below win over the matching parts of the URL, and the parts they leave out come from the URL. A URL with the right scheme that cannot be parsed stops the command with `SIGN_ON_FAILED` |
 | `sources.<name>.host`, `port`, `database` | None | Yes | Where the database is |
 | `sources.<name>.user`, `password` | None | Yes | The reading identity. The user and password in `url` belong to this identity only |
@@ -60,11 +60,14 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `sources.<name>.statementTimeoutMs` | 30000 | Yes | The longest one statement may run. The run's `seconds` budget can make it shorter |
 | `sources.<name>.poolSize` | 4 | Yes | Connections on the read path |
 | `sources.<name>.connectTimeoutMs` | 10000 | Yes | How long to wait for a connection |
+| `sources.<name>.module` | None | Yes | For `type: module`, the connector. A value that starts with `./`, `../` or `/` is a file path, relative to the folder that holds `nf.yaml`. Any other value is a package name, which `nf` resolves from that folder as Node resolves an import, so the package's `exports` needs a `default` condition. A module that cannot be found or loaded, or that has no default export, stops the command with `BAD_CONFIG`. See [Write a connector](connectors.md) |
+| `sources.<name>.readOnlyAccount` | `false` | No | For `type: module`, the literal `true` states that the source's account may only read. A connector whose card states level 1 cannot make the engine refuse a write, so without this field `nf` refuses it with `BAD_CONFIG` before the script starts |
+| `sources.<name>.<other>` | None | Yes | For `type: module`, every other field goes to the connector's `connect(options)`, together with `name`, the source name, and `configDir`, the folder that holds `nf.yaml`. The connector documents the fields it reads |
 | `sources.<name>.allowWritableReader` | `false` | No | The literal `true` lets the reading identity hold write privileges. See [security](security.md#allowwritablereader) |
 | `runsDir` | None | No | Where run folders are kept, relative to the file |
 | `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
 
-A value under `sources.<name>` other than `type` and `allowWritableReader` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string. `nf` converts `port` to a number and turns the strings `true` and `false` in `ssl` into booleans, but it converts no other field, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
+A value under `sources.<name>` other than `type`, `allowWritableReader` and `readOnlyAccount` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string. `nf` converts `port` to a number and turns the strings `true` and `false` in `ssl` into booleans, but it converts no other field, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
 
 ## Script meta
 
@@ -125,6 +128,8 @@ A script's return value must have a JSON form. Inside objects and arrays, `nf` f
 | `bytes` | A base64 string |
 | `unknown` | Any other type. A PostgreSQL array arrives as a JSON array, nested for more dimensions, whose elements follow the rules above. An array of `box`, or of any other type whose array delimiter is not a comma, arrives instead as PostgreSQL's own array text, such as `"{(1,1),(0,0);(3,3),(2,2)}"` |
 
+A connector built with the adapter kit gives a column the type its driver reports. When the driver reports none, the kit reads the type off the column's first value that is not `NULL`, and the column's `inferred` is `true`. A whole number read that way is an `integer` even in a float column, and a number the driver returns as a string is `text`, so a connector should report types whenever its driver can.
+
 `NULL` arrives as `null`. A statement whose result has two columns with the same name, such as `SELECT 1, 2` or `SELECT a.id, b.id`, fails with `OTHER` and a message that asks for distinct aliases. Reading a column that a row does not have throws an error, which ends the run with `SCRIPT_UNKNOWN_COLUMN` unless the script catches it. Every `catalog.columns()` row has every key, and `scale` is `null` for a column with no declared scale.
 
 ## SQL fragments
@@ -180,7 +185,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `REFUSED` | 4 | The run mode does not allow the call, the source has no writer, `propose` was given a statement it does not take, `save()` was called in a run with `--no-journal`, or the script made a call after it had returned, which does not change the run's outcome | Yes |
 | `READ_ONLY` | 4 | The engine refused a write on the read path | Yes |
 | `DENIED` | 4 | The identity lacks the privilege | Yes |
-| `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, or its `url` cannot be parsed. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
+| `SIGN_ON_FAILED` | 5 | A source or its writer could not sign on, its `url` cannot be parsed, or a connector's `connect` threw. A writer that cannot sign on fails the first `propose` or `apply` | Yes |
 | `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files` | Before the script starts |
 | `IDENTITY_MAY_WRITE` | 5 | The reading identity holds a write privilege and `allowWritableReader` is not set | Before the script starts |
 | `BUDGET_EXCEEDED`, `ESTIMATE_EXCEEDED`, `TIME_EXCEEDED` | 6 | A budget is spent | Yes |
@@ -198,7 +203,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
 | `BAD_META` | 2 | `meta` is missing or invalid. A CPU limit reached while `nf` reads it, in a getter or a `toJSON`, is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
 | `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args` | Before the script starts |
-| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, and a variable that is unset or empty and has no default | Before the script starts |
+| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, a variable that is unset or empty and has no default, a connector `module` that cannot be found or loaded or that returns no adapter, and a level 1 connector whose source does not set `readOnlyAccount: true` | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
 | `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
 

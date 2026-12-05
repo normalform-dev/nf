@@ -35,6 +35,14 @@ Use two roles: one that can only read, and one for changes. Never use the role t
 
 To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`.
 
+## Connectors
+
+A connector named in a `type: module` source runs inside the `nf` process, outside the sandbox, with the same access to files, network and environment variables as `nf` itself. Installing one is like installing a database driver, so install only connectors you trust, and pin their versions.
+
+A connector that states conformance level 1 cannot make its engine refuse a write, so the identity is the only guard on its read path. `nf` refuses such a source unless it sets `readOnlyAccount: true`, which is your statement that the account it signs on as may only read. Set it only after you have checked that account's privileges.
+
+The example SQLite connector opens its file read-only and runs only queries. It reports a file that the `nf` process can write as an identity that may write, so make the file read-only, as [Write a connector](connectors.md) shows.
+
 ## allowWritableReader
 
 Set `allowWritableReader: true` only when no read-only role is available. The read-only transaction is then the only guard on the read path, and every envelope carries a warning that says so.
