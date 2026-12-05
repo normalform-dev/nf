@@ -85,6 +85,15 @@ describe("nf command line", () => {
         });
       });
     }
+
+    it("passes the raise site's own next into the failure document: bare nf points to nf guide, NO_CONFIG gives a minimal nf.yaml", () => {
+      const bare = nf(empty, []);
+      expect(bare.exit).toBe(2);
+      expect(bare.doc.error).toMatchObject({ code: "USAGE", next: expect.stringMatching(/^Run nf guide /), see: "nf guide USAGE" });
+      const none = nf(empty, ["sources"]);
+      expect(none.exit).toBe(2);
+      expect(none.doc.error).toMatchObject({ code: "NO_CONFIG", next: expect.stringContaining("password: ${NF_READER_PASSWORD}"), see: "nf guide NO_CONFIG" });
+    });
   });
 
   describe("NF_CONFIG", () => {

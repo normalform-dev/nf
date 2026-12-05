@@ -35,7 +35,7 @@ When `check`, `catalog`, `types`, `adapter test`, `sources`, `runs`, `scripts` o
 { "ok": false, "error": { "code": "USAGE", "message": "... Run nf run --help.", "next": "...", "see": "nf guide USAGE" } }
 ```
 
-Its `error` has the shape of the envelope's `error`, but the document has no other envelope fields. `next` says what to do, in one or two sentences, and `see` is the command that explains the code in full. The message of every `USAGE` failure ends by naming the help to read, `Run nf <command> --help.`, or `Run nf --help.` when there is no command. From reading `meta` onward, `run` prints a full envelope even when it fails before the script starts, for example with `BAD_META`, `TOO_MANY_SOURCES`, `NO_SUCH_RUN` or a sign-on error.
+Its `error` has the shape of the envelope's `error`, but the document has no other envelope fields. `next` says what to do, in one or two sentences, and `see` is the command that explains the code in full. The message of every `USAGE` failure ends by naming the help to read, `Run nf <command> --help.`, or `Run nf --help.` when there is no command. When no file was named and `nf` finds no `nf.yaml`, the `NO_CONFIG` failure's message is `no nf.yaml or nf.yml in this folder or its parents up to the repository root: pass --config, or set NF_CONFIG`, or for `nf mcp`, which reads only the folder it starts in, `no nf.yaml or nf.yml in this folder: pass --config, or set NF_CONFIG`. Its `next` says where `nf` looks, as [Where nf finds nf.yaml](#where-nf-finds-nfyaml) describes, and then gives a minimal `nf.yaml` for one PostgreSQL source whose password is `${NF_READER_PASSWORD}`, so that the person can write the file. A file that `--config` or `NF_CONFIG` names and that does not exist fails with `config <file> not found` and the code's own `next`. From reading `meta` onward, `run` prints a full envelope even when it fails before the script starts, for example with `BAD_META`, `TOO_MANY_SOURCES`, `NO_SUCH_RUN` or a sign-on error.
 
 ## Options
 
@@ -61,7 +61,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--schema <s>` | `catalog`, `types` | The source's default schema | The schema whose tables `nf catalog` lists and `nf types` writes |
 | `--out <dir>` | `types` | `.nf/types` in the folder that holds `nf.yaml` | Where `nf types` writes its three files. A value you give is relative to the current folder |
 | `--scripts <dir>` | `types` | `scripts` in the folder that holds `nf.yaml`, the folder that `nf scripts` reads | The folder of scripts that the generated `tsconfig.json` checks. A value you give is relative to the current folder |
-| `--tools-file <file>` | `run`, `check`, `catalog`, `types`, `adapter test`, `sources`, `scripts`, `scripts save`, `notes list`, `notes accept`, `notes reject`, `notes check`, `mcp`, `guide` | None | An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use. Repeat it for several files. When neither `--config` nor `NF_CONFIG` names a file and no `nf.yaml` or `nf.yml` is found, the Toolbox files are the whole configuration, and the default source is their first source. `nf check` uses only the files' tools, so that it reads `meta` with the tools a run would offer |
+| `--tools-file <file>` | `run`, `check`, `catalog`, `types`, `adapter test`, `sources`, `scripts`, `scripts save`, `notes list`, `notes accept`, `notes reject`, `notes check`, `mcp`, `guide` | None | An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use; when neither `--config` nor `NF_CONFIG` names a file and no `nf.yaml` or `nf.yml` is found, the Toolbox files are the whole configuration. Repeat it for several files. Without an `nf.yaml`, the default source is the Toolbox files' first source. `nf check` uses only the files' tools, so that it reads `meta` with the tools a run would offer |
 | `--toolset <name>` | `run`, `check`, `mcp` | All tools | Offers the script only the named tools of this Toolbox toolset or group, and makes `nf mcp` list only those as tools of their own. An unknown toolset stops the run, or `nf mcp` at start, with `USAGE` |
 | `--auth <service>=<file>` | `run` | None | A token for the Toolbox `authService` named `<service>`, read from the file with white space trimmed. Repeat it for several services. `nf` verifies each token before the script starts |
 | `--status <s>` | `notes list` | All | Lists only the notes with this status: `proposed`, `accepted`, `rejected` or `stale` |
@@ -272,6 +272,28 @@ A script's return value must have a JSON form. Inside objects and arrays, `nf` f
 A connector built with the adapter kit gives a column the type its driver reports. When the driver reports none, the kit reads the type off the column's first value that is not `NULL`, and the column's `inferred` is `true`. A whole number read that way is an `integer` even in a float column, and a number the driver returns as a string is `text`, so a connector should report types whenever its driver can.
 
 `NULL` arrives as `null`. A statement whose result has two columns with the same name, such as `SELECT 1, 2` or `SELECT a.id, b.id`, fails with `OTHER` and a message that asks for distinct aliases. Reading a column that a row does not have throws an error, which ends the run with `SCRIPT_UNKNOWN_COLUMN` unless the script catches it. Every `catalog.columns()` row has every key, and `scale` is `null` for a column with no declared scale.
+
+### The comments nf types writes
+
+`nf types` writes one interface per table or view of the schema into `tables.d.ts`, and the MCP server's `describe` tool returns the same text. Each interface's doc comment starts with the table's qualified name, its kind (`table` or `view`) and the optimizer's row estimate (`about 20000 rows`, or `row count unknown` when the catalog has none), then a line for the primary key and one for each foreign key, such as `Foreign key: customer_id -> public.customers.id`, and then each accepted field note about the whole table as `Note: <text>`. Each field's comment gives the column's native type, an arrow and how its value arrives in a script, as [Values in rows](#values-in-rows) lists it (`numeric(12,2) -> a decimal string such as "10.10"`), then `may be null` or `not null`, and `primary key` when it is one, followed by each accepted note about the column. A column that the source lists under `restricted` reads `restricted: arrives as a keyed token` in place of how its value arrives, and its field has the type `string`, because `nf` replaces its values with [tokens](#restricted-columns). For example:
+
+```ts
+/**
+ * public.orders, table, about 20000 rows
+ * Primary key: id
+ * Foreign key: customer_id -> public.customers.id
+ */
+interface OrdersRow {
+  /** integer -> a number, not null, primary key */
+  id: number;
+  /** numeric(12,2) -> a decimal string such as "10.10", may be null */
+  total: string | null;
+  /** character varying(80) -> restricted: arrives as a keyed token, not null */
+  email: string;
+}
+```
+
+Only accepted notes that are not stale appear, read from the notes folder of `nf.yaml`, and `nf` writes `*/` in a note as `*\/` so that the text cannot end the comment. A run configured by MCP Toolbox files alone has no notes folder, so its types carry no notes.
 
 ## SQL fragments
 
@@ -652,7 +674,7 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `CHANGE_DRIFTED` | 7 | At apply, the change touched a different number of rows, or the rows held other values before or after it than when it was proposed, so it was rolled back | Yes |
 | `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })`, `sql.id()` with no name, or a named tool on a source other than its own | Yes |
 | `BAD_ARTIFACT_NAME` | 1 | `save()` was given a name that is not a plain file name of letters, digits, `_` and `-` | Yes |
-| `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, and the message reads `<name>: <message>`. Reading a member that `sql`, `catalog`, `notes`, `local` or `budget` does not have, such as a misspelled `catalog.searh`, throws a `RangeError` whose message lists the members that exist, as reading a tool that `tools` does not have already did. A name that the script uses but neither defines nor finds among the globals, such as a misspelled global, ends with a `ReferenceError`, and the error's `next` lists the globals. An error the script makes itself counts here even when it is named `StopError` or `CallError`, so a script cannot choose the run's error code: `nf` reports a call's own code only for a failure that the evidence records for that call | Yes |
+| `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, and the message reads `<name>: <message>`. Reading a member that `sql`, `catalog`, `notes`, `local` or `budget` does not have, such as `catalog.search` misspelled as searh, throws a `RangeError` whose message reads `RangeError: catalog has no member searh. Its members:` followed by the members that exist, as reading a tool that `tools` does not have already did. A name that the script uses but neither defines nor finds among the globals, such as a misspelled global, ends with the message `ReferenceError: <name> is not defined`, and the error's `next` reads `Use a name the script defines or one of the globals:` followed by every global. An error the script makes itself counts here even when it is named `StopError` or `CallError`, so a script cannot choose the run's error code: `nf` reports a call's own code only for a failure that the evidence records for that call | Yes |
 | `SCRIPT_UNKNOWN_COLUMN` | 1 | The script read a column that the row does not have | Yes |
 | `SCRIPT_CPU_LIMIT`, `SCRIPT_MEMORY_LIMIT`, `SCRIPT_STACK_LIMIT` | 1 | The script reached a [sandbox limit](#the-sandbox). `SCRIPT_CPU_LIMIT` can also come before the script starts, while its module loads or while `nf` reads `meta`, and its message then reads `the script ran 2 s without awaiting a call while it loaded`, with the line when QuickJS knows it. `nf run` and `nf check` both exit 1 for it | Yes |
 | `RESULT_INVALID` | 1 | The return value has no JSON form, or does not match `meta.returns` | Yes |
@@ -699,6 +721,10 @@ Once an error ends the run, `nf` refuses every later call the script makes, `sav
 | `warnings` | Yes | Things the caller should know, as plain sentences. nf warns when a sql or named tool call that set no .opts({ limit }) was cut at the default limit, so that a result built from it may be incomplete; when a call failed with a database error that is not a refusal or a limit, whether or not the script caught it ("q3 (label) failed: CODE", followed by what to do next); when a source's reading identity may write or can bypass read-only mode and the source allows it; when a proposed change is bound only to the rows as it leaves them, or its before or after sample is withheld because of a restricted column; when the commit of an applied change failed and may have taken effect; when a field note already existed, could not be written, or a note file in the notes folder is not a valid note; when an MCP Toolbox file has a document, a group's prompts or resources, or a field that nf skips or ignores; and when an auth service's keys were fetched over plain HTTP |
 | `budget` | Yes | Each limit of the run and how much of it the run spent |
 <!-- /nf:gen -->
+
+Every error that `nf` reports carries `next` and `see`: the envelope's top-level `error`, each `evidence[].error`, the CLI's [failure document](#commands) and the JSON `{ "error": { "code", "message", "next", "see" } }` that the [MCP server](#the-mcp-server) returns when it refuses a tool call before any run starts. `next` is the advice of the place that raised the error when that place knows better, such as the `NO_CONFIG` advice or a spent row budget, and otherwise the code's entry in the [error codes](#error-codes) table. `see` is always `nf guide <CODE>`, which prints the code's meaning, who fixes it, what to do next and the tested recovery pairs from `examples/recover/<CODE>/`. When a run with a run folder fails with exit 3 after at least one call that `--resume` would answer from the journal succeeded, `next` ends with `Fix the statement and rerun with --resume <run id>; the calls the journal can answer are not sent again.` An error that a script catches inside the sandbox carries neither field.
+
+Two warnings have a fixed form. A call inside `parallel` or `pipeline`, or a call whose exception the script caught, that failed with a code that does not end the run adds `q3 (label) failed: CODE. <next>`, where `q3` is the call's ref, `label` its label and `<next>` the same advice as the call's `evidence[].error.next`. A `sql` or named tool call that set no `.opts({ limit })` and was cut at the default limit adds `q3 (label) returned 1000 rows and was cut at the default limit of 1000, so a result built from it may be incomplete. Aggregate in SQL, set .opts({ limit }), or load the query with local.table, which is not cut.` A catalog call never gets that warning.
 
 When the script returns or is stopped, `nf` sends no new call, and every call already in flight finishes before the envelope is built. The envelope on stdout and `result.json` in the run folder therefore always agree.
 

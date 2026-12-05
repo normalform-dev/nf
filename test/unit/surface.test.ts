@@ -108,9 +108,7 @@ describe("the generated surface", () => {
     expect([...BUDGET_KEYS].sort()).toEqual(Object.keys({ ...DEFAULT_LIMITS, estimatedRows: 0 }).sort());
   });
 
-  // The script API's comments come with the examples suite (phase 4b, examples-types). Until they merge, this test
-  // is expected to fail; it turns red the day the comments are complete, and the .fails then comes off.
-  it.fails("gives every global and member a doc comment", () => {
+  it("gives every global and member a doc comment", () => {
     const missing = api.globals.flatMap((g) => [g, ...g.members]).filter((m) => !m.doc).map((m) => m.name);
     expect(missing).toEqual([]);
   });

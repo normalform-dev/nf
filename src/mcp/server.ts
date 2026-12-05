@@ -9,7 +9,7 @@ import type { Adapter, CatalogColumn, CatalogKey, CatalogTable } from "../../spe
 import { guideText, type GuideInput, SKELETON } from "../cli/guide.js";
 import { surface } from "../cli/surface.js";
 import { tablesDts } from "../cli/typesgen.js";
-import { type Code, EXIT, UsageError } from "../runtime/errors.js";
+import { type Code, EXIT, SignOnError, StopError, UsageError } from "../runtime/errors.js";
 import { hintOf } from "../runtime/hints.js";
 import { type Limits, resolveLimits } from "../runtime/meta.js";
 import { type Mode, readMeta, run, type RunOptions, type RunOutcome, type SourceSpec } from "../runtime/run.js";
@@ -49,6 +49,15 @@ const text = (doc: unknown, isError = false): CallToolResult => ({ content: [{ t
  * code and message, and the next step and the guide topic that an envelope's error carries.
  */
 const refuse = (code: Code, message: string, next?: string): CallToolResult => text({ error: { code, message, ...hintOf(code, next) } }, true);
+/** A tool's handler whose own refusals, such as a saved script deleted since the server started, come back as refuse() does. */
+const refusing = async (f: () => Promise<CallToolResult>): Promise<CallToolResult> => {
+  try {
+    return await f();
+  } catch (e) {
+    if (e instanceof UsageError || e instanceof SignOnError || e instanceof StopError) return refuse(e.code, e.message, e.next);
+    throw e;
+  }
+};
 /** The envelope of a run as the tool's result, an error when the run did not exit 0. */
 const envelopeResult = (o: RunOutcome): CallToolResult => text(o.envelope, o.exit !== EXIT.ok);
 
@@ -318,12 +327,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     },
     async ({ topic }) => {
       const words = topic?.trim() ? topic.trim().split(/\s+/) : [];
-      try {
-        return text(await guideText(guideInput(), words));
-      } catch (e) {
-        if (e instanceof UsageError) return refuse(e.code as Code, e.message);
-        throw e;
-      }
+      return refusing(async () => text(await guideText(guideInput(), words)));
     },
   );
 
@@ -332,7 +336,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     server.registerTool(
       t.name,
       { description: `${sentence(t.description)}${auth} A named tool of source ${t.source}; returns the run's envelope, whose result is the rows.`, inputSchema: inputSchemaOf(t.parameters, `the named tool ${t.name}`, warn) },
-      async (values: unknown) => {
+      async (values: unknown) => refusing(async () => {
         const c = common();
         return envelopeResult(await invokeTool(o.toolbox!, t.name, values as Json, {
           ...(isSource(t.source) ? { sources: { [t.source]: o.sources[t.source]! } } : {}),
@@ -341,7 +345,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
           runsDir: o.runsDir, ...(c.budget ? { budget: c.budget } : {}), progress: warn,
           ...(c.tokenKeyFile ? { tokenKeyFile: c.tokenKeyFile } : {}), traceTags: c.traceTags === true,
         }));
-      },
+      }),
     );
   }
 
@@ -349,10 +353,10 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     server.registerTool(
       s.name,
       { description: `${sentence(s.description)} A saved script; runs in observe mode and returns the run's envelope.`, inputSchema: inputSchemaOf(s.inputSchema, `the saved script ${s.name}`, warn) },
-      async (values: unknown) => {
+      async (values: unknown) => refusing(async () => {
         const { text: body } = loadSavedScript(o.configPath, s.name);
         return envelopeResult(await runSavedScript(o.configPath, s.name, { ...common(), args: values, mode: "observe", ...(await sourcesFor(body, names[0]!)) }));
-      },
+      }),
     );
   }
   return server;

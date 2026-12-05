@@ -68,8 +68,10 @@ beforeAll(() => {
   try {
     execFileSync(join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.build.json", "--outDir", build], { cwd: root, stdio: "ignore" });
   } catch {}
-  // tsc does not copy the prelude, which the runtime reads at run time (see scripts/copy-assets.mjs).
+  // tsc copies neither the prelude nor the surface that nf mcp reads at start (see scripts/copy-assets.mjs).
   copyFileSync(join(root, "src", "runtime", "prelude.js"), join(build, "src", "runtime", "prelude.js"));
+  mkdirSync(join(build, "src", "generated"), { recursive: true });
+  copyFileSync(join(root, "src", "generated", "surface.json"), join(build, "src", "generated", "surface.json"));
   expect(existsSync(cli)).toBe(true);
   mkdirSync(home);
 }, 120_000);
@@ -144,7 +146,7 @@ describe("finding nf.yaml", () => {
     for (const [args, env] of [[["--config", missing], {}], [[], { NF_CONFIG: missing }]] as const) {
       const { exit, doc } = nf(sub, ["sources", ...args], env);
       expect(exit).toBe(2);
-      expect(doc.error).toEqual({ code: "NO_CONFIG", message: `config ${missing} not found` });
+      expect(doc.error).toEqual({ code: "NO_CONFIG", message: `config ${missing} not found`, next: expect.any(String), see: "nf guide NO_CONFIG" });
     }
   });
 
@@ -229,10 +231,12 @@ describe("finding nf.yaml", () => {
   });
 
   it("(l) nf help prints the new --config default", () => {
-    const r = spawnSync(process.execPath, [cli, "help"], { cwd: home, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home } });
-    expect(r.stderr).toContain("--config <file>        nf.yaml (default: $NF_CONFIG; without it the nearest nf.yaml or nf.yml from here up to the\n                         repository root)");
-    expect(r.stderr).toContain("into --out (default\n                                     .nf/types beside nf.yaml) that checks the scripts in --scripts (default\n                                     scripts/ beside nf.yaml)");
-    expect(r.stderr).toContain("When no nf.yaml or nf.yml is found, the files are the whole configuration");
-    expect(r.stderr).toContain("Without --config\n                                     or NF_CONFIG it reads nf.yaml only in the folder it starts in, not its parents");
+    // Help prints on stdout, wrapped as each command's help wraps it, so white space is compared as single spaces.
+    const help = (cmd: string) => spawnSync(process.execPath, [cli, "help", cmd], { cwd: home, encoding: "utf8", env: { PATH: process.env.PATH, HOME: home } }).stdout.replace(/\s+/g, " ");
+    expect(help("run")).toContain("--config <file> The configuration file. (default: $NF_CONFIG, then the nearest nf.yaml or nf.yml from the current folder up to the repository root; env NF_CONFIG)");
+    expect(help("types")).toContain("--out <dir> Where nf types writes its three files. (default: .nf/types in the folder that holds nf.yaml)");
+    expect(help("types")).toContain("--scripts <dir> The folder of scripts that the generated tsconfig.json checks. (default: scripts in the folder that holds nf.yaml, the folder that nf scripts reads)");
+    expect(help("run")).toContain("no nf.yaml or nf.yml is found, the Toolbox files are the whole configuration");
+    expect(help("mcp")).toContain("Without --config or NF_CONFIG it reads nf.yaml only in the folder it starts in, not its parents");
   });
 });

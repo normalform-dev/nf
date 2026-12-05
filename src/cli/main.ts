@@ -129,9 +129,11 @@ async function main(argv: string[]): Promise<number> {
   if (!cmd) {
     err(topHelp());
     // stdout carries one JSON document even here, so a caller that reads only stdout still sees why nf failed.
-    throw Object.assign(new UsageError(`give a command: ${TOP_COMMANDS.join(", ")}`), {
-      next: "Run nf guide to see your sources and everything a script can use, or nf --help for the commands.",
-    });
+    throw new UsageError(
+      `give a command: ${TOP_COMMANDS.join(", ")}`,
+      "USAGE",
+      "Run nf guide to see your sources and everything a script can use, or nf --help for the commands.",
+    );
   }
   if (cmd === "--help" || cmd === "-h") return help(topHelp());
   if (cmd === "help") {
@@ -436,15 +438,16 @@ main(process.argv.slice(2)).then(
     // ENOENT, is a fault in nf and is reported as INTERNAL, so that every code a caller sees is in the reference.
     let code = "INTERNAL";
     let exit: number = EXIT.script;
-    if (e instanceof UsageError) [code, exit] = [e.code, exitOf(e.code)];
-    else if (e instanceof SignOnError) [code, exit] = [e.code, EXIT.signOn];
+    // The raise site's own next, which only nf's own errors carry; the code's entry in hints.ts is the default.
+    let own: string | undefined;
+    if (e instanceof UsageError) [code, exit, own] = [e.code, exitOf(e.code), e.next];
+    else if (e instanceof SignOnError) [code, exit, own] = [e.code, EXIT.signOn, e.next];
     else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
-    else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.script];
+    else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit, own] = [e.code, STOP_EXIT[e.code] ?? EXIT.script, e.next];
     let message = (e as Error).message;
     // Every USAGE message ends by naming the help that lists what the command takes.
     if (code === "USAGE") message = `${message.replace(/[.\s]+$/, "")}. Run ${helpFor(process.argv.slice(2))}.`;
-    // A raise site may carry its own advice in next; otherwise the code's entry gives it.
-    const { next, see } = hintOf(code, (e as { next?: unknown }).next as string | undefined);
+    const { next, see } = hintOf(code, own);
     // stdout of nf mcp carries only the protocol, so its failures go to stderr.
     if (process.argv[2] === "mcp") {
       err(`nf mcp: ${code}: ${message}`);

@@ -172,8 +172,8 @@ describe("the default guide", () => {
   });
 
   it("takes the topics a script needs most first when they do not all fit", async () => {
-    // Twenty sources make the default long enough that some topics must be left out.
-    const many = Array.from({ length: 20 }, (_, i) => ({ entry: entry(`s${i}`, async () => fakeAdapter(`s${i}`, [], { shop, writer: true })) }));
+    // Two sources and the full script.d.ts leave too little room for every other topic.
+    const many = Array.from({ length: 2 }, (_, i) => ({ entry: entry(`s${i}`, async () => fakeAdapter(`s${i}`, [], { shop, writer: true })) }));
     const text = await guideText(input({ sources: many }), [], true);
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(GUIDE_ALL_BYTES);
     expect(text).toContain("\n## script.d.ts\n");

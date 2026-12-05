@@ -369,6 +369,15 @@ describe("saved scripts as tools", () => {
     expect(bad.content[0]!.text).toMatch(/Input validation error/);
     expect(listRuns(runsDir)).toHaveLength(1);
   });
+
+  it("refuses a saved script deleted since the server started as JSON with next and see", async () => {
+    const configPath = project({ "region-customers": SAVED });
+    const c = await connect(base({ configPath }));
+    rmSync(join(configPath, "..", "scripts", "region-customers.ts"));
+    const r = await call(c, "region-customers", { region: "Central" });
+    expect(r.isError).toBe(true);
+    expect(json(r)).toEqual({ error: { code: "USAGE", message: expect.stringMatching(/^no saved script region-customers/), next: expect.any(String), see: "nf guide USAGE" } });
+  });
 });
 
 describe("the identity at start", () => {
