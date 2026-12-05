@@ -12,7 +12,8 @@ const tmp = mkdtempSync(join(root, ".nf-library-"));
 const project = join(tmp, "project");
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 
-describe("nf as a library", () => {
+// Each test starts node or tsc, which can take more than the default 5 s on a busy CI runner.
+describe("nf as a library", { timeout: 120_000 }, () => {
   beforeAll(() => installNf(project, join(tmp, "packs")), 300_000);
 
   it("exports run, the connect functions, runConformance and loadConfig from its package name", () => {
