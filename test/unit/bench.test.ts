@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CatalogColumn } from "../../spec/adapter.js";
 import { C_CALLS, countEvidence, createArm, missingCatalogCalls } from "../../bench/lib/arms.mjs";
@@ -785,7 +786,7 @@ describe("comparing a rerun with the original", () => {
   });
 
   it("runs as a script on two results files, and stops with a usage line when given one", () => {
-    const script = new URL("../../bench/compare.mjs", import.meta.url).pathname;
+    const script = fileURLToPath(new URL("../../bench/compare.mjs", import.meta.url));
     const a = join(tmp, "original.json");
     const b = join(tmp, "rerun.json");
     writeFileSync(a, JSON.stringify(original));
@@ -802,7 +803,7 @@ describe("comparing a rerun with the original", () => {
 
 describe("the harness version in a results file", () => {
   it("names the commit and whether a tracked file differed from it, and only the package version outside a checkout", () => {
-    const here = harnessVersion(new URL("../..", import.meta.url).pathname);
+    const here = harnessVersion(fileURLToPath(new URL("../..", import.meta.url)));
     expect(here.commit).toMatch(/^[0-9a-f]{40}$/);
     expect(typeof here.modified).toBe("boolean");
     expect(here.package_version).toBe(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version);

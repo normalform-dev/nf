@@ -432,7 +432,9 @@ async function loadBeaver() {
 async function birdQuestions() {
   const tablesOf = await birdTables();
   const loaded = new Set(JSON.parse(readFileSync(join(BIRD.dir, "loaded.json"), "utf8")).databases);
-  return readFileSync(join(BIRD.dir, BIRD.questions.file), "utf8")
+  const file = join(BIRD.dir, BIRD.questions.file);
+  await checkDigest(file, BIRD.questions.sha256);
+  return readFileSync(file, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l))

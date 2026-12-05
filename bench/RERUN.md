@@ -9,13 +9,13 @@ The rerun has four stages: load the data, estimate the cost, run the two phases,
 - Node 22.18 or later, on macOS or Linux. The commands below are for a POSIX shell.
 - An Anthropic API key with access to `claude-sonnet-5-5`, the model of the original run, and with enough credit for the estimate the harness prints in step 2.
 - About 10 GB of free disk. The downloads take about 2.5 GB, and the loaded databases about 5 GB.
-- Read access to [normalform-dev/nf](https://github.com/normalform-dev/nf) on GitHub, and an account there to open the pull request.
+- A GitHub account that can read [normalform-dev/nf](https://github.com/normalform-dev/nf) and fork it, to submit your results by pull request. The [`gh`](https://cli.github.com) command line tool makes step 5 shorter but is optional.
 
 ## What a rerun costs and how long it takes
 
 The cost of the full benchmark comes from the estimate in step 2, which samples a few questions per arm and projects the whole run. Read its total before you go on. As a guide, the phase 1 baseline asked arms A, B and `nf` 581 questions each for $34.04, and the design capped the original phase 3 run at $100, a cap that assumed arms A, B and `nf` would mostly reuse the baseline's records. A rerun asks those arms afresh, as step 3 explains, so it costs more than the original run did.
 
-The baseline's 1,743 runs took about half an hour with 8 questions in flight (`--concurrency 8`), or about an hour at the default of 4. A rerun of phase 3 asks about as many runs, 181 in the warm-up and 4 × 418 in the measure phase, but how long arm C's runs take has not been measured yet. Nobody has timed the download and load either; on a fast connection, expect it to take tens of minutes.
+The baseline's 1,743 runs took about half an hour with 8 questions in flight (`--concurrency 8`), or about an hour at the default of 4. A rerun of phase 3 asks about as many runs, 181 in the warm-up and 4 × 418 in the measure phase, but how long arm C's runs take has not been measured yet. The download of BEAVER's 2.26 GB file took three minutes on one connection; the BIRD download and the load of both sets have not been timed.
 
 ## 1. Get the code and the data
 
@@ -126,16 +126,23 @@ Move them only after the measure phase has finished, because it reads the warm-u
 <the output of node bench/compare.mjs>
 ```
 
-Commit only the folder, and open a pull request against `main`:
+Fork [normalform-dev/nf](https://github.com/normalform-dev/nf) on GitHub, then commit only the folder to a branch and push it to your fork. The `gh` command line tool does both in a few lines:
 
 ```bash
+gh repo fork --remote --remote-name fork
 git checkout -b rerun/<your-github-user>-<yyyy-mm-dd>
 git add bench/results/reruns/<your-github-user>-<yyyy-mm-dd>
 git commit -m "Rerun of the phase 3 benchmark by <your-github-user>"
-git push -u origin HEAD
+git push -u fork HEAD
 ```
 
-Leave `bench/data/` out: it holds the downloads, the database server and its password, and git ignores it.
+Open a pull request from that branch into `main` of normalform-dev/nf:
+
+```bash
+gh pr create --repo normalform-dev/nf --base main --title "Rerun of the phase 3 benchmark by <your-github-user>" --body-file bench/results/reruns/<your-github-user>-<yyyy-mm-dd>/README.md
+```
+
+Without `gh`, fork the repository on its GitHub page, push the branch to your fork with `git push`, and open the pull request from the fork's page. Leave `bench/data/` out of the commit: it holds the downloads, the database server and its password, and git ignores it.
 
 ## What a rerun depends on
 
