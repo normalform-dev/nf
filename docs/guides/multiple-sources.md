@@ -45,7 +45,7 @@ sources:
 runsDir: ../.nf/runs
 ```
 
-`restricted` makes `nf` replace each value of `customers.name` with a token before a script sees it, as [Restricted columns](../security.md#restricted-columns) explains, and `statementTimeoutMs` stops any statement on the archive after two seconds. The entry could go in `examples/nf.yaml` itself, but the examples keep it in a second file so that `examples/nf.yaml` works without `shop_archive`.
+`restricted` makes `nf` replace each value of `customers.name` with a token before a script sees it, as [Restricted columns](../security.md#restricted-columns) explains, and `statementTimeoutMs` stops any statement on the archive after two seconds. The entry could go in `examples/nf.yaml` itself, but the examples keep it in a second file so that `nf sources --check` on `examples/nf.yaml` passes without `shop_archive`.
 
 Check that `nf` can sign on to both sources:
 

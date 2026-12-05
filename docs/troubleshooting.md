@@ -24,15 +24,15 @@ A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise
 
 ### `source shop: sign-on failed: ...`
 
-`nf` could not connect as the source's reader or writer. The message's end gives the cause:
+`nf` could not connect as the reader or writer. The message's end gives the cause:
 
 | Message ends with | Fix |
 |---|---|
 | `connect ECONNREFUSED 127.0.0.1:54399` | Start the database, or fix `host` and `port` |
-| `password authentication failed for user "nf_reader"` | Set the variable that the source's `password` reads, such as `NF_READER_PASSWORD` |
+| `password authentication failed for user "nf_reader"` | Set the variable that `password` reads |
 | `database "nosuchdb" does not exist` | Fix `database` |
 
-With a wrong password, `nf sources --check` exits 5 and prints:
+With a wrong password, `nf sources --check` exits 5:
 
 ```json
       "check": {

@@ -61,7 +61,7 @@ Each example is a tested script on the sample shop. Print one with `nf guide exa
 
 **Never run `nf run --mode apply` and never pass `--approve`. Run the change in propose mode, then stop and give the person the change's token, its affected row count and its sample.**
 
-A proposal runs the statement in a transaction that is rolled back, so it writes nothing. Only a person approves a token, and they approve it by running the apply themselves: tell them that the command is the same `nf run` with the same `--args`, plus `--mode apply --approve <token>`. Through MCP, the `run` tool refuses apply mode, and it refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
+A proposal runs the statement in a transaction that is rolled back, so it writes nothing. Only a person approves a token, and they approve it by running the apply themselves. Give them that command, as [references/changes.md](references/changes.md) shows: the same script and `--args`, plus `--mode apply --approve <token>`. When the script came from stdin or the `run` tool, name the file that the envelope gives in `script.path`. Through MCP, the `run` tool refuses apply mode, and it refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
 
 ## 5. Stay inside the budgets
 

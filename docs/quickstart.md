@@ -103,7 +103,7 @@ It prints one entry per source, with the full path of the file in `from`:
 }
 ```
 
-`"ok": true` means that `nf` signed on, and `"safe": true` with `"can_write": false` means that `nf_reader` holds no write privilege, so a run accepts it. The level says what `nf` can do with the source: level 1 reads, level 2 also makes the database refuse writes, and level 3, which needs a writer, also proposes and applies changes. `"conformance": "declared"` means that the level is the adapter's own claim, which `nf adapter test` can prove.
+`"ok": true` means that `nf` signed on, and `"safe": true` with `"can_write": false` means that `nf_reader` holds no write privilege, so a run accepts it. The level says what `nf` can do with the source: level 1 reads, level 2 also describes and explains statements and has the database refuse writes, and level 3, which needs a writer, also proposes changes. `"conformance": "declared"` means that the level is the adapter's own claim, which `nf adapter test` can prove.
 
 ## Read the guide
 
@@ -244,7 +244,7 @@ The run worked if `ok` is `true` and Central's revenue is `"1463915.10"`. Confir
 echo $?
 ```
 
-It prints `0`. A run that fails prints an envelope with `"ok": false` and an `error` whose `next` says what to do, and exits with a code from 1 to 7 that the [reference](reference.md#exit-codes) lists.
+It prints `0`. A failed run prints `"ok": false` and an `error` whose `next` says what to do, and exits with a code from 1 to 7 that the [reference](reference.md#exit-codes) lists.
 
 ## Use your own database
 
