@@ -250,3 +250,14 @@ The first wave of phase 3 (field notes, restricted columns, the workspace and th
 - *No live US trademark covers NORMAL FORM or NORMALFORM.* EU and UK registers could not be searched reliably. A GitHub organization `normalform-ai` builds AI-agent tooling. The domains `normalform.dev`, `.com`, `.ai`, `.org` and `.net` are registered, and `normalform.io` appears free.
 - *The command `nf` is crowded.* Foreman's `nf` has about 70,000 npm downloads a week, and other packages named `nf` exist on npm and PyPI.
 - *The Toolbox draft proposes a tool type, not a new `kind: script`* as the roadmap says. Toolbox already uses `kind` for its primitives, and only its core team has added a new kind. The draft leaves a new kind as an open question and is candid that this project's benchmark did not show the claimed token savings.
+
+### Phase 4: the MCP server, `nf mcp` (PR #27)
+
+**What landed.** `nf mcp` serves three fixed tools over stdio, `search`, `describe` and `run`, plus one tool per named tool and saved script. The phase 4 gate's third item passes: an MCP client from the SDK, calling only those three tools, runs the revenue question and gets the oracle's figures, Central 1,463,915.10 for 2025 included (test/pg/mcp.test.ts).
+
+**Decisions.**
+- *`search` is one `catalog.search` call* in a script that gets every source, and the server adds the named tools and saved scripts whose name or description matches. While PR #27 was open, `catalog.search` was not on main, so the first version read `catalog.columns()` table by table and had to run without the statement and rows budgets. When PR #28 merged, I switched it to `catalog.search` and gave the budgets back to `search`; only `describe` without a statement, which renders every table's row type, still runs without them, because its cost grows with the catalog as `nf types`' does.
+- *`--mode` is the highest mode `run` allows*, `observe` by default; `apply` is refused at start, because applying needs a person's approval and stays on the CLI.
+- *A name clash stops the server.* A named tool or saved script called `search`, `describe` or `run`, or a saved script with a named tool's name, fails at start with `BAD_CONFIG` rather than being renamed or skipped.
+- *Tokens come from `NF_AUTH_<SERVICE>`* and are verified once at start; a bad token stops the server with exit 5 and nothing on stdout.
+- *Not verified:* no real Claude Code or Claude Desktop session has used the server; the tests use the SDK's own client.

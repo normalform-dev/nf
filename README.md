@@ -150,7 +150,7 @@ export default async function () {
 }
 ```
 
-Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose`, `tools` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts). One of them, `local`, is the run's [workspace](docs/reference.md#workspace), where a script joins rows from several databases without the rows passing through the script.
+Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose`, `tools` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts). One of them, `local`, is the run's [workspace](docs/reference.md#workspace), where a script joins rows from several databases without the rows passing through the script. Before it writes a query, a script can find its way around an unfamiliar database with the [catalog content](docs/reference.md#catalog-content) calls: `catalog.search("cust")` finds the tables, columns and accepted field notes whose name or text contains a word, `catalog.sample("orders", 5)` returns a few rows of a table, and `catalog.profile("orders")` measures each column's nulls, distinct values, range and most common values.
 
 Create a `scripts` folder in the repository and save the script in it as `scripts/orders-by-status.ts`:
 
@@ -246,6 +246,7 @@ If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code. Its [field notes](docs/reference.md#field-notes) section explains how a script proposes a note about a table or column, and how a person accepts it with `nf notes` so that later runs see it.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
 - [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
+- [docs/mcp.md](docs/mcp.md) adds `nf` to an MCP client such as Claude Code or Claude Desktop with `nf mcp`, so that an agent can search the catalog, read row types and run scripts as tools.
 - [docs/toolbox.md](docs/toolbox.md) runs the tools of an existing MCP Toolbox `tools.yaml` from a script, with parameters filled from a signed-in user's token.
 - [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example, and how `nf adapter test` checks that a connector reaches the level its card states.
 - To keep a script that answered a question well, save it with `nf scripts save <name> --from-run <run id>`, which you can find with `nf runs`, and run it again later with `nf run --script <name> --args '{...}'`. The reference's [Saved scripts](docs/reference.md#saved-scripts) section describes the file and its `@param` lines.
