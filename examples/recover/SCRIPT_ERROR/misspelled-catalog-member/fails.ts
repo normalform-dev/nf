@@ -1,5 +1,5 @@
 // Question: Which tables and columns mention orders?
-// Uses: catalog.search
+// Uses: catalog
 export const meta = { name: "find-orders", description: "Search the catalog for orders" } satisfies ScriptMeta;
 
 export default async function () {
