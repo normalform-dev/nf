@@ -112,13 +112,21 @@ describe("saved scripts", () => {
 
   it("are listed, when one cannot be read, with an error that carries next and see and a code from the reference", async () => {
     writeFileSync(join(scripts, "syntax.ts"), "export const meta = { name: 'b', description: 'b' ;\n");
+    // Code at the top of the module that fails, or never ends, while meta is read keeps nf's own code.
+    writeFileSync(join(scripts, "throws.ts"), "const x = args.a.b;\nexport const meta = { name: 't', description: 't' };\nexport default async function () { return x; }\n");
+    writeFileSync(join(scripts, "loops.ts"), "while (true) {}\nexport const meta = { name: 'l', description: 'l' };\nexport default async function () {}\n");
     // A folder named like a script cannot be read, as an unreadable file cannot, and fails with Node's EISDIR.
     mkdirSync(join(scripts, "folder.ts"));
     const list = await listSavedScripts(config);
-    rmSync(join(scripts, "syntax.ts"));
+    for (const f of ["syntax.ts", "throws.ts", "loops.ts"]) rmSync(join(scripts, f));
     rmSync(join(scripts, "folder.ts"), { recursive: true });
     const syntax = list.find((s) => s.name === "syntax");
     expect(syntax).toMatchObject({ error: { code: "SCRIPT_SYNTAX", message: expect.any(String), next: expect.any(String), see: "nf guide SCRIPT_SYNTAX" } });
+    for (const name of ["throws", "loops"]) {
+      const entry = list.find((s) => s.name === name);
+      expect(entry && "error" in entry && entry.error.code, name).toMatch(/^(BAD_SCRIPT|SCRIPT_\w+)$/);
+      expect(entry && "error" in entry && entry.error.see, name).toMatch(/^nf guide (BAD_SCRIPT|SCRIPT_\w+)$/);
+    }
     const folder = list.find((s) => s.name === "folder");
     expect(folder).toMatchObject({ error: { code: "INTERNAL", message: expect.stringMatching(/EISDIR/), see: "nf guide INTERNAL" } });
     expect(folder && "error" in folder && folder.error.next).toMatch(/its path and the message/);
