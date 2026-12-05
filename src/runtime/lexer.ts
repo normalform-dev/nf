@@ -35,15 +35,15 @@ export interface LexOptions {
 
 // PostgreSQL lets a name start with a letter, an underscore or any character above 0x7F, and continue with
 // digits and $ too. Both halves of a surrogate pair are above 0x7F, so a character outside the BMP is a name character.
-const NAME_START = /[A-Za-z_]|[^\x00-\x7f]/;
+const NAME_START = /[A-Za-z_]|[\u0080-\uffff]/;
 // PostgreSQL's white space, and nothing more. JavaScript's \s also matches characters above 0x7F, such as
 // U+00A0, which PostgreSQL reads as name characters: skipping one would let a "$" after it open a dollar
 // quote here where PostgreSQL reads a name, and the "string" could then hide a real call.
 const WHITE_SPACE = /[ \t\n\r\f\v]/;
-const NAME_PART = /[A-Za-z0-9_$]|[^\x00-\x7f]/;
+const NAME_PART = /[A-Za-z0-9_$]|[\u0080-\uffff]/;
 // A dollar quote's tag is a name without $.
 const DOLLAR_TAG =
-  /\$(?:(?:[A-Za-z_]|[^\x00-\x7f])(?:[A-Za-z0-9_]|[^\x00-\x7f])*)?\$/y;
+  /\$(?:(?:[A-Za-z_]|[\u0080-\uffff])(?:[A-Za-z0-9_]|[\u0080-\uffff])*)?\$/y;
 const NUMBER = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 /** The match of a sticky expression at index i, or null. */
 const at = (re: RegExp, text: string, i: number) => {
@@ -181,7 +181,7 @@ function decodeUnicodeNames(tokens: Token[]): Token[] {
       out.push(t);
       continue;
     }
-    let escape = "\\";
+    let escapeChar = "\\";
     const a = tokens[k + 1];
     const b = tokens[k + 2];
     if (
@@ -190,28 +190,28 @@ function decodeUnicodeNames(tokens: Token[]): Token[] {
       a.text.toUpperCase() === "UESCAPE" &&
       b?.kind === "string"
     ) {
-      escape = b.text;
+      escapeChar = b.text;
       k += 2;
     }
     out.push({
       kind: "word",
-      text: decodeEscapes(t.text, escape),
+      text: decodeEscapes(t.text, escapeChar),
       quoted: true,
     });
   }
   return out;
 }
 
-function decodeEscapes(raw: string, escape: string): string {
-  if (escape.length !== 1) return raw;
+function decodeEscapes(raw: string, escapeChar: string): string {
+  if (escapeChar.length !== 1) return raw;
   let out = "";
   for (let i = 0; i < raw.length; ) {
-    if (raw[i] !== escape) {
+    if (raw[i] !== escapeChar) {
       out += raw[i++];
       continue;
     }
-    if (raw[i + 1] === escape) {
-      out += escape;
+    if (raw[i + 1] === escapeChar) {
+      out += escapeChar;
       i += 2;
       continue;
     }

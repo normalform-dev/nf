@@ -82,6 +82,32 @@ describe("the lexer finds routine calls", () => {
     ]);
   });
 
+  it("reads every character above U+007F as a name character, in a name and in a dollar quote's tag, and U+007F as none", () => {
+    expect(lex("SELECT a\u007fb", PG).map((t) => t.kind)).toEqual([
+      "word",
+      "word",
+      "punct",
+      "word",
+    ]);
+    expect(calls("SELECT $\u007f$ pg_advisory_lock(1) $\u007f$")).toEqual([
+      "pg_advisory_lock",
+    ]);
+    for (const c of ["\u0080", "\u00ff", "\ud7ff", "\uffff", "\u{1F600}"]) {
+      expect(
+        lex(`SELECT ${c}a${c}`, PG).map((t) => [t.kind, "text" in t && t.text]),
+        JSON.stringify(c),
+      ).toEqual([
+        ["word", "SELECT"],
+        ["word", `${c}a${c}`],
+      ]);
+      const tag = `$${c}$`;
+      expect(
+        calls(`SELECT ${tag} pg_advisory_lock(1) ${tag}`),
+        JSON.stringify(c),
+      ).toEqual([]);
+    }
+  });
+
   it("skips only PostgreSQL's white space, and reads other white space characters as name characters", () => {
     // PostgreSQL reads U+00A0$q$ and b$q$ as two names with a real call between them.
     expect(calls("SELECT 1 AS \u00a0$q$, pg_advisory_lock(1) AS b$q$")).toEqual(
