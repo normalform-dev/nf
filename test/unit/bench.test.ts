@@ -527,7 +527,7 @@ describe("the notes policy", () => {
     const dir = join(tmp, "policy");
     // A warm-up run of arm C proposes two notes through the runtime and the database's notes folder.
     const arm = await createArm("C", { database: "db", notesDir: dir, propose: true, runtime: { run, connectPostgres: async () => source() } });
-    expect(arm.system).toMatch(/propose a field note/);
+    expect(arm.system).toMatch(/propose at least one field note/);
     const proposed = await arm.handle("run_script", {
       script: `export const meta = { name: "t", description: "t" };
 export default async () => {
@@ -561,7 +561,7 @@ export default async () => {
     // In the measure phase arm C is not asked for notes, and its runs are served the accepted one only.
     const measured = await createArm("C", { database: "db", notesDir: dir, runtime: { run, connectPostgres: async () => source() } });
     expect(measured.system).toMatch(/catalog\.search/);
-    expect(measured.system).not.toMatch(/propose a field note/);
+    expect(measured.system).not.toMatch(/propose at least one field note/);
     const read = await measured.handle("run_script", { script: `export const meta = { name: "t", description: "t" };\nexport default async () => (await catalog.notes("orders")).map((n) => [n.text, n.accepted_by]);` });
     expect(JSON.parse(read.text!).result).toEqual([["status is open or shipped", POLICY_BY]]);
   });
