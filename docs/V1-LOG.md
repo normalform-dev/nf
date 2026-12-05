@@ -209,3 +209,44 @@ The first wave of phase 3 (field notes, restricted columns, the workspace and th
 **Merge.** The two parts conflicted only where both added options and table rows. I resolved the conflicts keeping both sides and connected `nf sources` to the Toolbox sources, which the CLI part had left as a hook, with a test. Then 443 unit tests and 144 PostgreSQL tests passed locally, and so did CI.
 
 **Deferred.** `secure`, `map` and multi-identifier template parameters; Toolbox's MCP-wide authorization; Toolbox source types other than `postgres`; `--limit` and pruning for `nf runs`. Verification against real Google tokens and a real Toolbox binary loading the fixture is untested.
+
+### Phase 3 wave 1: field notes (PR #18), the workspace (PR #19), restricted columns (PR #20) and the BEAVER check (PR #23)
+
+**What changed.**
+
+- *Field notes.* A script proposes a note with `notes.propose({ table, column?, text, evidence })`. The note is written to `notes/<source>/<id>.json` with status `proposed` when the run returns, and a later run sees it through `catalog.notes(table)` only after `nf notes accept <id> --by <name>`. Staleness is recomputed from the columns digest on every read. Both gate items for notes pass on PostgreSQL.
+- *The workspace.* `local` is DuckDB in memory, opened with external access, extensions and persistent secrets off and its configuration locked. `local.table(name, query)` copies a source's rows on the host side, so they never enter the sandbox, and charges them to the `rows` meter. The gate's cross-source script, with customers from PostgreSQL and revenue from Db2 for i, returns the oracle's totals.
+- *Restricted columns.* Contract 1.1 adds `Column.origin`, `features.columnOrigin` and a card list `exposing { routines, relations, statements }`. A restricted value becomes `tok_` plus an HMAC of the value under `.nf/token.key` before it reaches the sandbox, the evidence, the journal, the workspace or the run folder. Every attempt in the design's gate list except `catalog.sample` and `catalog.profile`, which do not exist yet, either returns tokens or is refused with `RESTRICTED`. The test searches the envelope, the journal and the run folder for every raw value after each attempt.
+- *The BEAVER check.* The low BEAVER scores were mostly the dataset's difficulty, as the BEAVER authors themselves report about 11% for agent frameworks, plus four harness faults. Ten gold answers were over the 10,000-row answer cap, four compared dates or floor numbers stored as text, one MySQL translation dropped the subtotals the question asked for, and the scorer demanded a row order that 12 gold queries did not fix. `bench/data-fixes/beaver-gold.json` keeps each original gold query beside its port or fix. BEAVER now has 99 usable questions instead of 81, and BIRD's scores do not change.
+
+**What testing and review found.**
+
+- *Restricted columns: two leaks the design missed.* PostgreSQL's statistics views (`pg_stats`) printed raw values in their histograms, and a prepared statement outlives the rollback after each statement, so `PREPARE` and `EXECUTE` slipped past the check. Both are now on the card's `exposing` list. The review also found that the change token was an unkeyed hash over the raw rows, so it is now keyed on sources with restricted columns. It also found that an engine error during `apply` kept its raw message.
+- *The workspace.* DuckDB exposed the home directory path through `duckdb_settings()`, which is now set to a fixed fake path. A run that loaded only rows it held never closed DuckDB. `--resume` copied rows without charging the budget.
+- *Field notes.* A note that went stale and whose columns changed back could never be accepted again. Note text was unbounded, so a script in `observe` could fill the disk; it is now capped at 2,000 characters. A failed call was accepted as evidence.
+- *Integration.* The four parts were built in parallel with phase 4's named tools and trace tags, and one agent merged them in order. It made named tools pass through the restricted-column step. It made that step read the statement without its trace tag. It routed workspace loads through the tokenizer, which needed the columns' origins from the host's own record, because the sandbox's copy has them stripped.
+- *Db2 for i.* The conformance kit's new syntax-error statement, `FROM FROM`, is read by Db2 for i as a table named `FROM`, so the kit now uses a stray closing parenthesis, which every engine rejects. The real IBM i passes 86 of 86 Mapepire tests.
+- *A QuickJS out-of-memory crash.* When QuickJS runs out of memory inside a job, it throws `null`, which the runtime reported as `SCRIPT_ERROR: Error: null`. It is now `SCRIPT_MEMORY_LIMIT`.
+
+**Decisions.**
+
+- **What restricted columns guarantee, and what they do not.** This is the decision most worth your review. No raw value of a restricted column passes through `nf` into a row, an evidence entry, the journal, the workspace or the run folder. That stops accidental exposure. It does not stop a script that is trying: the review rebuilt every customer name from a filtered `count(*)`, one question at a time, and returned them as the script's own result in `observe` mode. Stopping that would mean refusing every filter, join or order on a restricted column. The check cannot do that reliably from a statement's text, and it would also break most legitimate scripts. `docs/security.md` therefore says that column privileges in the database are the hard boundary, and that restricted columns are a second layer against accidents. If you want restricted columns to hold against an adversarial script, the design must change, for example to refusing every statement that mentions a restricted table and leaving only the workspace path.
+- *A view gets no origin*, because PostgreSQL keeps no column lineage for views, so a statement that names any view on a restricted source must trace every column or be refused. *The exposed test matches names in any letter case as bare words*, which refuses more than necessary but never less.
+- *Tokens are an HMAC over the JSON text of the wire value*, so the text `"42"` and the number `42` get different tokens.
+- *A `nf.yaml` cannot yet give a Toolbox source a `restricted:` list*, because Toolbox sources keep their own names. A library caller can pass one; the reference and the security page say so.
+- *DuckDB runs each statement on its own connection*, because an interrupt stops everything on a connection, and a deadline must stop only its own statement. *A query load ignores `.opts({ limit })`* and refuses a result the budget cuts, because loading part of a table would make a join silently wrong.
+- *A note's id is a digest of its source, subject, text and columns digest*, so a repeat proposal finds the same file, and nothing is ever overwritten except a stale note that is proposed again. *Proposing a note costs one statement*, so the statement budget also bounds how many notes a run can write.
+- *For BEAVER, gold queries whose row order is undetermined are compared as sets*, and the answer cap counts every row of the gold query.
+
+**Deferred.** A tie-aware ordered comparison in the scorer; a memory limit for the workspace; Arrow loads; restricted columns marked by a card or a note; a lock between processes on note files.
+
+### Phase 5 drafts (PR #25)
+
+`docs/name-check.md` records the name check, and `docs/drafts/` holds two unsent drafts: a feature request to the MCP Toolbox maintainers and a request for outside review of the spec draft. Two independent agents tried to refute each research finding before it was used, and a cold reader opened more than 30 of the cited sources and corrected the drafts where they overstated them. Nothing was sent, posted or registered.
+
+**For you to decide (all listed at the end of the name check):**
+
+- *The npm scope `@normalform` belongs to an unrelated npm user.* So `@normalform/adapter-kit` must be renamed before anything is published, and `@normal-form`, `@normalform-dev` and `@nfdb` are free. The unscoped npm name `normalform` is free.
+- *No live US trademark covers NORMAL FORM or NORMALFORM.* EU and UK registers could not be searched reliably. A GitHub organization `normalform-ai` builds AI-agent tooling. The domains `normalform.dev`, `.com`, `.ai`, `.org` and `.net` are registered, and `normalform.io` appears free.
+- *The command `nf` is crowded.* Foreman's `nf` has about 70,000 npm downloads a week, and other packages named `nf` exist on npm and PyPI.
+- *The Toolbox draft proposes a tool type, not a new `kind: script`* as the roadmap says. Toolbox already uses `kind` for its primitives, and only its core team has added a new kind. The draft leaves a new kind as an open question and is candid that this project's benchmark did not show the claimed token savings.
