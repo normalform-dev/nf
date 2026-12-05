@@ -5,7 +5,7 @@
 import type { DialectCard, ErrorCode, Identity } from "../../../../spec/adapter.js";
 import { lex } from "../../../runtime/lexer.js";
 import { SIDE_EFFECT_ROUTINES } from "../../postgres/index.js";
-import type { EngineProfile, ProfileConfig, ReadRows } from "./profile.js";
+import { type EngineProfile, jdbcEscape, type ProfileConfig, type ReadRows } from "./profile.js";
 
 const IDENTITY_SQL = `
   SELECT current_user, r.rolsuper, current_setting('server_version'), current_schema(),
@@ -77,7 +77,7 @@ export const postgresql: EngineProfile = {
       notes: [
         "This is PostgreSQL through pgjdbc and the Mapepire server, a test bed for the JDBC path. Use the postgres source type to reach PostgreSQL.",
         "Parameters are ? markers, so the jsonb operators ?, ?| and ?& cannot be written; use jsonb_exists, jsonb_exists_any and jsonb_exists_all.",
-        "A dollar-quoted string ($$...$$) is refused, because the guard reads statements with ? parameters without dollar quoting.",
+        "A dollar-quoted string ($$...$$) is refused, because the guard reads statements with ? parameters without dollar quoting. So is a JDBC escape clause such as {fn ...}, which pgjdbc rewrites before PostgreSQL sees it.",
         "Unquoted names fold to lower case; a quoted name must match the stored case.",
         "numeric arrives as a string; bigint arrives as a string when it does not fit a JavaScript number.",
         "timestamptz arrives in UTC with a Z; timestamp without time zone arrives with no zone.",
@@ -100,10 +100,11 @@ export const postgresql: EngineProfile = {
   refuse(text: string) {
     // The bridge's guard reads a statement as the card's parameter style says, and with ? parameters it does not
     // know dollar quoting, which pgjdbc and PostgreSQL do. A statement that reads differently with dollar quoting
-    // could hide a call from the guard, so it is refused.
+    // could hide a call from the guard, so it is refused. So is a JDBC escape, which pgjdbc rewrites.
     const plain = JSON.stringify(lex(text, { quote: '"', dollarQuotes: false }));
     const dollar = JSON.stringify(lex(text, { quote: '"', dollarQuotes: true }));
-    return plain === dollar ? null : "a dollar-quoted string ($$...$$) cannot be used through the mapepire adapter; use a standard string literal";
+    if (plain !== dollar) return { code: "SYNTAX", message: "a dollar-quoted string ($$...$$) cannot be used through the mapepire adapter; use a standard string literal" };
+    return jdbcEscape(text, false);
   },
   columnName: (label) => label,
   errorCode(sqlstate: string | undefined): ErrorCode {

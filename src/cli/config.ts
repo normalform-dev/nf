@@ -23,6 +23,8 @@ export interface SourceConfig extends PostgresConfig {
   driver?: string;
   java?: string;
   allowWritableReader?: boolean;
+  /** For type: mapepire with engine db2i, accept a profile with *ALLOBJ, *SECADM or *SERVICE. The envelope warns. */
+  allowSpecialAuthorities?: boolean;
   /** For type: module, the connector: a path relative to nf.yaml, or a package name resolved from the folder that holds nf.yaml. */
   module?: string;
   /** For type: module, a statement that the source's account may only read. A level 1 connector is refused without it. */
@@ -82,6 +84,10 @@ export function loadConfig(explicit?: string): Config {
     if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
     // Only the fields this source uses are interpolated, so an unrelated source's variables need not be set.
     const v = s as Record<string, unknown>;
+    // The runtime refuses an identity that can bypass read-only mode. Only a Db2 for i source may accept one,
+    // because no Db2 for i profile is provably read-only (see docs/security.md); a PostgreSQL superuser never is.
+    if (v.allowSpecialAuthorities !== undefined && (v.type !== "mapepire" || v.engine !== "db2i" || typeof v.allowSpecialAuthorities !== "boolean"))
+      throw new UsageError(`${path}: sources.${name}.allowSpecialAuthorities: only a mapepire source with engine db2i takes it, as true or false`, "BAD_CONFIG");
     if (v.type === "module") {
       if (typeof v.module !== "string" || !v.module.trim())
         throw new UsageError(`${path}: sources.${name}.module: name the connector, as a path relative to this file or as a package name`, "BAD_CONFIG");

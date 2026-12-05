@@ -43,24 +43,16 @@ describe.skipIf(!enabled)("the mapepire adapter on Db2 for i through jt400", () 
     expect(a.card).toMatchObject({ engine: "db2i", level: 2, contract: "1.0", limit: "fetch-first" });
     expect(a.card.version).toMatch(/^7\.\d+$/);
     expect(a.job?.split("/")).toHaveLength(3);
-    expect(a.identity).toMatchObject({ safe: true, canWrite: true });
+    // A profile with *ALLOBJ, *SECADM or *SERVICE is unsafe, whatever the source sets; the runtime refuses it
+    // unless the source sets allowSpecialAuthorities.
+    const special = a.identity.reasons.filter((r) => r.startsWith("special authority"));
+    expect(a.identity).toMatchObject({ safe: special.length === 0, canWrite: true });
     expect(a.identity.user.toUpperCase()).toBe(user!.toUpperCase());
     expect(a.writerUser).toBeUndefined();
     expect(a.transaction).toBeUndefined();
     const counts = await a.execute(`SELECT (SELECT COUNT(*) FROM regions) AS regions, (SELECT COUNT(*) FROM order_lines) AS order_lines FROM sysibm.sysdummy1`, [], opts());
     expect(counts.rows, `run examples/mapepire/seed-ibmi.mjs to load ${library}`).toEqual([{ regions: 5, order_lines: 60000 }]);
   });
-
-  it("refuses a profile with *ALLOBJ, *SECADM or *SERVICE unless the source allows it", async () => {
-    const strict = await connectMapepire({ ...ibmiConfig, allowWritableReader: false });
-    try {
-      const unsafe = strict.identity.reasons.filter((r) => r.startsWith("special authority"));
-      expect(strict.identity.safe).toBe(unsafe.length === 0);
-      expect(strict.identity.canWrite).toBe(true);
-    } finally {
-      await strict.close();
-    }
-  }, 120_000);
 
   it("sends each value in its portable wire form, with folded names in lower case", async () => {
     const r = await a.execute(`SELECT CAST(10.10 AS DECIMAL(10,2)) AS price, CAST(9007199254740993 AS BIGINT) AS big, 42 AS small,
@@ -101,6 +93,9 @@ describe.skipIf(!enabled)("the mapepire adapter on Db2 for i through jt400", () 
     expect(await failure(a.execute("INSERT INTO regions VALUES (99, 'x')", [], opts()))).toMatchObject({ code: "READ_ONLY", sqlstate: "42505" });
     expect(await failure(a.execute("DELETE FROM regions", [], opts()))).toMatchObject({ code: "READ_ONLY" });
     expect(await failure(a.execute("SET SCHEMA QGPL", [], opts()))).toMatchObject({ code: "READ_ONLY" });
+    // A CALL, plain or as a JDBC escape, is refused before it is sent, in every mode. The procedure does not exist.
+    expect(await failure(a.execute(`CALL ${library}.NF_NO_SUCH_PROC()`, [], opts()))).toMatchObject({ code: "READ_ONLY" });
+    expect(await failure(a.execute(`{call ${library}.NF_NO_SUCH_PROC()}`, [], opts()))).toMatchObject({ code: "SYNTAX" });
     expect(await failure(a.execute("DECLARE GLOBAL TEMPORARY TABLE session.nf_x (x INT)", [], opts()))).toMatchObject({ code: "READ_ONLY" });
     // jt400 passes a data-change table reference as a query; commitment control on the read path refuses it.
     expect(await failure(a.execute("SELECT * FROM FINAL TABLE (INSERT INTO regions VALUES (99, 'x'))", [], opts()))).toMatchObject({ code: "READ_ONLY" });

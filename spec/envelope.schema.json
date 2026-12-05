@@ -72,7 +72,7 @@
           },
           "job": {
             "type": "string",
-            "description": "The qualified name (number/user/name) of the database job that the source's reader ran in, on engines that run each connection as a job, such as Db2 for i"
+            "description": "The qualified name (number/user/name) of the database job that the source's reader signed on in, on engines that run each connection as a job, such as Db2 for i. A reader that the adapter had to replace runs its later reads in another job"
           }
         }
       }

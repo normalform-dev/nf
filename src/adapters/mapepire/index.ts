@@ -12,8 +12,8 @@
 // server; if no reply comes within two seconds after that, it stops the server and starts a new one before the
 // next call, because under memory pressure the server can stop answering without an error.
 import { existsSync } from "node:fs";
-import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type {
   Adapter, CatalogColumn, CatalogKey, CatalogSchema, CatalogTable, Column, ExecuteResult, Transaction,
 } from "../../../spec/adapter.js";
@@ -35,7 +35,7 @@ export interface MapepireConfig extends ProfileConfig {
   password?: string;
   /** The identity of the write path. Only a profile with RETURNING (postgresql) has one; with it the source is level 3. */
   writer?: { user: string; password?: string };
-  /** The server's jar-with-dependencies. Default: mapepire-server.jar in $NF_MAPEPIRE_DIR, else in ~/.nf/mapepire. */
+  /** The server's jar-with-dependencies. Default: mapepire-server.jar in $NF_MAPEPIRE_DIR, else in .nf/mapepire in nf's own folder. */
   jar?: string;
   /** The JDBC driver's jar. Default: the profile's jar (jt400.jar or postgresql.jar) in the same folder. */
   driver?: string;
@@ -45,8 +45,11 @@ export interface MapepireConfig extends ProfileConfig {
   statementTimeoutMs?: number;
 }
 
-/** A mapepire adapter also tells which database job its reader runs in, on Db2 for i. */
-export type MapepireAdapter = Adapter & { readonly job: string | null };
+/**
+ * A mapepire adapter also tells which database job its reader runs in, on Db2 for i, and the key a result column
+ * of a given name has in a row, which nf types uses so that its field names are the rows' keys.
+ */
+export type MapepireAdapter = Adapter & { readonly job: string | null; rowKey(name: string): string };
 
 /** Starts one client. Tests replace it to run the adapter against a stand-in server. */
 export type StartClient = (role: "reader" | "writer", connect: MapepireConnectOptions) => Promise<MapepireClient>;
@@ -54,9 +57,15 @@ export type StartClient = (role: "reader" | "writer", connect: MapepireConnectOp
 const GRACE_MS = 2000;
 const BLOCK = 10_000;
 
-/** Where scripts/build-mapepire.sh puts the jars, unless a source names them. */
+/**
+ * Where scripts/build-mapepire.sh puts the jars, unless a source names them: $NF_MAPEPIRE_DIR, else .nf/mapepire in
+ * nf's own folder, the one that holds its package.json and scripts/, whether nf runs from src or from dist.
+ */
 export function mapepireDir(): string {
-  return process.env.NF_MAPEPIRE_DIR || join(homedir(), ".nf", "mapepire");
+  if (process.env.NF_MAPEPIRE_DIR) return process.env.NF_MAPEPIRE_DIR;
+  let dir = dirname(fileURLToPath(import.meta.url));
+  while (!existsSync(join(dir, "package.json")) && dirname(dir) !== dir) dir = dirname(dir);
+  return join(dir, ".nf", "mapepire");
 }
 
 export async function connectMapepire(cfg: MapepireConfig): Promise<MapepireAdapter> {
@@ -122,7 +131,7 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
     if (semi >= 0 && tokens.slice(semi).some((t) => !(t.kind === "punct" && t.text === ";")))
       throw new DbError({ code: "SYNTAX", message: "one statement per call: nothing may follow a semicolon" });
     const refused = profile.refuse?.(text);
-    if (refused) throw new DbError({ code: "SYNTAX", message: refused });
+    if (refused) throw new DbError(refused);
   };
 
   const ms = (timeoutMs: number) => Math.max(1, Math.min(cap, Math.floor(timeoutMs)));
@@ -263,6 +272,7 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
     get job() {
       return reader.job;
     },
+    rowKey: (name) => profile.columnName(name),
     fragments: profile.fragments,
     describe,
     async execute(text, params, { maxRows, timeoutMs, callId }): Promise<ExecuteResult> {

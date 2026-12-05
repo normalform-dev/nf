@@ -4,12 +4,13 @@
 // reference such as SELECT ... FROM FINAL TABLE (INSERT ...), which jt400 passes as a query, is either refused
 // by Db2 on a table that is not journaled or rolled back on one that is).
 import type { DialectCard, ErrorCode, Identity } from "../../../../spec/adapter.js";
-import type { EngineProfile, ProfileConfig, ReadRows } from "./profile.js";
+import { guardRefusal } from "../../../runtime/guard.js";
+import { type EngineProfile, jdbcEscape, type ProfileConfig, type ReadRows } from "./profile.js";
 
 /** A system name for a library: what jt400's libraries property takes, and what may be pasted into SQL. */
 const LIBRARY = /^[A-Za-z$#@][A-Za-z0-9_$#@]{0,9}$/;
 
-/** The special authorities that reach far beyond tables: a profile with one is refused unless allowWritableReader. */
+/** The special authorities that reach far beyond tables: a profile with one is unsafe (see signOn). */
 const UNSAFE = ["*ALLOBJ", "*SECADM", "*SERVICE"];
 
 /**
@@ -90,8 +91,8 @@ export const db2i: EngineProfile = {
   readerProps(cfg) {
     return {
       ...this.writerProps(cfg),
-      // jt400 refuses INSERT, UPDATE, DELETE, DDL and SET on this connection, and still allows a CALL; the guard
-      // refuses CALL in observe mode. "read only" would make the Mapepire server allow only basic queries, which
+      // jt400 refuses INSERT, UPDATE, DELETE, DDL and SET on this connection, and still allows a CALL; refuse()
+      // refuses CALL in every mode. "read only" would make the Mapepire server allow only basic queries, which
       // refuses QSYS2 functions such as the identity check's.
       access: "read call",
       // Commitment control on the read path, at the level that takes no row locks for reads (*CHG). A change to
@@ -113,7 +114,7 @@ export const db2i: EngineProfile = {
     };
   },
   returning: false,
-  async signOn(read: ReadRows, cfg: ProfileConfig) {
+  async signOn(read: ReadRows) {
     const [me] = await read(`SELECT CURRENT USER, CURRENT SCHEMA, (SELECT OS_VERSION CONCAT '.' CONCAT OS_RELEASE FROM SYSIBMADM.ENV_SYS_INFO),
       (SELECT SPECIAL_AUTHORITIES FROM QSYS2.USER_INFO WHERE AUTHORIZATION_NAME = CURRENT USER),
       QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*ALLOBJ'), QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*SECADM'), QSYS2.SQL_CHECK_SPECIAL_AUTHORITY('*SERVICE')
@@ -131,13 +132,9 @@ export const db2i: EngineProfile = {
     // one that may write, and the source must set allowWritableReader. The connection and the rollback after each
     // statement then guard the read path.
     const reasons = [...unsafe.map((a) => `special authority ${a}`), "a Db2 for i profile may change any table whose authority allows it (*PUBLIC is *CHANGE by default)"];
-    const identity: Identity = {
-      user: String(user ?? "").trim(),
-      // allowWritableReader takes these authorities as the person's decision, and the envelope warns.
-      safe: unsafe.length === 0 || cfg.allowWritableReader === true,
-      canWrite: true,
-      reasons,
-    };
+    // A special authority makes the identity unsafe whatever the source says. The runtime refuses it unless the
+    // source sets allowSpecialAuthorities, and then names the authorities in the envelope's warnings.
+    const identity: Identity = { user: String(user ?? "").trim(), safe: unsafe.length === 0, canWrite: true, reasons };
     return { identity, version: String(version ?? "unknown"), defaultSchema: String(schema ?? "").trim() };
   },
   card(version: string): DialectCard {
@@ -165,8 +162,25 @@ export const db2i: EngineProfile = {
         "DATE arrives as YYYY-MM-DD and TIMESTAMP as ISO 8601 with no zone; TIME arrives as text.",
         "There is no INSERT, UPDATE or DELETE ... RETURNING (FINAL TABLE takes only INSERT), so propose and apply are not available: the level is 2.",
         "explain gives no row estimate.",
-        "In observe mode the bridge refuses SET, CALL and a call of a routine on guard.sideEffectRoutines, such as QSYS2.QCMDEXC or QSYS2.IFS_WRITE. A routine called inside a view, a trigger or a user function is not checked; the profile's authority guards those.",
+        "SET, CALL, a call of a routine on guard.sideEffectRoutines, such as QSYS2.QCMDEXC or QSYS2.IFS_WRITE, and a JDBC escape clause such as {call ...} are refused in every mode. A routine called inside a view, a trigger or a user function is not checked; the profile's authority guards those.",
       ],
+    };
+  },
+  refuse(text: string) {
+    // jt400 rewrites a JDBC escape such as {call X} into a CALL before Db2 sees it, and the guard reads the
+    // statement as written, so an escape is refused first.
+    const escape = jdbcEscape(text, false);
+    if (escape) return escape;
+    // The bridge applies the card's guard in observe mode only. On PostgreSQL a read in propose or apply mode still
+    // runs in a read-only transaction, but on Db2 for i neither the connection nor commitment control stops a CALL
+    // or a routine that acts outside the database, so the profile applies the same lists to every read.
+    const r = guardRefusal(db2i.card("", 2), text);
+    if (!r) return null;
+    return {
+      code: "READ_ONLY",
+      message: r.kind === "routine"
+        ? `${r.entry} acts outside the statement, so a Db2 for i source refuses it in every mode`
+        : `a ${r.entry} statement outlives the statement or runs a program, so a Db2 for i source refuses it in every mode`,
     };
   },
   fragments: {

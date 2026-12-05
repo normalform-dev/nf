@@ -7,13 +7,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import type { Column } from "../../spec/adapter.js";
+import type { Adapter, Column } from "../../spec/adapter.js";
 import { MapepireClient } from "../../src/adapters/mapepire/client.js";
-import { type MapepireAdapter, openMapepire, type StartClient } from "../../src/adapters/mapepire/index.js";
+import { type MapepireAdapter, mapepireDir, openMapepire, type StartClient } from "../../src/adapters/mapepire/index.js";
 import { db2i } from "../../src/adapters/mapepire/profiles/db2i.js";
 import { postgresql } from "../../src/adapters/mapepire/profiles/postgresql.js";
 import { type EngineProfile, portableType, wireValue } from "../../src/adapters/mapepire/profiles/profile.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
+import { tablesDts } from "../../src/cli/typesgen.js";
 import { guardRefusal } from "../../src/runtime/guard.js";
 
 const root = new URL("../../", import.meta.url).pathname;
@@ -80,10 +81,52 @@ describe("engine profiles", () => {
     expect(postgresql.errorDetail?.("ERROR: x\n  Position: 30", [1])).toEqual({});
   });
 
-  it("refuse, through pgjdbc, a statement that dollar quoting would read differently", () => {
-    expect(postgresql.refuse?.("SELECT 1 AS a, 'x' AS b")).toBeNull();
-    expect(postgresql.refuse?.("SELECT $$ ' $$, pg_advisory_lock(1), $$ ' $$")).toMatch(/dollar-quoted/);
-    expect(postgresql.refuse?.("SELECT $q$x$q$")).toMatch(/dollar-quoted/);
+  it("refuse, through pgjdbc, a statement that dollar quoting would read differently, and a JDBC escape", () => {
+    expect(postgresql.refuse?.("SELECT 1 AS a, 'x' AS b, '{1,2}'::int[] AS c")).toBeNull();
+    expect(postgresql.refuse?.("SELECT $$ ' $$, pg_advisory_lock(1), $$ ' $$")?.message).toMatch(/dollar-quoted/);
+    expect(postgresql.refuse?.("SELECT $q$x$q$")).toMatchObject({ code: "SYNTAX" });
+    expect(postgresql.refuse?.("{call pg_reload_conf}")).toMatchObject({ code: "SYNTAX", message: expect.stringMatching(/JDBC escape/) });
+  });
+
+  it("refuse, on Db2 for i, a JDBC escape, which jt400 rewrites into a CALL the guard would not see", () => {
+    const card = db2i.card("7.4", 2);
+    for (const t of ["{call QGPL.P1}", "{CALL QGPL.P1('x')}", "{? = call QGPL.F1()}", " /* c */ {call QSYS.QCLRDTAQ('Q', 'L')}", "SELECT {fn UCASE('a')} FROM SYSIBM.SYSDUMMY1"]) {
+      // The guard alone misses the escaped CALL; the profile's refusal does not.
+      if (t.startsWith("{")) expect(guardRefusal(card, t), t).toBeNull();
+      expect(db2i.refuse?.(t), t).toMatchObject({ code: "SYNTAX" });
+    }
+    // A brace in a string literal, a quoted name or a comment is not an escape.
+    expect(db2i.refuse?.(`SELECT '{"a":1}' AS j, 1 AS "{x}" /* {call X} */ FROM SYSIBM.SYSDUMMY1 -- {call X}`)).toBeNull();
+  });
+
+  it("refuse, on Db2 for i, SET, CALL and the listed routines in every mode, not only where the bridge's guard applies", () => {
+    expect(db2i.refuse?.("CALL MYLIB.ANYPGM('x')")).toMatchObject({ code: "READ_ONLY", message: expect.stringMatching(/CALL statement/) });
+    expect(db2i.refuse?.("SET SCHEMA QGPL")).toMatchObject({ code: "READ_ONLY" });
+    expect(db2i.refuse?.("SELECT QSYS2.QCMDEXC('DLTLIB X') FROM SYSIBM.SYSDUMMY1")).toMatchObject({ code: "READ_ONLY", message: expect.stringMatching(/^qcmdexc /) });
+    expect(db2i.refuse?.("VALUES SYSTOOLS.HTTP_POST('http://x', 'y', '')")).toMatchObject({ code: "READ_ONLY" });
+    expect(db2i.refuse?.("SELECT r.name, COUNT(*) AS n FROM regions r GROUP BY r.name FETCH FIRST 5 ROWS ONLY")).toBeNull();
+  });
+
+  it("report, on Db2 for i, a profile with a special authority as unsafe, whatever the source sets", async () => {
+    const signOn = (own: string, checks: number[]) => db2i.signOn(async () => [["NF", "NFSCRATCH", "7.4", own, ...checks]], { name: "ibmi", allowWritableReader: true });
+    const plain = await signOn("*JOBCTL", [0, 0, 0]);
+    expect(plain.identity).toMatchObject({ user: "NF", safe: true, canWrite: true });
+    const allobj = await signOn("*ALLOBJ *JOBCTL", [1, 0, 0]);
+    expect(allobj.identity).toMatchObject({ safe: false, canWrite: true });
+    expect(allobj.identity.reasons).toContain("special authority *ALLOBJ");
+    // A group profile's authority counts too.
+    expect((await signOn("", [0, 0, 1])).identity).toMatchObject({ safe: false, reasons: expect.arrayContaining(["special authority *SERVICE"]) });
+  });
+
+  it("type a Db2 for i table's fields with the keys its rows have", async () => {
+    const cols = [{ schema: "NFSCRATCH", table: "ORDERS", name: "ORDER_DATE", position: 1, type: "date" as const, nativeType: "DATE", scale: null, nullable: false, default: null, primaryKey: false }];
+    const adapter = {
+      name: "ibmi", card: db2i.card("7.4", 2), rowKey: db2i.columnName,
+      catalog: { tables: async () => [{ schema: "NFSCRATCH", name: "ORDERS", kind: "table", rows: null }], columns: async () => cols },
+    } as unknown as Adapter;
+    const dts = await tablesDts(adapter);
+    expect(dts).toContain(`  ${db2i.columnName("ORDER_DATE")}: string;`);
+    expect(dts).not.toContain("ORDER_DATE:");
   });
 });
 
@@ -112,6 +155,28 @@ describe("nf.yaml", () => {
     expect(s).toMatchObject({ type: "mapepire", engine: "db2i", library: "NFSCRATCH", jar: join(dir, "jars", "mapepire-server.jar"), java: "java", allowWritableReader: true });
     expect(s).not.toHaveProperty("driver");
     expect(() => loadConfig(write("sources:\n  x:\n    type: mapepire\n    engine: oracle\n"))).toThrow(/db2i or postgresql/);
+  });
+
+  it("takes allowSpecialAuthorities only on a Db2 for i source, and only as a boolean", () => {
+    expect(resolveSource(loadConfig(write("sources:\n  x:\n    type: mapepire\n    engine: db2i\n    host: h\n    allowSpecialAuthorities: true\n")), "x"))
+      .toMatchObject({ allowSpecialAuthorities: true });
+    for (const s of ["type: postgres", "type: mapepire\n    engine: postgresql", "type: module\n    module: ./x.js"])
+      expect(() => loadConfig(write(`sources:\n  x:\n    ${s}\n    allowSpecialAuthorities: true\n`)), s).toThrow(/only a mapepire source with engine db2i/);
+    expect(() => loadConfig(write("sources:\n  x:\n    type: mapepire\n    engine: db2i\n    allowSpecialAuthorities: \"true\"\n"))).toThrow(/as true or false/);
+  });
+
+  it("looks for the jars where scripts/build-mapepire.sh writes them by default", () => {
+    const saved = process.env.NF_MAPEPIRE_DIR;
+    delete process.env.NF_MAPEPIRE_DIR;
+    try {
+      expect(mapepireDir()).toBe(join(root, ".nf", "mapepire"));
+      process.env.NF_MAPEPIRE_DIR = "/elsewhere";
+      expect(mapepireDir()).toBe("/elsewhere");
+    } finally {
+      if (saved === undefined) delete process.env.NF_MAPEPIRE_DIR;
+      else process.env.NF_MAPEPIRE_DIR = saved;
+    }
+    expect(readFileSync(join(root, "scripts", "build-mapepire.sh"), "utf8")).toContain("out=${NF_MAPEPIRE_DIR:-$root/.nf/mapepire}");
   });
 });
 
@@ -152,6 +217,19 @@ describe("deadline, restart and cancel, against a stand-in server", () => {
     expect((await a.execute("hello", [], opts(2000))).rows).toEqual([{ v: "hello" }]);
     expect(await failure(a.execute("SELECT 1; SELECT 2", [], opts(2000)))).toMatchObject({ code: "SYNTAX" });
     expect(await a.execute("SELECT 1;", [], opts(2000))).toMatchObject({ rows: [{ v: "SELECT 1;" }] });
+  });
+
+  it("refuses, on Db2 for i, an escaped or plain CALL before it reaches the server, in execute, describe and explain", async () => {
+    const profile: EngineProfile = { ...db2i, signOn: fakeProfile.signOn };
+    const a = await openMapepire({ name: "fake", engine: "db2i", url: "jdbc:as400:fake", user: "u", password: "p" }, profile, start);
+    adapters.push(a);
+    expect(await failure(a.execute("{call QGPL.P1}", [], opts(2000)))).toMatchObject({ code: "SYNTAX" });
+    expect(await failure(a.execute("CALL QGPL.P1", [], opts(2000)))).toMatchObject({ code: "READ_ONLY" });
+    expect(await failure(a.describe("{? = call QGPL.F1()}"))).toMatchObject({ code: "SYNTAX" });
+    expect(await failure(a.explain("SELECT QSYS2.QCMDEXC('x') FROM SYSIBM.SYSDUMMY1", []))).toMatchObject({ code: "READ_ONLY" });
+    // A plain query reaches the stand-in, which answers with the statement's text.
+    expect((await a.execute("SELECT 1 AS n FROM SYSIBM.SYSDUMMY1", [], opts(2000))).rows).toEqual([{ v: "SELECT 1 AS n FROM SYSIBM.SYSDUMMY1" }]);
+    expect(a.rowKey("ORDER_DATE")).toBe("order_date");
   });
 
   it("fails a call at its deadline, and starts a new server when the old one does not answer the cancel", async () => {

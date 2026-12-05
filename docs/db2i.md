@@ -19,7 +19,7 @@ Build the server and fetch the JDBC drivers:
 scripts/build-mapepire.sh
 ```
 
-The script writes `mapepire-server.jar`, `jt400.jar` and `postgresql.jar` to `.nf/mapepire` in the repository. Set `NF_MAPEPIRE_DIR` before you run it to write them somewhere else.
+The script writes `mapepire-server.jar`, `jt400.jar` and `postgresql.jar` to `.nf/mapepire` in the repository, which is where `nf` looks for them unless a source names them. To keep them somewhere else, set `NF_MAPEPIRE_DIR` both when you run the script and when you run `nf`.
 
 ## Load the sample shop
 
@@ -42,7 +42,7 @@ The script creates the library `NFSCRATCH` when it does not exist, creates the f
 
 ## Add the source
 
-Add a source of `type: mapepire` with `engine: db2i` to your `nf.yaml`. Paths are relative to the folder that holds `nf.yaml`, so adjust `jar` and `driver` to where the build put the jars:
+Add a source of `type: mapepire` with `engine: db2i` to your `nf.yaml`:
 
 ```yaml
 sources:
@@ -53,14 +53,12 @@ sources:
     user: ${DB2i_USER}
     password: ${DB2i_PASS}
     library: NFSCRATCH
-    jar: .nf/mapepire/mapepire-server.jar
-    driver: .nf/mapepire/jt400.jar
     allowWritableReader: true
 ```
 
-`library` is the library that unqualified table names refer to, so a script can write `FROM orders`. The repository's [examples/mapepire/nf.yaml](../examples/mapepire/nf.yaml) holds this source with paths relative to its own folder.
+`library` is the library that unqualified table names refer to, so a script can write `FROM orders`. `nf` finds the jars where the build put them; if you keep them elsewhere, set `jar` and `driver` to their paths, relative to the folder that holds `nf.yaml`. The repository's [examples/mapepire/nf.yaml](../examples/mapepire/nf.yaml) holds this source.
 
-`allowWritableReader: true` is required. `nf` cannot prove that a Db2 for i profile may only read, because objects often grant `*PUBLIC` the `*CHANGE` authority, so it reports every profile as one that may write and refuses to sign on unless the source accepts that. [Security](security.md#db2-for-i) explains what still keeps a run from writing, and how to choose the profile.
+`allowWritableReader: true` is required. `nf` cannot prove that a Db2 for i profile may only read, because objects often grant `*PUBLIC` the `*CHANGE` authority, so it reports every profile as one that may write and refuses to sign on unless the source accepts that. `nf` also refuses a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE`, such as a `*SECOFR` profile, unless the source also sets `allowSpecialAuthorities: true`. [Security](security.md#db2-for-i) explains what still keeps a run from writing, and how to choose the profile.
 
 ## Run the revenue script
 
@@ -95,16 +93,16 @@ The run worked if the envelope's `ok` is `true`, Central's revenue in `result.by
 }
 ```
 
-`job` is the database job on the IBM i that ran the reads, which you can find with `WRKACTJOB` or `QSYS2.ACTIVE_JOB_INFO` while the run lasts. `warnings` also carries a line saying that the reading identity may write, which every run on this source prints.
+`job` is the database job on the IBM i that the reader signed on in, which you can find with `WRKACTJOB` or `QSYS2.ACTIVE_JOB_INFO` while the run lasts. If a statement passes its deadline and the Mapepire server does not answer the cancel, `nf` starts a new server, and the reads after that run in a new job that `job` does not name. `warnings` also carries a line saying that the reading identity may write, which every run on this source prints.
 
 ## What differs from PostgreSQL
 
 A Db2 for i source reaches conformance level 2, so it reads but cannot propose or apply changes: Db2 for i has no `RETURNING` clause on `UPDATE` and `DELETE`, which `propose` needs. `nf` refuses a `writer` on this source. Scripts that run on both engines need to keep a few rules in mind:
 
-- Db2 for i folds unquoted names to upper case. A result column whose name has no lower-case letter arrives in lower case, so `SELECT name AS region` gives the key `region` on both engines. `nf catalog` shows names as Db2 stores them, such as `ORDER_DATE`.
+- Db2 for i folds unquoted names to upper case. A result column whose name has no lower-case letter arrives in lower case, so `SELECT name AS region` gives the key `region` on both engines. `nf catalog` shows names as Db2 stores them, such as `ORDER_DATE`, while `nf types` names each field as the key the column has in a row, such as `order_date`, so that the type check accepts `r.order_date` and rejects `r.ORDER_DATE`.
 - `GROUP BY` takes expressions, not column positions such as `GROUP BY 1`. To limit rows, use `sql.limit(n)`, which writes `FETCH FIRST n ROWS ONLY` on Db2 for i.
 - `explain()` gives no row estimate, so `nf` does not apply the `estimatedRows` budget to this source's statements.
-- In `observe` mode, `nf` refuses `SET`, `CALL`, and calls of system routines that act outside the statement, such as `QSYS2.QCMDEXC`. The [reference](reference.md#the-guard-of-observe-mode) lists them.
+- In every mode, `nf` refuses `SET`, `CALL`, calls of system routines that act outside the statement, such as `QSYS2.QCMDEXC`, and JDBC escape clauses such as `{call X}` or `{fn UCASE(x)}`. The [reference](reference.md#the-guard-of-observe-mode) lists the routines.
 
 ## Next steps
 

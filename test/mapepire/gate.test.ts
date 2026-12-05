@@ -7,6 +7,7 @@
 // scripts/build-mapepire.sh, and are skipped without the jars. The Db2 for i parts run only with NF_IBMI_TESTS=1,
 // after examples/mapepire/seed-ibmi.mjs has loaded the shop:
 //   NF_IBMI_TESTS=1 node --env-file=.env node_modules/.bin/vitest run test/mapepire/gate.test.ts
+// Add NF_IBMI_SPECIAL=1 when the profile holds *ALLOBJ, *SECADM or *SERVICE (see source() below).
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,10 +32,15 @@ const revenue = readFileSync(join(root, "examples", "scripts", "revenue.ts"), "u
 const nativeConfig = loadConfig(join(root, "examples", "nf.yaml"));
 const mapepireConfig = loadConfig(join(root, "examples", "mapepire", "nf.yaml"));
 
-/** Connect a source of a config file as nf run does. */
+/**
+ * Connect a source of a config file as nf run does. The example file does not accept special authorities, but the
+ * only IBM i profile the gate has run as holds *ALLOBJ, so NF_IBMI_SPECIAL=1 accepts them on the Db2 for i source,
+ * as allowSpecialAuthorities: true would, and the envelope then names them in a warning.
+ */
 function source(cfg: ReturnType<typeof loadConfig>, name: string) {
   const s = resolveSource(cfg, name);
-  return { connect: (): Promise<Adapter> => connectSource(s, cfg.path), allowWritableReader: s.allowWritableReader === true };
+  const special = s.allowSpecialAuthorities === true || (s.engine === "db2i" && process.env.NF_IBMI_SPECIAL === "1");
+  return { connect: (): Promise<Adapter> => connectSource(s, cfg.path), allowWritableReader: s.allowWritableReader === true, allowUnsafeIdentity: special };
 }
 
 /** Run the revenue script for 2025 on one source, which the script sees under the name shop. */

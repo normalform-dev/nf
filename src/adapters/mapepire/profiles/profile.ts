@@ -3,6 +3,7 @@
 // driver properties, the identity check, the dialect card, the fragments, explain, and how to map columns,
 // values and errors.
 import type { Column, DialectCard, ErrorCode, Identity, PortableType } from "../../../../spec/adapter.js";
+import { lex } from "../../../runtime/lexer.js";
 import type { MapepireColumn } from "../client.js";
 
 /** The fields of a `type: mapepire` source that a profile reads. */
@@ -52,14 +53,29 @@ export interface EngineProfile {
   };
   /** The optimizer's estimate, or null with a plan text where the engine gives none cheaply. */
   explain(read: ReadRows, text: string, params: unknown[]): Promise<{ estimatedRows: number | null; plan: string }>;
-  /** Refuse a statement the adapter cannot run safely on this engine. Returns a message, or null. */
-  refuse?(text: string): string | null;
+  /**
+   * Refuse a statement the adapter cannot run safely on this engine. The adapter asks before every statement a
+   * script sends, on every path and in every mode. Returns the error to throw, or null.
+   */
+  refuse?(text: string): { code: ErrorCode; message: string } | null;
   /** The name a result column has in a row. */
   columnName(label: string): string;
   /** The common error code of an engine error, given the statement that failed when there was one. */
   errorCode(sqlstate: string | undefined, sqlCode: number | undefined, text?: string): ErrorCode;
   /** The position and candidate names an engine writes into its message, when it does. */
   errorDetail?(message: string, params: unknown[]): { position?: number; candidates?: string[] };
+}
+
+/**
+ * The refusal of a JDBC escape clause, such as {call X} or {fn F()}, outside string literals, quoted names and
+ * comments. jt400 and pgjdbc both rewrite an escape before the engine sees the statement, so {call X} reaches the
+ * engine as a CALL that the bridge's guard, which reads the statement as written, does not see. Neither engine's
+ * own SQL has a brace outside a string, so a profile refuses every one.
+ */
+export function jdbcEscape(text: string, dollarQuotes: boolean): { code: ErrorCode; message: string } | null {
+  return lex(text, { quote: '"', dollarQuotes }).some((t) => t.kind === "punct" && (t.text === "{" || t.text === "}"))
+    ? { code: "SYNTAX", message: "a JDBC escape clause, such as {call ...} or {fn ...}, cannot be used through the mapepire adapter: write the statement in the engine's own SQL" }
+    : null;
 }
 
 /** The portable type of a JDBC column, from its java.sql.Types code and the driver's type name. */
