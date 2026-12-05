@@ -55,13 +55,20 @@ const BEAVER = {
   dir: join(DATA, "beaver"),
   // The changes to the MySQL gold SQL, each beside the original: ports to PostgreSQL, fixes and drops.
   fixes: join(HERE, "data-fixes", "beaver-gold.json"),
-  // The questions and gold SQL of the dw database, from the authors' repository (MIT).
-  questions: { url: "https://raw.githubusercontent.com/peterbaile/beaver/bccdeb664d27b89ac296133b46553b8113912454/dev_dw.json", file: "dev_dw.json" },
+  // The questions and gold SQL of the dw database, from the authors' repository (MIT). Both URLs are pinned to a
+  // revision, and each file's SHA-256 is pinned as well, the digest of the copy read on 2026-12-05, so that a
+  // rerun loads the same bytes or stops.
+  questions: {
+    url: "https://raw.githubusercontent.com/peterbaile/beaver/bccdeb664d27b89ac296133b46553b8113912454/dev_dw.json",
+    file: "dev_dw.json",
+    sha256: "eeb06a60587782f038afe9dc9c28529d92393718cb86afafceb941470c037974",
+  },
   // The authors publish the data as a MySQL dump on Google Drive and as a gated Hugging Face set. This SQLite
   // copy of the same dw database is the ungated one that the TARGET benchmark mirrors.
   data: {
     url: "https://huggingface.co/datasets/target-benchmark/beaver-corpus/resolve/8b683135f567ed6bef6a6d74cc90dc8de37fc997/test_database/dw/dw.sqlite",
     file: "dw.sqlite",
+    sha256: "23f764435d289c0e9a1210e65a8249eccd3d41c4dfb98af0bbfff77ce33b4ec2",
   },
 };
 
@@ -138,10 +145,20 @@ async function downloadBird() {
   await fromZip(BIRD.zip, BIRD.entries, BIRD.dir);
 }
 
+/** The path of a BEAVER file (questions or data), after checking its digest, so that no step reads a changed copy. */
+async function beaverFile(key) {
+  const { file, sha256 } = BEAVER[key];
+  const path = join(BEAVER.dir, file);
+  await checkDigest(path, sha256);
+  return path;
+}
+
 async function downloadBeaver() {
   mkdirSync(BEAVER.dir, { recursive: true });
-  await download(BEAVER.questions.url, join(BEAVER.dir, BEAVER.questions.file));
-  await download(BEAVER.data.url, join(BEAVER.dir, BEAVER.data.file));
+  for (const key of ["questions", "data"]) {
+    await download(BEAVER[key].url, join(BEAVER.dir, BEAVER[key].file));
+    await beaverFile(key);
+  }
 }
 
 // ---------- load ----------
@@ -395,7 +412,7 @@ function sqliteSizes(src) {
 
 async function loadBeaver() {
   const { DatabaseSync } = await import("node:sqlite");
-  const src = new DatabaseSync(join(BEAVER.dir, BEAVER.data.file), { readOnly: true });
+  const src = new DatabaseSync(await beaverFile("data"), { readOnly: true });
   try {
     const sizes = sqliteSizes(src);
     const max = opt["beaver-max-mb"] === undefined ? Infinity : Number(opt["beaver-max-mb"]) * 1e6;
@@ -415,7 +432,9 @@ async function loadBeaver() {
 async function birdQuestions() {
   const tablesOf = await birdTables();
   const loaded = new Set(JSON.parse(readFileSync(join(BIRD.dir, "loaded.json"), "utf8")).databases);
-  return readFileSync(join(BIRD.dir, BIRD.questions.file), "utf8")
+  const file = join(BIRD.dir, BIRD.questions.file);
+  await checkDigest(file, BIRD.questions.sha256);
+  return readFileSync(file, "utf8")
     .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l))
@@ -433,8 +452,8 @@ async function birdQuestions() {
     }));
 }
 
-function beaverQuestions() {
-  const raw = JSON.parse(readFileSync(join(BEAVER.dir, BEAVER.questions.file), "utf8"));
+async function beaverQuestions() {
+  const raw = JSON.parse(readFileSync(await beaverFile("questions"), "utf8"));
   const empty = new Set(JSON.parse(readFileSync(join(BEAVER.dir, "loaded.json"), "utf8")).emptyTables);
   const questions = raw.map((q, i) => {
     const missing = q.gold_tables.map((t) => t.split("#sep#").pop().toLowerCase()).filter((t) => empty.has(t));
@@ -460,7 +479,7 @@ function beaverQuestions() {
  * only up to MAX_ROWS rows, so no answer could match such a gold.
  */
 async function check(set) {
-  const questions = set === "bird" ? await birdQuestions() : beaverQuestions();
+  const questions = set === "bird" ? await birdQuestions() : await beaverQuestions();
   const pool = readerPool(DATABASES[set], { timeoutMs: 120_000, max: 4 });
   let next = 0;
   const work = async () => {

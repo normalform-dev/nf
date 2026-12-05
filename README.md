@@ -253,6 +253,7 @@ If your team already has an MCP Toolbox `tools.yaml`, pass it with `--tools-file
 - `nf sources --check` signs on to every source in `nf.yaml` and tells you whether a run would accept its identity, before any script runs.
 - `nf run --sql-commenter` tags each statement with its run id and evidence ref, so that a database administrator can find a run's statements in the server's views and logs. See [Trace tags](docs/reference.md#trace-tags).
 - To run scripts from your own program instead of the command line, import the package, as [Use nf as a library](docs/reference.md#use-nf-as-a-library) shows.
+- [docs/spec/README.md](docs/spec/README.md) is the draft specification of Normal Form, written for people who would implement a host or an adapter or review the design.
 - [docs/ROADMAP.md](docs/ROADMAP.md) describes the phases after this one.
 
 ## Development
@@ -269,4 +270,4 @@ The integration tests need the compose database, and they reseed it:
 npm run test:pg
 ```
 
-The baseline benchmark in [bench/](bench/README.md) compares how a model answers database questions with one SQL statement per tool call, with generic code mode, and with `nf`. It needs its own datasets and an Anthropic API key, and its README explains how to load the data and run it.
+The baseline benchmark in [bench/](bench/README.md) compares how a model answers database questions with one SQL statement per tool call, with generic code mode, and with `nf`. It needs its own datasets and an Anthropic API key, and its README explains how to load the data and run it. [bench/RERUN.md](bench/RERUN.md) walks someone outside the project through a rerun from a fresh clone, a comparison with the committed results, and the pull request that submits them.
