@@ -2,8 +2,9 @@
 // globals, their members and the meta fields; src/cli/options.ts the commands and options; CODE_DOCS with CODES
 // and STOP_EXIT the error codes, exit codes and next steps; the description fields of spec/envelope.schema.json the
 // envelope; and DEFAULT_LIMITS the budget defaults. It writes src/generated/surface.json, which nf guide and the MCP
-// server read at run time, the regions of docs/reference.md between <!-- nf:gen NAME --> and <!-- /nf:gen -->, and,
-// when skills/normalform exists, the skill's generated references.
+// server read at run time, the regions of docs/reference.md between <!-- nf:gen NAME --> and <!-- /nf:gen -->, the
+// region of docs/troubleshooting.md that lists the codes a person fixes, and, when skills/normalform exists, the
+// skill's generated references.
 //
 //   npm run gen              write everything
 //   npm run gen -- --check   write nothing; print a diff and exit 1 when anything differs
@@ -273,6 +274,39 @@ export function fillRegions(doc: string, filled: Record<string, string>, file: s
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// The troubleshooting page's region: one entry for each code that a person fixes or decides.
+
+/** The words that open the `next` of every operator and approval code, which speak to the agent, not the person. */
+const STOP_PREFIX = "Stop and tell the person what the message says: ";
+/** The most words an entry may have, after its heading. */
+const ENTRY_WORDS = 60;
+
+/** Puts the names a reader types, such as nf.yaml, --auth and NF_AUTH_<SERVICE>, in code spans. */
+const codeSpans = (s: string) =>
+  s.replace(/nf adapter test|nf\.ya?ml|--[a-z][\w-]*|NF_[A-Z_]+(?:<[A-Z]+>)?|\b[a-z]+[A-Z]\w*\b|\b\w+\(\)|\bnf\b/g, (m) => "`" + m + "`");
+
+/**
+ * The entries of docs/troubleshooting.md for the codes whose owner is operator or approval, from CODE_DOCS: what
+ * the code means, the first sentence of its next step with the words addressed to the agent taken off, and where
+ * the rest is. It throws when an entry passes ENTRY_WORDS or a next step lacks STOP_PREFIX, so the drift test fails.
+ */
+function troubleshootingRegions(s: Surface): Record<string, string> {
+  const entries = s.codes
+    .filter((c) => c.owner === "operator" || c.owner === "approval")
+    .sort((a, b) => (a.owner === b.owner ? 0 : a.owner === "operator" ? -1 : 1))
+    .map((c) => {
+      if (!c.next.startsWith(STOP_PREFIX)) throw new Error(`CODE_DOCS.${c.code}.next does not start with "${STOP_PREFIX.trim()}"`);
+      const rest = codeSpans(firstSentence(c.next.slice(STOP_PREFIX.length)).replace(/\bthe person\b/g, "a person"));
+      const fix = rest[0]!.toUpperCase() + rest.slice(1);
+      const body = `${codeSpans(c.meaning)} ${fix} \`nf guide ${c.code}\` and [the reference](reference.md#${c.code.toLowerCase()}) say more.`;
+      const words = body.split(/\s+/).length;
+      if (words > ENTRY_WORDS) throw new Error(`the troubleshooting entry for ${c.code} has ${words} words, more than ${ENTRY_WORDS}`);
+      return [`<a id="${c.code.toLowerCase()}"></a>`, "", `### \`${c.code}\` (exit ${c.exit})`, "", body].join("\n");
+    });
+  return { "troubleshooting-codes": entries.join("\n\n") };
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // The skill's generated references.
 
 /** The examples in examples/scripts, with the question and the features their first two lines name. */
@@ -359,6 +393,8 @@ export function generate(root: string, src: Sources): Map<string, string> {
   files.set(join(root, "src", "generated", "surface.json"), JSON.stringify(surface, null, 2) + "\n");
   const ref = join(root, "docs", "reference.md");
   files.set(ref, fillRegions(readFileSync(ref, "utf8"), regions(surface, src), "docs/reference.md"));
+  const trouble = join(root, "docs", "troubleshooting.md");
+  if (existsSync(trouble)) files.set(trouble, fillRegions(readFileSync(trouble, "utf8"), troubleshootingRegions(surface), "docs/troubleshooting.md"));
   for (const [f, text] of Object.entries(skillFiles(root, surface))) files.set(f, text);
   return files;
 }

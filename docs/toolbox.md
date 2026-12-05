@@ -20,7 +20,7 @@ We'll do this in three steps: point `nf` at the file, call a tool from a script,
 
 ## What you need
 
-- `nf` built as the [README](../README.md#build-nf) describes.
+- `nf` built as the [quickstart](quickstart.md#build-nf) describes.
 - A `tools.yaml` with at least one `postgres` source, whose `user` is a role that may only read, as [Security](security.md#set-up-the-identities) describes. `nf` refuses to read as a role that may write.
 - The environment variables that the file refers to as `${NAME}`, set in your shell.
 
