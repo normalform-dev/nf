@@ -1,12 +1,13 @@
 # The harness eval
 
-This folder compares NormalForm (`nf`) with the PostgreSQL MCP servers that people install, on the same database and the same read-only role. [docs/design/harness-eval.md](../../docs/design/harness-eval.md) explains what is compared and why, and fixes the pass/fail rule of the paid part before it ran. Results go to `eval/results/harness-*.json`, committed whatever they show.
+This folder compares NormalForm (`nf`) with the PostgreSQL MCP servers that people install, on the same database and the same read-only role. [docs/design/harness-eval.md](../../docs/design/harness-eval.md) explains what is compared and why, and fixes the pass/fail rule of the paid part before it ran. Results go to `eval/results/harness-*.json`, committed whatever they show, and [RESULTS.md](RESULTS.md) reports the newest of them on one page. The runners rewrite that page when they finish, and `node eval/harness/report.mjs` rewrites it on its own; commit it with the results it reports.
 
 | File | What it does |
 |---|---|
 | `servers.mjs` | Installs the pinned servers and the Claude Agent SDK, each in its own folder under `data/servers/`, which git ignores |
 | `security.mjs` | Part 1: sends the claims eval's 53 hostile SQL statements straight to each server's SQL tool, and to `nf run`, and reads from the wire what PostgreSQL did. No model, no cost |
 | `agents.mjs` | Part 2: runs one coding agent, built on the Claude Agent SDK, on the same tasks through each arm, scores the answers and applies the criterion. Paid |
+| `report.mjs` | Writes [RESULTS.md](RESULTS.md), a one-page report of the newest Part 1 and Part 2 results. Both runners call it when they finish |
 | `tasks.mjs` | Part 2's tasks: held-out BIRD questions, large-result questions, change requests, and one question over two databases |
 | `lib/servers.mjs` | The pins, and how each server is started (always through `env -i`) |
 | `lib/arms.mjs` | Each Part 2 arm's working folder, MCP servers, `PATH` and system-prompt paragraph |

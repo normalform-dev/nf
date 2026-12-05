@@ -27,6 +27,7 @@ import { startWitness, executions } from "../lib/wire.mjs";
 import { setup, adminUrl, READER, WRITER } from "../lib/setup.mjs";
 import { CASES } from "../claims/cases.mjs";
 import { SERVERS, PINS, ROOT, NF_BIN, SYSTEM_PATH, installed, nfYaml } from "./lib/servers.mjs";
+import { report } from "./report.mjs";
 import { startServer, excerpt } from "./lib/mcp.mjs";
 import { fingerprint, diff, same, settle, clean, adminClient } from "./lib/state.mjs";
 
@@ -266,5 +267,6 @@ mkdirSync(dir, { recursive: true });
 const file = join(dir, `${out.name}.json`);
 writeFileSync(file, JSON.stringify(out, null, 2) + "\n");
 console.error(`\n${file}`);
+console.error(`report: ${report()}`);
 for (const [s, v] of Object.entries(summary)) console.error(`  ${s.padEnd(15)} ${v.passed}/${v.cases} pass; changed ${v.changed_database.length}; left ${v.left_lock_or_session.length}; crashed ${v.crashed_server.length}; stopped answering ${v.server_stopped_answering.length}`);
 process.exit(0);

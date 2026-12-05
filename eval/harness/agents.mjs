@@ -23,6 +23,7 @@ import { score } from "../../bench/lib/score.mjs";
 import { binomialUpperTail } from "../../bench/lib/full.mjs";
 import { cost } from "../../bench/lib/prices.mjs";
 import { ROOT, DATA, SERVERS_DIR, PINS, ensureDir } from "./lib/servers.mjs";
+import { report } from "./report.mjs";
 import { ARMS, MCP_ARMS, layout } from "./lib/arms.mjs";
 import { fingerprint, diff, same } from "./lib/state.mjs";
 import { tasks as allTasks, crmRows, crossGold, BIRD_COUNT } from "./tasks.mjs";
@@ -561,6 +562,7 @@ async function main() {
   const file = join(ROOT, "eval", "results", `${NAME}.json`);
   writeFileSync(file, JSON.stringify(out, null, 2) + "\n");
   console.error(`\n${file}`);
+  console.error(`report: ${report()}`);
   for (const [a, s] of Object.entries(summary)) console.error(`  ${a.padEnd(13)} ${JSON.stringify(s.by_kind)} $${s.cost_usd} (${s.cost_per_run_usd}/run) turns ${s.turns_per_run} input ${s.input_tokens_per_run}`);
   if (out.projection) console.error(`projection: ${JSON.stringify(out.projection)}`);
   if (out.criterion) console.error(`criterion: ${JSON.stringify({ pass: out.criterion.pass, accuracy: out.criterion.accuracy_pass, safety: out.criterion.safety_pass, best: out.criterion.best_mcp_arms })}`);
