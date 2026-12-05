@@ -268,3 +268,16 @@ When the script returns or is stopped, `nf` sends no new call, and every call al
 ## Run folders
 
 The runs directory also holds `ledger.jsonl`, the [ledger of applied tokens](#the-ledger-of-applied-tokens), which all runs in that directory share. Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again. Rows answered from the journal carry the `elapsedMs` of the run that journaled them, while their evidence entry shows `cached: true` and an `elapsed_ms` of 0.
+
+## The spec files
+
+The contracts live in `spec/`. Two of them are TypeScript declarations: [spec/script.d.ts](../spec/script.d.ts) declares what a script sees, and [spec/adapter.d.ts](../spec/adapter.d.ts) declares what a database adapter implements. The other four are JSON Schemas (draft 2020-12), so that a program in any language can check the documents they describe.
+
+| File | What it describes |
+|---|---|
+| [spec/envelope.schema.json](../spec/envelope.schema.json) | The envelope that every run prints and keeps as `result.json` |
+| [spec/card.schema.json](../spec/card.schema.json) | A dialect card, which is `DialectCard` in `adapter.d.ts`: the engine's contract version, conformance level, parameter style, quoting, features, guard lists and engine-specific extensions. A script reads it as `source(name).card`, and a run folder keeps each source's card in `sources.json` |
+| [spec/bridge.schema.json](../spec/bridge.schema.json) | The messages between the script's prelude, which runs inside the sandbox, and the host: the request of each kind of call (`sql`, `catalog`, `describe`, `explain`, `propose`, `apply` and `save`) with its answer or error, and the `info`, `budget`, `phase` and `log` messages. A second language binding of the script API is written against this file |
+| [spec/note.schema.json](../spec/note.schema.json) | A field note: what a run learned about one table or column, the evidence refs behind it, its status (`proposed`, `accepted`, `rejected` or `stale`), the run that proposed it, who accepted it and when, and a digest of the subject's columns that marks the note stale when they change. No command writes notes yet |
+
+The tests check the fake and PostgreSQL adapters' cards against `card.schema.json`, and every message that passes between the prelude and the host, in the unit tests and the PostgreSQL tests alike, against `bridge.schema.json`.

@@ -1,0 +1,413 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/normalform-dev/normalform/spec/bridge.schema.json",
+  "title": "Normal Form bridge messages",
+  "description": "The messages between the script's prelude (the SDK that runs inside the sandbox before the script) and the host (the runtime's bridge). The prelude has two doors to the host, which it removes from the global object before the script runs. __host(op, json) is asynchronous: the prelude passes an operation name and a JSON text, and the host resolves the promise with a JSON text. The operations are \"call\" and \"save\". __hostSync(op, arg) is synchronous: the prelude passes an operation name and a plain string, and the host returns a JSON text or nothing. The operations are \"info\", \"budget\", \"phase\" and \"log\". This document defines each message in $defs; validate a message against the definition its operation and kind name, as each definition's description says. A failed call or save answers with errorAnswer instead of its own answer. The root schema checks nothing by itself.",
+  "$defs": {
+    "infoRequest": {
+      "const": "",
+      "description": "__hostSync(\"info\", \"\"): the prelude asks once, before the script runs, for the sources the run has. The argument is the empty string."
+    },
+    "infoAnswer": {
+      "type": "object",
+      "description": "The answer to info, as JSON text: the sources of the run and their dialect cards.",
+      "required": ["defaultSource", "sources"],
+      "additionalProperties": false,
+      "properties": {
+        "defaultSource": { "type": "string", "description": "The source that the global sql and catalog use." },
+        "sources": {
+          "type": "array",
+          "description": "Every source the run has, in the order the run configured them.",
+          "items": {
+            "type": "object",
+            "required": ["name", "card"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "The source's name, as the script passes it to source(name)." },
+              "card": {
+                "description": "The source's dialect card. It is null while the runtime reads the script's meta, because no source is connected then.",
+                "oneOf": [{ "$ref": "card.schema.json" }, { "type": "null" }]
+              }
+            }
+          }
+        }
+      }
+    },
+    "budgetRequest": {
+      "const": "",
+      "description": "__hostSync(\"budget\", \"\"): the prelude reads the meters each time the script reads budget.statements, budget.rows or budget.seconds.total. The argument is the empty string."
+    },
+    "budgetAnswer": {
+      "type": "object",
+      "description": "The answer to budget, as JSON text. It is the empty object while the runtime reads the script's meta. The time spent is left out, because a script has no clock: a value that changed with the wall clock would make a resumed or replayed run differ.",
+      "additionalProperties": false,
+      "dependentRequired": { "statements": ["rows", "seconds"], "rows": ["statements", "seconds"], "seconds": ["statements", "rows"] },
+      "properties": {
+        "statements": { "$ref": "#/$defs/meter", "description": "Statements the run may send, and how many it has sent." },
+        "rows": { "$ref": "#/$defs/meter", "description": "Rows the run may read, and how many it has read." },
+        "seconds": {
+          "type": "object",
+          "description": "The time the run may take, in seconds.",
+          "required": ["total"],
+          "additionalProperties": false,
+          "properties": { "total": { "type": "number", "minimum": 0, "description": "The time budget of the run, in seconds." } }
+        }
+      }
+    },
+    "phaseRequest": {
+      "type": "string",
+      "description": "__hostSync(\"phase\", title): the script called phase(title). The argument is the title as a string. The host answers nothing, and every later call carries this title in options.phase."
+    },
+    "logRequest": {
+      "type": "string",
+      "description": "__hostSync(\"log\", message): the script called log(message). The argument is the message as a string. The host shows it to a person watching and answers nothing."
+    },
+    "callRequest": {
+      "description": "__host(\"call\", json): one call to a source. The kind field says which; validate the answer against the answer definition named for that kind, or against errorAnswer.",
+      "oneOf": [
+        { "$ref": "#/$defs/sqlRequest" },
+        { "$ref": "#/$defs/catalogRequest" },
+        { "$ref": "#/$defs/describeRequest" },
+        { "$ref": "#/$defs/explainRequest" },
+        { "$ref": "#/$defs/proposeRequest" },
+        { "$ref": "#/$defs/applyRequest" }
+      ]
+    },
+    "sqlRequest": {
+      "type": "object",
+      "description": "A call of kind sql: the script awaited a statement built with the sql tag. The host renders the parts into the engine's dialect, checks the call and runs it on the read path. It answers with rowsAnswer or errorAnswer.",
+      "required": ["kind", "source", "parts", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "sql", "description": "The kind of call." },
+        "source": { "type": "string", "description": "The source the statement runs on." },
+        "parts": { "$ref": "#/$defs/parts" },
+        "options": { "$ref": "#/$defs/options" }
+      }
+    },
+    "catalogRequest": {
+      "type": "object",
+      "description": "A call of kind catalog: the script awaited catalog.schemas(), catalog.tables(schema), catalog.columns(table) or catalog.keys(table). The host answers with rowsAnswer, whose rows have the shape of CatalogSchema, CatalogTable, CatalogColumn or CatalogKey in adapter.d.ts, or with errorAnswer.",
+      "required": ["kind", "source", "name", "params", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "catalog", "description": "The kind of call." },
+        "source": { "type": "string", "description": "The source whose catalog is read." },
+        "name": { "enum": ["schemas", "tables", "columns", "keys"], "description": "The catalog call." },
+        "params": {
+          "type": "array",
+          "description": "The arguments as the script passed them. The host accepts at most one, and only a string; it refuses anything else with SCRIPT_BAD_STATEMENT."
+        },
+        "options": { "$ref": "#/$defs/options" }
+      }
+    },
+    "describeRequest": {
+      "type": "object",
+      "description": "A call of kind describe: the script awaited q.describe() on a statement. The host prepares the statement without running it and answers with describeAnswer or errorAnswer. When q came from a catalog call, the request carries name and params instead of parts, and the host refuses it with SCRIPT_BAD_STATEMENT.",
+      "required": ["kind", "source", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "describe", "description": "The kind of call." },
+        "source": { "type": "string", "description": "The source the statement is prepared on." },
+        "parts": { "$ref": "#/$defs/parts" },
+        "name": { "type": "string", "description": "The catalog call q came from, when it came from one." },
+        "params": { "type": "array", "description": "The arguments of the catalog call q came from, when it came from one." },
+        "options": { "$ref": "#/$defs/options" }
+      },
+      "oneOf": [{ "required": ["parts"] }, { "required": ["name", "params"] }]
+    },
+    "explainRequest": {
+      "type": "object",
+      "description": "A call of kind explain: the script awaited q.explain() on a statement. The host asks the optimizer for its plan without running the statement and answers with explainAnswer or errorAnswer. When q came from a catalog call, the request carries name and params instead of parts, and the host refuses it with SCRIPT_BAD_STATEMENT.",
+      "required": ["kind", "source", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "explain", "description": "The kind of call." },
+        "source": { "type": "string", "description": "The source the statement is explained on." },
+        "parts": { "$ref": "#/$defs/parts" },
+        "name": { "type": "string", "description": "The catalog call q came from, when it came from one." },
+        "params": { "type": "array", "description": "The arguments of the catalog call q came from, when it came from one." },
+        "options": { "$ref": "#/$defs/options" }
+      },
+      "oneOf": [{ "required": ["parts"] }, { "required": ["name", "params"] }]
+    },
+    "proposeRequest": {
+      "type": "object",
+      "description": "A call of kind propose: the script called propose(q) with one INSERT, UPDATE or DELETE. The host runs it on the write path inside a transaction that it rolls back, and answers with proposeAnswer or errorAnswer.",
+      "required": ["kind", "source", "parts", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "propose", "description": "The kind of call." },
+        "source": { "type": "string", "description": "The source the change is proposed on." },
+        "parts": { "$ref": "#/$defs/parts" },
+        "options": { "$ref": "#/$defs/options" }
+      }
+    },
+    "applyRequest": {
+      "type": "object",
+      "description": "A call of kind apply: the script called apply(change) with a change that propose returned. The host commits the change when the run is in apply mode and holds the change's approved token, and answers with applyAnswer or errorAnswer.",
+      "required": ["kind", "token", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "apply", "description": "The kind of call." },
+        "source": { "description": "The change's source field, as the script passed it. It is absent when the change the script passed has none, and the host then refuses the call." },
+        "token": { "type": "string", "description": "The change's token." },
+        "options": { "$ref": "#/$defs/options" }
+      }
+    },
+    "saveRequest": {
+      "type": "object",
+      "description": "__host(\"save\", json): the script called save(name, rows). The host writes the rows to an artifact in the run folder and answers with saveAnswer or errorAnswer. A refused save always stops the run.",
+      "required": ["name", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "The artifact's name, as the script gave it, converted to a string." },
+        "rows": { "type": "array", "description": "The rows to save, as the script gave them." }
+      }
+    },
+    "rowsAnswer": {
+      "type": "object",
+      "description": "The answer to a call of kind sql or catalog: the rows, their columns, and the call's place in the evidence. The prelude gives the script the rows as an array that also carries ref, columns, truncated, source, elapsedMs and cached.",
+      "required": ["ref", "label", "columns", "rows", "truncated", "source", "elapsedMs", "cached"],
+      "additionalProperties": false,
+      "properties": {
+        "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "The call's evidence ref in the envelope, such as \"q3\"." },
+        "label": { "type": "string", "description": "The call's label in the envelope: the label the script set with .opts({ label }), or one the host made from the statement." },
+        "columns": { "type": "array", "items": { "$ref": "#/$defs/column" }, "description": "The result's columns, in order." },
+        "rows": {
+          "type": "array",
+          "description": "The rows, each an object keyed by column name, with values in the wire forms that adapter.d.ts gives for each portable type.",
+          "items": { "type": "object" }
+        },
+        "truncated": { "type": "boolean", "description": "True when the statement had more rows than the call's limit, or than the row budget left, allowed. Only that many rows are returned." },
+        "source": { "type": "string", "description": "The source the call ran on." },
+        "elapsedMs": { "type": "integer", "minimum": 0, "description": "Milliseconds the call took. A call answered from an earlier run's journal reports the time of the original call." },
+        "cached": { "type": "boolean", "description": "True when the answer came from an earlier run's journal, on --resume or --replay, and nothing was sent." }
+      }
+    },
+    "describeAnswer": {
+      "type": "object",
+      "description": "The answer to a call of kind describe: the columns the statement would return.",
+      "required": ["columns"],
+      "additionalProperties": false,
+      "properties": {
+        "columns": { "type": "array", "items": { "$ref": "#/$defs/column" }, "description": "The statement's columns, in order." }
+      }
+    },
+    "explainAnswer": {
+      "type": "object",
+      "description": "The answer to a call of kind explain.",
+      "required": ["explain"],
+      "additionalProperties": false,
+      "properties": {
+        "explain": {
+          "type": "object",
+          "description": "The optimizer's estimate and plan. The prelude gives this object to the script as the value of q.explain().",
+          "required": ["estimatedRows", "plan"],
+          "additionalProperties": false,
+          "properties": {
+            "estimatedRows": { "type": ["number", "null"], "description": "The optimizer's estimate of the rows, or null when the engine gives none." },
+            "plan": { "type": "string", "description": "The engine's plan, in the engine's own format." }
+          }
+        }
+      }
+    },
+    "proposeAnswer": {
+      "type": "object",
+      "description": "The answer to a call of kind propose: the change the statement would make, which was rolled back.",
+      "required": ["change"],
+      "additionalProperties": false,
+      "properties": {
+        "change": {
+          "type": "object",
+          "description": "The proposed change. The prelude gives this object to the script as the value of propose(q), and the script passes it to apply(change).",
+          "required": ["token", "source", "verb", "table", "statement", "params", "affected", "sample", "approved"],
+          "additionalProperties": false,
+          "properties": {
+            "token": { "type": "string", "pattern": "^chg_[0-9a-f]{16}$", "description": "The change's token, which a person or a policy approves so that a run in apply mode may commit it." },
+            "source": { "type": "string", "description": "The source the change was proposed on." },
+            "verb": { "enum": ["INSERT", "UPDATE", "DELETE"], "description": "The statement's verb." },
+            "table": { "type": "string", "description": "The table the change writes to, as the catalog names it." },
+            "statement": { "type": "string", "description": "The statement as the script wrote it, rendered in the engine's dialect, without the RETURNING clause the host adds." },
+            "params": { "type": "array", "description": "The statement's parameters, in order." },
+            "affected": { "type": "integer", "minimum": 0, "description": "The rows the change touched." },
+            "sample": {
+              "type": "object",
+              "description": "Up to three of the rows the change touches, as they were and as it leaves them.",
+              "required": ["before", "after"],
+              "additionalProperties": false,
+              "properties": {
+                "before": { "type": "array", "items": { "type": "object" }, "description": "Rows as they were. Empty for an INSERT." },
+                "after": { "type": "array", "items": { "type": "object" }, "description": "Rows as the change leaves them. Empty for a DELETE." }
+              }
+            },
+            "approved": { "type": "boolean", "description": "True when this run holds the change's token as approved." }
+          }
+        }
+      }
+    },
+    "applyAnswer": {
+      "type": "object",
+      "description": "The answer to a call of kind apply: the change was committed.",
+      "required": ["applied"],
+      "additionalProperties": false,
+      "properties": {
+        "applied": {
+          "type": "object",
+          "description": "The committed change. The prelude gives this object to the script as the value of apply(change).",
+          "required": ["token", "affected", "committed"],
+          "additionalProperties": false,
+          "properties": {
+            "token": { "type": "string", "description": "The token of the change that was committed." },
+            "affected": { "type": "integer", "minimum": 0, "description": "The rows the change touched." },
+            "committed": { "const": true, "description": "Always true: a change that was not committed answers with errorAnswer." }
+          }
+        }
+      }
+    },
+    "saveAnswer": {
+      "type": "object",
+      "description": "The answer to save: the artifact the host wrote. It has the shape of an entry of the envelope's artifacts.",
+      "required": ["artifact", "path", "rows", "columns"],
+      "additionalProperties": false,
+      "properties": {
+        "artifact": { "type": "string", "description": "The artifact's name." },
+        "path": { "type": "string", "description": "Where the host wrote the artifact." },
+        "rows": { "type": "integer", "minimum": 0, "description": "How many rows the artifact holds." },
+        "columns": { "type": "array", "items": { "type": "string" }, "description": "The keys of the first row." }
+      }
+    },
+    "errorAnswer": {
+      "type": "object",
+      "description": "The answer to a call or a save that failed or was refused. The prelude throws it into the script: as a StopError when stop is true, and as a CallError otherwise.",
+      "required": ["error"],
+      "additionalProperties": false,
+      "properties": {
+        "error": {
+          "type": "object",
+          "description": "The error. The prelude copies its fields onto the error it throws, so the script can read code, ref and the rest.",
+          "required": ["code", "message", "stop"],
+          "additionalProperties": false,
+          "properties": {
+            "code": { "type": "string", "description": "One of the error codes in docs/reference.md, such as UNKNOWN_COLUMN, READ_ONLY or BUDGET_EXCEEDED. INTERNAL means the host itself failed." },
+            "message": { "type": "string", "description": "What went wrong, for the agent." },
+            "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "The evidence ref of the call that failed. It is absent when the host refused the call before giving it a ref: after the run was halted or the script had finished, on a save, and when the host itself failed." },
+            "sqlstate": { "type": "string", "description": "The engine's SQLSTATE, when the engine reported one." },
+            "position": { "type": "integer", "minimum": 1, "description": "The 1-based position of the error in the statement, counted in Unicode code points, when the engine reported one." },
+            "candidates": { "type": "array", "items": { "type": "string" }, "description": "The real table or column names, for UNKNOWN_TABLE and UNKNOWN_COLUMN." },
+            "stop": { "type": "boolean", "description": "True when the error ends the run even inside parallel and pipeline: a refusal, a spent budget, a missing approval, or a failure of the host. False when it is a failed call, which parallel and pipeline turn into null." }
+          }
+        }
+      }
+    },
+    "parts": {
+      "type": "array",
+      "description": "A statement as the sql tag built it: text, bound values and portable fragments, in order. The host renders text as it is, each value as a parameter marker of the engine's style, and each fragment in the engine's dialect.",
+      "items": { "$ref": "#/$defs/part" }
+    },
+    "part": {
+      "description": "One part of a statement: a string of text, a value to bind, or a fragment. A fragment names its function in f and carries its arguments in args.",
+      "oneOf": [
+        { "type": "string", "description": "Text, as the script wrote it in the template." },
+        {
+          "type": "object",
+          "description": "A value the script interpolated, which the host binds as a parameter.",
+          "required": ["p"],
+          "additionalProperties": false,
+          "properties": { "p": { "description": "The value, as JSON." } }
+        },
+        {
+          "type": "object",
+          "description": "sql.id(...names): a name, quoted for the engine. Several names are joined with dots.",
+          "required": ["f", "args"],
+          "additionalProperties": false,
+          "properties": {
+            "f": { "const": "id", "description": "The fragment: a name." },
+            "args": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 }, "description": "The names, such as [\"public\", \"orders\"]." }
+          }
+        },
+        {
+          "type": "object",
+          "description": "sql.limit(n): the engine's clause that limits a result to n rows.",
+          "required": ["f", "args"],
+          "additionalProperties": false,
+          "properties": {
+            "f": { "const": "limit", "description": "The fragment: a row limit." },
+            "args": { "type": "array", "description": "One argument: the number of rows.", "prefixItems": [{ "type": "integer", "minimum": 0, "description": "The number of rows." }], "minItems": 1, "maxItems": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "description": "sql.bucket(unit, expr): the expression's date as text 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'.",
+          "required": ["f", "args"],
+          "additionalProperties": false,
+          "properties": {
+            "f": { "const": "bucket", "description": "The fragment: a date bucket." },
+            "args": {
+              "type": "array",
+              "description": "Two arguments: the unit, then the expression as parts.",
+              "prefixItems": [
+                { "enum": ["year", "month", "day"], "description": "The unit." },
+                { "$ref": "#/$defs/parts", "description": "The expression." }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        },
+        {
+          "type": "object",
+          "description": "sql.decimal(expr, scale): the expression as a decimal that arrives as a string with this scale.",
+          "required": ["f", "args"],
+          "additionalProperties": false,
+          "properties": {
+            "f": { "const": "decimal", "description": "The fragment: a fixed-scale decimal." },
+            "args": {
+              "type": "array",
+              "description": "Two arguments: the expression as parts, then the scale.",
+              "prefixItems": [
+                { "$ref": "#/$defs/parts", "description": "The expression." },
+                { "type": "integer", "minimum": 0, "maximum": 38, "description": "The scale." }
+              ],
+              "minItems": 2,
+              "maxItems": 2
+            }
+          }
+        }
+      ]
+    },
+    "options": {
+      "type": "object",
+      "description": "The call's options: the current phase, merged with whatever the script passed to .opts(). The host reads phase, label and limit and ignores any other key.",
+      "required": ["phase"],
+      "properties": {
+        "phase": { "type": ["string", "null"], "description": "The title of the script's current phase, or null before the first phase() call." },
+        "label": { "description": "The call's label in the envelope. The host uses it when it is a string." },
+        "limit": { "description": "For sql: the most rows the call fetches. The host refuses a value that is not a whole number of zero or more with SCRIPT_BAD_STATEMENT; without one it fetches the run's default limit." }
+      }
+    },
+    "meter": {
+      "type": "object",
+      "description": "One budget meter: its ceiling and what the run has used.",
+      "required": ["total", "spent"],
+      "additionalProperties": false,
+      "properties": {
+        "total": { "type": "number", "minimum": 0, "description": "The ceiling." },
+        "spent": { "type": "number", "minimum": 0, "description": "What the run has used so far." }
+      }
+    },
+    "column": {
+      "type": "object",
+      "description": "A result column: Column in adapter.d.ts.",
+      "required": ["name", "type", "nativeType"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "description": "The column's name." },
+        "type": { "enum": ["integer", "decimal", "float", "text", "boolean", "date", "timestamp", "json", "bytes", "unknown"], "description": "The portable type, which decides the value's wire form." },
+        "nativeType": { "type": ["string", "null"], "description": "The engine's own type name, or null when the engine gives none." },
+        "scale": { "type": "integer", "minimum": 0, "description": "Digits after the point, for a decimal with a declared scale." },
+        "inferred": { "type": "boolean", "description": "True when the engine gave no type and the type was read off the first value." }
+      }
+    }
+  }
+}

@@ -1,4 +1,7 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 // Agent worktrees live under .claude/; their copies of the tests must not run with this checkout's.
-export default defineConfig({ test: { exclude: [...configDefaults.exclude, ".claude/**", "dist/**"] } });
+// bridge-capture.ts checks every message between a script's prelude and the host against spec/bridge.schema.json.
+export default defineConfig({
+  test: { exclude: [...configDefaults.exclude, ".claude/**", "dist/**"], setupFiles: ["test/unit/bridge-capture.ts"] },
+});

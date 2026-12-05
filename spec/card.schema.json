@@ -1,0 +1,86 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/normalform-dev/normalform/spec/card.schema.json",
+  "title": "Normal Form dialect card",
+  "description": "What an agent and the runtime need to know about an engine, as data. This is DialectCard in adapter.d.ts, contract 1.0. Every adapter supplies one, the script reads it as source(name).card, and the runtime reads its contract, level, parameter style, quoting, features and guard.",
+  "type": "object",
+  "required": ["contract", "engine", "version", "level", "parameters", "identifiers", "limit", "catalog", "features", "guard", "notes"],
+  "additionalProperties": false,
+  "properties": {
+    "contract": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+$",
+      "description": "The version of the adapter contract the adapter implements, as MAJOR.MINOR, such as \"1.0\". The runtime refuses an adapter whose major version it does not support."
+    },
+    "engine": { "type": "string", "minLength": 1, "description": "The engine's name, such as \"postgresql\"." },
+    "version": { "type": "string", "description": "The engine's own version, as the server reports it." },
+    "level": {
+      "enum": [1, 2, 3],
+      "description": "The conformance level the adapter reaches with this configuration. 1 (query) runs statements with parameters, a row limit and a deadline, maps the common errors and reads the catalog. 2 (check) also describes, explains, cancels and has the engine enforce read-only. 3 (change) also has the transaction path, so propose and apply work."
+    },
+    "parameters": {
+      "type": "object",
+      "description": "How a statement carries its parameters.",
+      "required": ["style"],
+      "additionalProperties": false,
+      "properties": {
+        "style": { "enum": ["question", "numbered"], "description": "How a statement marks a parameter: ? for question, $1, $2, ... for numbered." }
+      }
+    },
+    "identifiers": {
+      "type": "object",
+      "description": "How the engine quotes and folds names, which decides what sql.id renders as.",
+      "required": ["quote", "unquotedFold"],
+      "additionalProperties": false,
+      "properties": {
+        "quote": { "enum": ["\"", "`", "["], "description": "The character that opens a quoted name. [ closes with ]." },
+        "unquotedFold": { "enum": ["lower", "upper", "none"], "description": "How the engine folds the case of an unquoted name." }
+      }
+    },
+    "limit": { "enum": ["limit", "fetch-first", "top"], "description": "How the engine limits rows, which decides what sql.limit renders as." },
+    "catalog": { "type": "string", "description": "Where the engine keeps its own catalog, in words." },
+    "features": {
+      "type": "object",
+      "description": "What the engine can do, which decides the calls and checks the runtime offers on it.",
+      "required": ["describe", "describeExpressionTypes", "exactDecimal", "rowEstimate", "returning", "readOnly", "concurrentStatements"],
+      "additionalProperties": false,
+      "properties": {
+        "describe": { "type": "boolean", "description": "The engine gives a statement's column names and types without running it." },
+        "describeExpressionTypes": { "type": "boolean", "description": "False when an expression column has no type until a row is read." },
+        "exactDecimal": { "type": "boolean", "description": "False when DECIMAL is stored as a float." },
+        "rowEstimate": { "type": "boolean", "description": "explain returns the optimizer's estimate of the rows." },
+        "returning": { "type": "boolean", "description": "The engine supports INSERT, UPDATE and DELETE ... RETURNING, which propose needs." },
+        "readOnly": { "enum": ["connection", "transaction", "identity"], "description": "What refuses a write on the read path, besides the identity." },
+        "concurrentStatements": { "type": "boolean", "description": "False when the engine runs one statement at a time per session." }
+      }
+    },
+    "guard": {
+      "type": "object",
+      "description": "What the bridge refuses in observe mode before a statement reaches the adapter. An engine whose read-only transaction already undoes and refuses these can leave a list empty.",
+      "required": ["sideEffectRoutines", "sessionStatements"],
+      "additionalProperties": false,
+      "properties": {
+        "sideEffectRoutines": {
+          "type": "array",
+          "description": "Routines with an effect outside the statement, such as reaching another server, signalling another session or writing a file. Each name is in lower case. A schema-qualified name such as \"pg_catalog.pg_sleep\" matches only that qualified call, and an unqualified name matches the call with or without a schema.",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "sessionStatements": {
+          "type": "array",
+          "description": "Statements that change a session setting that outlives the statement, given as their leading keywords in upper case, such as \"SET\" or \"SET SESSION AUTHORIZATION\".",
+          "items": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
+    "extensions": {
+      "type": "array",
+      "description": "The engine-specific calls this adapter offers, each named <engine>/<call>, such as \"ibmi/visualExplain\". Optional, and no runtime or script may require one.",
+      "items": { "type": "string", "pattern": "^[^/]+/[^/]+$" }
+    },
+    "notes": {
+      "type": "array",
+      "description": "Free text for the agent: the traps of this dialect, a few lines.",
+      "items": { "type": "string" }
+    }
+  }
+}
