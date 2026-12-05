@@ -9,7 +9,10 @@ export const EXIT = {
   usage: 2,
   /** A call failed on the database, outside parallel and pipeline. */
   query: 3,
-  /** A statement or an action was refused: by the mode of the run, by the engine's read-only mode, or by the identity. */
+  /**
+   * A statement or an action was refused: by the mode of the run, by the engine's read-only mode, by the identity,
+   * or because a statement exposed to a restricted column returns a column that is not a plain table column.
+   */
   refused: 4,
   /** Sign-on failed, or the identity may not be used for reading. */
   signOn: 5,
@@ -44,6 +47,7 @@ export const STOP_EXIT: Record<string, Exit> = {
   REFUSED: EXIT.refused,
   READ_ONLY: EXIT.refused,
   DENIED: EXIT.refused,
+  RESTRICTED: EXIT.refused,
   BUDGET_EXCEEDED: EXIT.budget,
   ESTIMATE_EXCEEDED: EXIT.budget,
   TIME_EXCEEDED: EXIT.budget,
@@ -51,6 +55,7 @@ export const STOP_EXIT: Record<string, Exit> = {
   CHANGE_DRIFTED: EXIT.approval,
   REPLAY_MISS: EXIT.query,
   SIGN_ON_FAILED: EXIT.signOn,
+  AUTH_REQUIRED: EXIT.signOn,
 };
 
 /**
@@ -63,6 +68,7 @@ export const CODES = {
   REFUSED: EXIT.refused,
   READ_ONLY: EXIT.refused,
   DENIED: EXIT.refused,
+  RESTRICTED: EXIT.refused,
   BUDGET_EXCEEDED: EXIT.budget,
   ESTIMATE_EXCEEDED: EXIT.budget,
   TIME_EXCEEDED: EXIT.budget,
@@ -103,6 +109,8 @@ export const CODES = {
   NOT_SEEDED: EXIT.usage,
   // Sign-on.
   IDENTITY_UNSAFE: EXIT.signOn,
+  /** A named tool needs a verified token the run does not have, or a token of the run's identity failed verification. */
+  AUTH_REQUIRED: EXIT.signOn,
   IDENTITY_MAY_WRITE: EXIT.signOn,
 } as const satisfies Record<string, Exit>;
 export type Code = keyof typeof CODES;
@@ -127,6 +135,16 @@ export class StopError extends Error {
 export class GuardError extends StopError {
   constructor(message: string) {
     super("READ_ONLY", message);
+  }
+}
+
+/**
+ * A statement exposed to a restricted column returned a column that has no origin in a table, so its rows
+ * were not passed on. It is journaled like a guard refusal, so that a replay ends with it too.
+ */
+export class RestrictedError extends StopError {
+  constructor(message: string) {
+    super("RESTRICTED", message);
   }
 }
 

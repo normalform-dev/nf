@@ -2,7 +2,7 @@
 // card lists, checked against a statement before it reaches the adapter. See the card's `guard` in
 // spec/adapter.d.ts for what each list means.
 import type { DialectCard } from "../../spec/adapter.js";
-import { leadingKeywords, lex, routineCalls } from "./lexer.js";
+import { leadingKeywords, lex, routineCalls, type Token } from "./lexer.js";
 
 export type Refusal = { kind: "routine"; entry: string } | { kind: "statement"; entry: string };
 
@@ -18,27 +18,37 @@ export type Refusal = { kind: "routine"; entry: string } | { kind: "statement"; 
 export function guardRefusal(card: DialectCard, text: string): Refusal | null {
   const { sideEffectRoutines, sessionStatements } = card.guard;
   if (!sideEffectRoutines.length && !sessionStatements.length) return null;
-  const tokens = lex(text, { quote: card.identifiers.quote, dollarQuotes: card.parameters.style === "numbered" });
-
-  const fold = card.identifiers.unquotedFold;
-  const foldEntry = (s: string) => (fold === "upper" ? s.toUpperCase() : fold === "lower" ? s.toLowerCase() : s);
-  const same = (part: { text: string; quoted: boolean }, entry: string) =>
-    part.quoted ? part.text === foldEntry(entry) : fold === "none" ? part.text.toLowerCase() === entry.toLowerCase() : foldEntry(part.text) === foldEntry(entry);
-
-  if (sideEffectRoutines.length) {
-    const entries = sideEffectRoutines.map((e) => ({ entry: e, parts: e.split(".") }));
-    for (const call of routineCalls(tokens)) {
-      for (const { entry, parts } of entries) {
-        if (parts.length > call.parts.length) continue;
-        const tail = call.parts.slice(call.parts.length - parts.length);
-        if (parts.every((p, i) => same(tail[i]!, p))) return { kind: "routine", entry };
-      }
-    }
-  }
+  const tokens = lex(text, lexOptions(card));
+  const routine = listedCall(card, tokens, sideEffectRoutines);
+  if (routine) return { kind: "routine", entry: routine };
   if (sessionStatements.length) {
     const entries = sessionStatements.map((e) => ({ entry: e, words: e.trim().toUpperCase().split(/\s+/) }));
     for (const lead of leadingKeywords(tokens)) {
       for (const { entry, words } of entries) if (words.length <= lead.length && words.every((w, i) => lead[i] === w)) return { kind: "statement", entry };
+    }
+  }
+  return null;
+}
+
+/** How the lexer reads a statement on this card's engine. */
+export const lexOptions = (card: DialectCard) => ({ quote: card.identifiers.quote, dollarQuotes: card.parameters.style === "numbered" });
+
+/** Whether a name as a statement writes it is the list entry, with both folded as the engine folds names (see guardRefusal). */
+export function sameName(card: DialectCard, part: { text: string; quoted: boolean }, entry: string): boolean {
+  const fold = card.identifiers.unquotedFold;
+  const foldEntry = (s: string) => (fold === "upper" ? s.toUpperCase() : fold === "lower" ? s.toLowerCase() : s);
+  return part.quoted ? part.text === foldEntry(entry) : fold === "none" ? part.text.toLowerCase() === entry.toLowerCase() : foldEntry(part.text) === foldEntry(entry);
+}
+
+/** The first entry of a list of routines, written as guard.sideEffectRoutines is, that the statement's tokens call, or null. */
+export function listedCall(card: DialectCard, tokens: Token[], list: string[]): string | null {
+  if (!list.length) return null;
+  const entries = list.map((e) => ({ entry: e, parts: e.split(".") }));
+  for (const call of routineCalls(tokens)) {
+    for (const { entry, parts } of entries) {
+      if (parts.length > call.parts.length) continue;
+      const tail = call.parts.slice(call.parts.length - parts.length);
+      if (parts.every((p, i) => sameName(card, tail[i]!, p))) return entry;
     }
   }
   return null;

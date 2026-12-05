@@ -2,8 +2,9 @@
 // position, column by column, and column names are ignored, as BIRD's own evaluator does. Two scores come
 // out of each comparison:
 //
-//   correct      order matters when the gold SQL has an ORDER BY at its top level, and then the rows must
-//                match one for one; otherwise the two results must hold the same distinct rows.
+//   correct      order matters when the gold SQL has an ORDER BY at its top level that fixes the order of
+//                its rows, and then the rows must match one for one; otherwise the two results must hold
+//                the same distinct rows.
 //   correctSet   the two results hold the same distinct rows, whatever the order. This is BIRD's EX.
 //
 // Values are normalised first, so that the same answer reached through different arms compares equal: a
@@ -125,8 +126,11 @@ export function sameRows(predicted, gold, ordered) {
   return ps.size === gs.size && [...gs].every((k) => ps.has(k));
 }
 
-/** Both scores of one answer. */
-export function score(predicted, gold, goldSql) {
-  const ordered = hasTopLevelOrderBy(goldSql);
+/**
+ * Both scores of one answer. orderDetermined is false for a gold whose ORDER BY leaves ties, so that its own
+ * order is only one of several correct ones; correct then compares the rows as sets.
+ */
+export function score(predicted, gold, goldSql, { orderDetermined = true } = {}) {
+  const ordered = orderDetermined && hasTopLevelOrderBy(goldSql);
   return { correct: sameRows(predicted, gold, ordered), correctSet: sameRows(predicted, gold, false), ordered };
 }

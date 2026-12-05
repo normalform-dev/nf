@@ -1,6 +1,6 @@
 # Security
 
-This page explains what keeps a Normal Form run from changing a database, what it does not protect against, and how to set up the two database identities.
+This page explains what keeps a Normal Form run from changing a database, what it does not protect against, how to set up the two database identities, and how `nf` handles the tokens of MCP Toolbox auth services.
 
 ## What protects a run
 
@@ -45,6 +45,23 @@ On top of those settings, `nf` runs a `local.sql` statement only when DuckDB's o
 
 The workspace holds only rows that the run was allowed to read, so it adds nothing a script could not read already. Its tables reach no source: `nf` creates and fills them on the host side, and `propose` and `apply` refuse a workspace statement. A load counts every row against the `rows` budget, but nothing limits the memory that a `local.sql` statement uses, apart from the run's time budget, which cancels it. A large join in the workspace therefore uses memory in the `nf` process.
 
+## Restricted columns
+
+A source can list columns in `restricted:` in `nf.yaml`, and the [reference](reference.md#restricted-columns) explains how `nf` turns their values into keyed tokens. This is what that guarantees, and what it does not.
+
+**What is guaranteed.** No value that `nf` reads from a restricted column, as a result column whose origin is that column or as a restricted column of a proposed change's sample, reaches the script, an evidence entry, a journal line, the envelope or any file of the run folder as it is. `nf` replaces each such value with its token on the host, at the one point where a statement's rows arrive, before anything else sees them. This holds for what `nf` passes through, not for what a script computes: the next paragraph shows how a script can rebuild the values itself and return them. A statement that names a table holding a restricted column, any view of the source or a statistics view such as `pg_stats`, or that calls a routine able to read a table named in a string, such as `query_to_xml`, or that runs SQL its own text does not show, such as `EXECUTE` of a prepared statement or a `DO` block, may return only plain references to table columns, so an expression, a cast, a count or a whole row of such a table is refused with `RESTRICTED`. An engine's error message on such a statement is replaced by its code and SQLSTATE, both when the statement runs and when an approved change is applied, and a proposed change's after sample is withheld when its statement is exposed in the same way. A proposed change's token, which is bound to the raw rows the change touches, is keyed with the project's key on a source with restricted columns, so that the token cannot be used to confirm a guessed value. The rule works the same way in every run mode, and the tests of phase 3 search the envelope, the journal and the whole run folder for every raw value after each attempt on the design's list.
+
+**What is not guaranteed.** Restricted columns are not a confidentiality control against the script. A script that sets out to read the values can do so, and it then holds them in its result, the envelope and the run folder:
+
+- **Exact recovery through joins and filters.** The rule checks only the columns a statement returns, so a statement may filter, join or order on any expression over the column as long as it returns plain column references. One statement can therefore recover every value exactly, for example by joining each customer to a table of numbers on `ascii(substr(c.name, k.id, 1))` and returning only the ids, from which the script rebuilds each name character by character. A count of the rows `WHERE email LIKE 'a%'` leaks less, but by the same route. `nf` does not prevent this.
+- **Tokens are linkable.** Equal values get equal tokens on every source and in every run that uses the same key, which is what lets a script join on them. Anyone who holds the key file `.nf/token.key` and a candidate value can compute its token, so keep the key as private as the database's password, and delete it to give every value a new token.
+- **Names that `nf` cannot see.** The rule reads only the text of the statement. A function of your own, a trigger, or an extension's function other than those the card lists that reads a restricted table does not name the table in the statement, so its result is not checked. A copy of the column in another table, an inherited table or a partition is protected only when that table's column is listed too, so list the column on every table that holds it.
+- **What a statement does while it runs.** `nf` checks a result's columns when its rows arrive, so a statement refused with `RESTRICTED` has still run on the engine. In `observe` mode the guard refuses routines that reach another server, such as `dblink`, and routines whose effect outlives the statement, such as the session lock `pg_try_advisory_lock`, before anything is sent. In `propose` and `apply` mode nothing does, so a statement there could send values to another server through such a routine, or encode them in a session's state, for example as the keys of advisory locks, which a later statement reads back from `pg_locks` as plain numbers. Do not grant the reading identity routines that reach outside the database.
+- **Values already on disk.** A run folder written before the column was restricted keeps the raw values it journaled, and a replay of that run answers from that journal. A resumed run does tokenize the rows it reuses.
+- **Another source on the same database.** The list belongs to one source. A second source in `nf.yaml` that reaches the same tables without the list, or a source from an MCP Toolbox file, which cannot have the list because `nf.yaml` cannot name it, returns the raw values, and so do the named tools that run on such a source.
+
+**The hard boundary is the database's own column privileges.** When an agent must not learn anything about a column, revoke the reading identity's `SELECT` on that column, or give it a view without the column. Restricted columns keep raw values out of the model's context and out of the run folders when a script uses the column as intended, by selecting it, joining or grouping on its tokens, or filtering on it, which suits columns that an agent may work with but has no reason to read. They do not stop a script that is written to extract the values.
+
 ## Set up the identities
 
 Use two roles: one that can only read, and one for changes. Never use the role that owns the tables or an administrator.
@@ -56,6 +73,23 @@ Use two roles: one that can only read, and one for changes. Never use the role t
 5. Put the passwords in environment variables and refer to them in `nf.yaml` as `${NAME}`. If you use `url`, its user and password belong to the reader only; give the writer its own `writer.user` and `writer.password`.
 
 To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`. For a source served by a connector, this shows what the connector reports, which it may not have checked against the engine (see [Connectors](#connectors)).
+
+## Tokens and claims
+
+A named tool from an MCP Toolbox file can take a parameter from a claim of a signed-in user's token, as [Use an MCP Toolbox tools.yaml](toolbox.md#act-for-a-signed-in-user) shows. The token comes from the host, never from the script: from `--auth <service>=<file>` on the command line, from `identity` in the library, and, for the MCP server, from the variables `NF_AUTH_<SERVICE>`.
+
+| What | How `nf` handles it |
+|---|---|
+| Verification | Before the script starts, `nf` checks each token's signature against the service's published keys, then its audience and expiry, and for a Google token its issuer. A token that fails any check stops the run with `AUTH_REQUIRED`, and the message says which check failed without repeating the token |
+| The claims | They stay in the `nf` process. The script never sees the token or its claims, and cannot pass a value for a claim-filled parameter: `nf` refuses one with `BAD_ARGS`. A claim's value must pass the checks its parameter declares, such as `allowedValues` and `maxValue`, and one that fails stops the run with `AUTH_REQUIRED`, in a message that names the check and not the value |
+| The envelope and the journal | They hold a claim's value only where a parameter binds it, in that call's `params`, because the evidence records what was sent. The token and the other claims, such as the subject, appear nowhere |
+| Replays | A call's journal key includes the values a token filled, so a resumed or replayed run answers a tool call from the journal only under a token with the same claims. A replay therefore verifies the token again, which reaches the authorization server |
+
+A claim-filled parameter and `--toolset` limit only what the named tools read. They do not limit what the script reads, because every run's script also has `sql` and `catalog` on the same sources, and those read whatever the source's reading identity may read. In MCP Toolbox a tool is a client's only way to the data, so a tool that filters rows by the signed-in user keeps each user to their own rows; in `nf` it does not, since the script can send its own `SELECT` without that filter. To keep a user to their own rows, give the source a reading identity whose grants, or row-level security policies, allow only those rows.
+
+Keep token files readable only by you, and pass them by file rather than on the command line, where other users of the machine could see them in the process list. An `authorizationServer` with `http://` lets anyone on the network path replace the keys and forge tokens, so use `https://` outside a test; the envelope warns about `http://`.
+
+A tool's statement is checked when the file loads: `nf` refuses one that writes, such as an `INSERT` or a data-modifying `WITH`. That check reads the statement's text, so the reading identity and the engine's read-only session remain what stops a write, as for any `sql` call. A Toolbox template parameter, which Toolbox pastes into the statement's text, is accepted only as the name of a table that the catalog has, or of a column of a table the call reads, and `nf` quotes it.
 
 ## Connectors
 

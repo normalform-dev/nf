@@ -119,6 +119,27 @@
   const all = Object.freeze(info.sources.map(api));
   const first = all.find((s) => s.name === info.defaultSource) ?? all[0];
 
+  // Named tools: tools.<name>({ ... }) sends the tool's name and the values; the host makes the statement, binds
+  // the values and fills the parameters that come from the run's identity, which the script never sees.
+  const toolCall = (t, values, options = {}) => {
+    let sent;
+    return Object.freeze({
+      opts: (o) => toolCall(t, values, { ...options, ...o }),
+      then(ok, fail) {
+        sent ??= send({ kind: "tool", source: t.source, tool: t.name, args: values === undefined ? {} : values }, options).then(toRows);
+        return sent.then(ok, fail);
+      },
+    });
+  };
+  const toolFns = Object.freeze(Object.fromEntries((info.tools ?? []).map((t) => [t.name, (values) => toolCall(t, values)])));
+  const toolNames = (info.tools ?? []).map((t) => t.name).join(", ") || "none";
+  const toolsApi = new Proxy(toolFns, {
+    get(t, k) {
+      if (typeof k !== "string" || k in t || PASS.has(k)) return t[k];
+      throw new RangeError(`there is no tool ${k} in this run. Tools: ${toolNames}`);
+    },
+  });
+
   /** A failed call is data; a refusal, a limit or a bug is not. */
   const settle = async (run) => {
     try { return await run(); }
@@ -157,6 +178,7 @@
         return send({ kind: "load", name, rows: from, ...(typeof from.ref === "string" ? { ref: from.ref } : {}) });
       },
     }),
+    tools: toolsApi,
     source: (name) => {
       const s = all.find((x) => x.name === name);
       if (!s) throw new RangeError(`source ${name} is not configured for this run. Configured: ${all.map((x) => x.name).join(", ")}`);
@@ -181,6 +203,8 @@
     phase: (title) => { phaseNow = String(title); hostSync("phase", phaseNow); },
     log: (m) => { hostSync("log", String(m)); },
     budget: Object.freeze({ statements: meter("statements"), rows: meter("rows"), seconds: secondsMeter }),
+    /** The run's arguments, the same value the default function receives. A saved script reads them here. */
+    args: info.args === undefined ? {} : info.args,
     save: (name, rows) => {
       if (!Array.isArray(rows)) throw new TypeError("save: pass an array of rows");
       return host("save", stringify({ name: String(name), rows })).then((json) => {

@@ -1,8 +1,12 @@
 // The benchmark's scorer (execution match between a model's answer and the gold SQL's rows), the filter
-// that stands between the BIRD dump and psql, and the nf arm's counts. No network, no database.
+// that stands between the BIRD dump and psql, the load over a connection, the BEAVER gold fixes, and the nf
+// arm's counts. No network, no database.
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { countEvidence } from "../../bench/lib/arms.mjs";
 import { filterDump, lex } from "../../bench/lib/dump.mjs";
+import { applyGoldFixes } from "../../bench/lib/gold-fixes.mjs";
+import { runSql, splitLines } from "../../bench/lib/run-sql.mjs";
 import { hasTopLevelOrderBy, normalizeValue, sameRows, score } from "../../bench/lib/score.mjs";
 import { run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts } from "./fake.js";
@@ -115,6 +119,13 @@ describe("sameRows and score", () => {
     });
   });
 
+  it("compares as sets when the gold's ORDER BY leaves ties", () => {
+    const reversed = [[2, "b"], [1, "a"]];
+    expect(score(reversed, gold, "SELECT id, name FROM t ORDER BY grp", { orderDetermined: false })).toEqual({ correct: true, correctSet: true, ordered: false });
+    expect(score(reversed, gold, "SELECT id, name FROM t ORDER BY id", { orderDetermined: true })).toEqual({ correct: false, correctSet: true, ordered: true });
+    expect(score([[1, "a"]], gold, "SELECT id, name FROM t ORDER BY grp", { orderDetermined: false }).correct).toBe(false);
+  });
+
   it("matches an answer typed by the model against the server's text", () => {
     expect(score([["Central", 1463915.1]], [["Central", "1463915.10"]], "SELECT region, sum(total) FROM o GROUP BY 1").correct).toBe(true);
   });
@@ -217,5 +228,132 @@ describe("the nf arm's counts", () => {
       ],
     });
     expect(s).toMatchObject({ statements: 5, refused: 2, errors: 1 });
+  });
+});
+
+describe("runSql, the load over a connection", () => {
+  // A client that records each statement, and plays the server's side of COPY FROM STDIN for a
+  // pg-copy-streams query: it answers CopyInResponse, keeps each CopyData payload, and finishes on CopyDone.
+  const fakeClient = () => {
+    const calls: { text: string; mode?: string; data?: string }[] = [];
+    return {
+      calls,
+      query(q: unknown) {
+        const sub = q as {
+          text: string;
+          queryMode?: string;
+          submit?: (c: unknown) => void;
+          handleCopyInResponse?: (c: unknown) => void;
+          handleCommandComplete?: (m: unknown) => void;
+          handleReadyForQuery?: () => void;
+          handleError?: (e: Error) => void;
+        };
+        if (!sub.submit) {
+          calls.push({ text: sub.text, mode: sub.queryMode });
+          return Promise.resolve({ rows: [] });
+        }
+        const call = { text: "", data: "" };
+        calls.push(call);
+        let payload = false;
+        const stream = {
+          once() {},
+          write(buf: Buffer) {
+            if (payload) call.data += buf.toString();
+            payload = buf.length === 5 && buf[0] === 0x64; // a CopyData header: the next write is its payload
+            if (buf.length === 5 && buf[0] === 0x63)
+              // CopyDone
+              setImmediate(() => {
+                sub.handleCommandComplete?.({ text: "COPY 2" });
+                sub.handleReadyForQuery?.();
+              });
+            return true;
+          },
+        };
+        // CopyFail: the server answers with an error, which ends the COPY.
+        const connection = { stream, query: (text: string) => (call.text = text), sendCopyFail: (m: string) => setImmediate(() => sub.handleError?.(new Error(m))) };
+        sub.submit(connection);
+        setImmediate(() => sub.handleCopyInResponse?.(connection));
+        return q;
+      },
+    };
+  };
+  // The text in chunks of n characters, so that lines and statements cross chunk boundaries.
+  const chunks = (text: string, n = 3) => Array.from({ length: Math.ceil(text.length / n) }, (_, i) => text.slice(i * n, i * n + n));
+
+  it("sends each statement on its own in the extended protocol, and the data of a COPY through the COPY protocol", async () => {
+    const c = fakeClient();
+    const text = "CREATE TABLE public.t (\n  a int,\n  b text\n);\n\nCOPY public.t (a, b) FROM stdin;\n1\tx;y\n2\t\\N\n\\.\n\nGRANT SELECT ON public.t TO r;\n";
+    await runSql(c, chunks(text));
+    expect(c.calls).toEqual([
+      { text: "CREATE TABLE public.t (\n  a int,\n  b text\n);", mode: "extended" },
+      { text: "COPY public.t (a, b) FROM stdin", data: "1\tx;y\n2\t\\N\n" },
+      { text: "GRANT SELECT ON public.t TO r;", mode: "extended" },
+    ]);
+  });
+
+  it("sends nothing of a statement that lex refuses", async () => {
+    const c = fakeClient();
+    await expect(runSql(c, ["SELECT 1;\n", "SELECT 2; SELECT 3;\n"])).rejects.toThrow("a ; before the end of the statement");
+    expect(c.calls.map((x) => x.text)).toEqual(["SELECT 1;"]);
+    await expect(runSql(fakeClient(), ["\\! rm -rf /\n"])).rejects.toThrow("a backslash");
+  });
+
+  it("refuses text that ends inside a statement, inside COPY data or inside a line", async () => {
+    await expect(runSql(fakeClient(), ["CREATE TABLE public.t (\n"])).rejects.toThrow("ends inside a statement");
+    await expect(runSql(fakeClient(), ["COPY public.t (a) FROM stdin;\n1\n"])).rejects.toThrow("ends inside COPY data");
+    await expect(runSql(fakeClient(), ["SELECT 1;"])).rejects.toThrow("ends inside a line");
+  });
+
+  it("splits lines at \\n only", async () => {
+    const lines: string[] = [];
+    for await (const line of splitLines(["a\r", "\nb\n", "\n"])) lines.push(line);
+    expect(lines).toEqual(["a\r", "b", ""]);
+  });
+});
+
+describe("the BEAVER gold fixes", () => {
+  const raw = [{ sql: "SELECT 1" }, { sql: "SELECT 2" }, { sql: "SELECT 3" }, { sql: "SELECT 4" }];
+  const questions = raw.map((q, i) => ({ id: `q${i}`, gold: q.sql }));
+
+  it("replaces a ported gold, marks a dropped one and passes the order flag through", () => {
+    const out = applyGoldFixes(raw, questions, {
+      questions: [
+        { index: 0, action: "port", original_sql: "SELECT 1", sql: "SELECT 10" },
+        { index: 1, action: "drop", original_sql: "SELECT 2", reason: "ties" },
+        { index: 2, action: "keep", original_sql: "SELECT 3", gold_order: "undetermined" },
+      ],
+    });
+    expect(out).toEqual([
+      { id: "q0", gold: "SELECT 10", gold_fix: "port" },
+      { id: "q1", gold: "SELECT 2", dropped: "ties" },
+      { id: "q2", gold: "SELECT 3", gold_order: "undetermined" },
+      { id: "q3", gold: "SELECT 4" },
+    ]);
+    expect(questions[0]).toEqual({ id: "q0", gold: "SELECT 1" });
+  });
+
+  it("refuses a fix written for another gold, and an entry that is not well formed", () => {
+    const one = (f: object) => () => applyGoldFixes(raw, questions, { questions: [f as never] });
+    expect(one({ index: 0, action: "port", original_sql: "SELECT 9", sql: "SELECT 10" })).toThrow("not the one the fix was written for");
+    expect(one({ index: 0, action: "fix", original_sql: "SELECT 1" })).toThrow("needs sql");
+    expect(one({ index: 0, action: "drop", original_sql: "SELECT 1", sql: "SELECT 10" })).toThrow("takes no sql");
+    expect(one({ index: 9, action: "keep", original_sql: "SELECT 1" })).toThrow("no question 9");
+    expect(one({ index: 0, action: "rewrite", original_sql: "SELECT 1" })).toThrow("unknown action");
+    const twice = { index: 0, action: "keep" as const, original_sql: "SELECT 1" };
+    expect(() => applyGoldFixes(raw, questions, { questions: [twice, twice] })).toThrow("listed twice");
+  });
+
+  it("gives every committed change a reason, and every port or fix PostgreSQL text", () => {
+    const fixes = JSON.parse(readFileSync(new URL("../../bench/data-fixes/beaver-gold.json", import.meta.url), "utf8")) as {
+      questions: { index: number; id: string; action: string; reason?: string; sql?: string; original_sql: string; gold_order?: string; order_reason?: string }[];
+    };
+    expect(fixes.questions.length).toBeGreaterThan(0);
+    for (const f of fixes.questions) {
+      expect(f.id).toBe(`beaver-dw-${f.index}`);
+      expect(f.original_sql.length).toBeGreaterThan(0);
+      if (f.action !== "keep") expect(f.reason?.length).toBeGreaterThan(0);
+      if (f.gold_order) expect(f.order_reason?.length).toBeGreaterThan(0);
+      if (f.action === "port" || f.action === "fix") expect(f.sql).not.toMatch(/`|\bWITH ROLLUP\b|\bSTR_TO_DATE\b|\bIFNULL\b|\bCONCAT\(|\bFORMAT\(/i);
+    }
   });
 });

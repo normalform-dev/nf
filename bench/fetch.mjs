@@ -23,9 +23,11 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import pg from "pg";
-import copyStreams from "pg-copy-streams";
 import { ADMIN_URL, DATABASES, HOST, PORT, READER, URL_SERVER, readerPool, runOne } from "./lib/db.mjs";
-import { filterDump, lex, tableOf } from "./lib/dump.mjs";
+import { MAX_ROWS } from "./lib/arms.mjs";
+import { filterDump, tableOf } from "./lib/dump.mjs";
+import { applyGoldFixes } from "./lib/gold-fixes.mjs";
+import { runSql } from "./lib/run-sql.mjs";
 import { extractEntry, listZip } from "./lib/remote-zip.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -51,6 +53,8 @@ const BIRD = {
 };
 const BEAVER = {
   dir: join(DATA, "beaver"),
+  // The changes to the MySQL gold SQL, each beside the original: ports to PostgreSQL, fixes and drops.
+  fixes: join(HERE, "data-fixes", "beaver-gold.json"),
   // The questions and gold SQL of the dw database, from the authors' repository (MIT).
   questions: { url: "https://raw.githubusercontent.com/peterbaile/beaver/bccdeb664d27b89ac296133b46553b8113912454/dev_dw.json", file: "dev_dw.json" },
   // The authors publish the data as a MySQL dump on Google Drive and as a gated Hugging Face set. This SQLite
@@ -227,59 +231,6 @@ async function finishDatabase(db) {
     await c.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${READER.user}`);
     await c.query("ANALYZE");
   });
-}
-
-/** The lines of a stream of text chunks, split at \n only. The text must end with a line end. */
-async function* splitLines(chunks) {
-  let rest = "";
-  for await (const chunk of chunks) {
-    const parts = (rest + chunk).split("\n");
-    rest = parts.pop();
-    yield* parts;
-  }
-  if (rest) throw new Error("the SQL to load ends inside a line");
-}
-
-/**
- * Run SQL text of the form psql reads over a pg connection: each statement on its own, and the data after
- * a COPY ... FROM stdin through the COPY protocol up to its \. line, which is not sent. Statements are
- * split where lex() says they end, the rule the dump filter uses, and each goes in the extended protocol,
- * which takes one statement per message, so a statement split wrongly fails instead of running as two.
- * pg-copy-streams sends a COPY statement as a simple query, but lex() has checked that its only ; is its last character.
- * No psql reads the text, so no line can run as a meta-command.
- */
-async function runSql(client, source) {
-  const lines = splitLines(source)[Symbol.asyncIterator]();
-  // The data lines of one COPY block, in chunks of about 64 kB.
-  async function* copyData() {
-    let buf = "";
-    for (;;) {
-      const { value, done } = await lines.next();
-      if (done) throw new Error("the SQL to load ends inside COPY data");
-      if (value === "\\.") break;
-      buf += value + "\n";
-      if (buf.length > 1 << 16) {
-        yield buf;
-        buf = "";
-      }
-    }
-    if (buf) yield buf;
-  }
-  let stmt = [];
-  for (;;) {
-    const { value: line, done } = await lines.next();
-    if (done) break;
-    if (!stmt.length && line === "") continue;
-    stmt.push(line);
-    const text = stmt.join("\n");
-    const scan = lex(text);
-    if (scan.error) throw new Error(`the SQL to load holds ${scan.error}: ${text.slice(0, 200)}`);
-    if (scan.open) continue;
-    stmt = [];
-    if (/^COPY [^;]* FROM stdin;$/s.test(text)) await pipeline(Readable.from(copyData()), client.query(copyStreams.from(text.slice(0, -1))));
-    else await client.query({ text, queryMode: "extended" });
-  }
-  if (stmt.length) throw new Error("the SQL to load ends inside a statement");
 }
 
 /**
@@ -485,7 +436,7 @@ async function birdQuestions() {
 function beaverQuestions() {
   const raw = JSON.parse(readFileSync(join(BEAVER.dir, BEAVER.questions.file), "utf8"));
   const empty = new Set(JSON.parse(readFileSync(join(BEAVER.dir, "loaded.json"), "utf8")).emptyTables);
-  return raw.map((q, i) => {
+  const questions = raw.map((q, i) => {
     const missing = q.gold_tables.map((t) => t.split("#sep#").pop().toLowerCase()).filter((t) => empty.has(t));
     return {
       id: `beaver-dw-${i}`,
@@ -500,9 +451,14 @@ function beaverQuestions() {
       ...(missing.length ? { unloaded: `the rows of ${missing.join(", ")} were not loaded` } : {}),
     };
   });
+  return applyGoldFixes(raw, questions, JSON.parse(readFileSync(BEAVER.fixes, "utf8")));
 }
 
-/** Run every gold query as bench_reader. A question whose gold fails or returns no rows is not used. */
+/**
+ * Run every gold query as bench_reader. A question whose gold fails or returns no rows is not used, and
+ * neither is one that data-fixes drops, nor one whose gold returns more than MAX_ROWS rows: an answer counts
+ * only up to MAX_ROWS rows, so no answer could match such a gold.
+ */
 async function check(set) {
   const questions = set === "bird" ? await birdQuestions() : beaverQuestions();
   const pool = readerPool(DATABASES[set], { timeoutMs: 120_000, max: 4 });
@@ -515,11 +471,19 @@ async function check(set) {
         delete q.unloaded;
         continue;
       }
+      if (q.dropped) {
+        q.gold_check = { ok: false, error: `dropped: ${q.dropped}` };
+        delete q.dropped;
+        continue;
+      }
       const t0 = performance.now();
       try {
         const r = await runOne(pool, q.gold, 100_000);
         const ms = Math.round(performance.now() - t0);
-        q.gold_check = r.rows.length ? { ok: true, rows: r.rows.length, ms } : { ok: false, rows: 0, ms, error: "the gold query returns no rows" };
+        const rows = r.rows.length;
+        if (!rows) q.gold_check = { ok: false, rows, ms, error: "the gold query returns no rows" };
+        else if (rows > MAX_ROWS) q.gold_check = { ok: false, rows, ms, error: `the gold query returns ${r.truncated ? "more than " : ""}${rows} rows, more than the ${MAX_ROWS} an answer may hold` };
+        else q.gold_check = { ok: true, rows, ms };
       } catch (e) {
         q.gold_check = { ok: false, error: `${e.code ?? ""} ${e.message}`.trim(), ms: Math.round(performance.now() - t0) };
       }
@@ -536,7 +500,7 @@ async function check(set) {
   say(`${set}: ${ok} of ${questions.length} gold queries ran and returned rows; the questions are in ${join(dir, "questions.json")}`);
   const errors = {};
   for (const q of questions.filter((x) => !x.gold_check.ok)) {
-    const key = q.gold_check.error.replace(/\b\d+\b/g, "N").slice(0, 120);
+    const key = q.gold_check.error.startsWith("dropped: ") ? "dropped by data-fixes/beaver-gold.json" : q.gold_check.error.replace(/\b\d+\b/g, "N").slice(0, 120);
     errors[key] = (errors[key] ?? 0) + 1;
   }
   for (const [k, n] of Object.entries(errors).sort((a, b) => b[1] - a[1]).slice(0, 25)) say(`  ${n} × ${k}`);
