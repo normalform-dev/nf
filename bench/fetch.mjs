@@ -245,6 +245,7 @@ async function* splitLines(chunks) {
  * a COPY ... FROM stdin through the COPY protocol up to its \. line, which is not sent. Statements are
  * split where lex() says they end, the rule the dump filter uses, and each goes in the extended protocol,
  * which takes one statement per message, so a statement split wrongly fails instead of running as two.
+ * pg-copy-streams sends a COPY statement as a simple query, but lex() has checked that its only ; is its last character.
  * No psql reads the text, so no line can run as a meta-command.
  */
 async function runSql(client, source) {
