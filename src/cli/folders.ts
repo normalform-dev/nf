@@ -4,7 +4,7 @@
 // resolved an nf.yaml value against the folder that holds the file. Before #66 notes and scripts defaulted to
 // notes/ and scripts/ beside nf.yaml, and runs to ~/.nf/runs: a project that still has such a folder, and sets
 // nothing, keeps using it with a warning, and nothing is moved.
-import { statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Config } from "./config.js";
@@ -57,6 +57,17 @@ export function runsFolder(
 export function earlierRunsNext(runs: Folder): string | undefined {
   if (runs.origin !== "default" || !isDir(homeRuns())) return undefined;
   return `nf keeps runs in ${runs.path} beside nf.yaml now, and kept them in ${homeRuns()} before, where they still are. To read a run from before, pass --runs-dir ${homeRuns()}. Otherwise give a run id that nf runs lists.`;
+}
+
+/**
+ * The ledger of applied tokens in ~/.nf/runs, where every project kept it before #66, when the runs folder is the
+ * new default and that file exists. An apply reads it as well as the ledger in the runs folder, so that a token
+ * applied before the upgrade stays refused; nf never writes, moves or rewrites it.
+ */
+export function earlierLedger(runs: Folder): string | undefined {
+  if (runs.origin !== "default") return undefined;
+  const file = join(homeRuns(), "ledger.jsonl");
+  return existsSync(file) ? file : undefined;
 }
 
 const KINDS = {

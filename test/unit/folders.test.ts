@@ -1,5 +1,5 @@
 // Where nf keeps a project's data (#66): run folders, field notes and saved scripts default to .nf/ beside nf.yaml,
-// each with an option, a variable and an nf.yaml field, in that order; .nf/.gitignore ignores only the local paths;
+// each with an option, a variable and an nf.yaml field, in that order; .nf/.gitignore ignores all but notes and scripts;
 // a notes/ or scripts/ folder from before is still used, with a warning; and a run kept in ~/.nf/runs before is
 // named in the next of NO_SUCH_RUN. Like config-discovery.test.ts, this file builds the CLI into its own folder,
 // and each nf command runs with HOME set to a temporary folder and none of nf's variables set. Nothing signs on:
@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { earlierLedger, runsFolder } from "../../src/cli/folders.js";
 import { NF_GITIGNORE } from "../../src/runtime/nf-dir.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -227,6 +228,18 @@ describe("where nf keeps a project's data", () => {
     expect(both.stderr).toContain(
       `both ${join(p, "scripts")} and ${join(p, ".nf", "scripts")} exist`,
     );
+    // A run that stops before it has an envelope, here for a script saved only in the new folder, still warns:
+    // on stderr, and in the next of its error.
+    writeFileSync(join(p, ".nf", "scripts", "fresh.ts"), SCRIPT);
+    const missing = nf(p, ["run", "--script", "fresh", "--quiet"]);
+    expect(missing.exit).toBe(2);
+    expect(missing.doc.error.code).toBe("USAGE");
+    expect(missing.doc.error.next).toContain(
+      `both ${join(p, "scripts")} and ${join(p, ".nf", "scripts")} exist`,
+    );
+    expect(missing.stderr).toContain(
+      `both ${join(p, "scripts")} and ${join(p, ".nf", "scripts")} exist`,
+    );
     // A field that names the folder pins it, and the warning goes.
     writeFileSync(join(p, "nf.yaml"), `${SOURCE}scriptsDir: scripts\n`);
     const pinned = nf(p, ["scripts"]);
@@ -257,6 +270,36 @@ describe("where nf keeps a project's data", () => {
     const named = nf(p, ["runs", "show", id, "--runs-dir", "elsewhere"]);
     expect(named.doc.error.next).not.toContain(earlier);
     rmSync(join(home, ".nf"), { recursive: true, force: true });
+  });
+
+  it("reads the ledger in ~/.nf/runs as well when the runs folder is the new default", () => {
+    const p = project();
+    const cfg = { path: join(p, "nf.yaml"), toolboxOnly: false };
+    const was = process.env.HOME;
+    const before = process.env.NF_RUNS_DIR;
+    delete process.env.NF_RUNS_DIR;
+    process.env.HOME = home;
+    try {
+      const runs = runsFolder(undefined, cfg);
+      expect(runs).toEqual({
+        path: join(p, ".nf", "runs"),
+        origin: "default",
+      });
+      expect(earlierLedger(runs)).toBeUndefined();
+      const file = join(home, ".nf", "runs", "ledger.jsonl");
+      mkdirSync(join(file, ".."), { recursive: true });
+      writeFileSync(file, "");
+      expect(earlierLedger(runs)).toBe(file);
+      // A runs folder that is set, by any of the three, is the operator's choice and reads no other ledger.
+      expect(earlierLedger(runsFolder("elsewhere", cfg))).toBeUndefined();
+      expect(
+        earlierLedger(runsFolder(undefined, { ...cfg, runsDir: join(p, "r") })),
+      ).toBeUndefined();
+    } finally {
+      process.env.HOME = was;
+      if (before !== undefined) process.env.NF_RUNS_DIR = before;
+      rmSync(join(home, ".nf"), { recursive: true, force: true });
+    }
   });
 });
 
@@ -313,6 +356,23 @@ describe(".nf/.gitignore", () => {
       ".nf/notes/runs/n_0123456789abcdef.json",
     ])
       expect(ignored(p, path), path).toBe(false);
+  });
+
+  it("ignores a runs folder of any other name inside .nf", () => {
+    for (const [extra, flag, dir] of [
+      ["runsDir: .nf\n", [], ".nf"],
+      ["runsDir: .nf/journal\n", [], ".nf/journal"],
+      ["", ["--runs-dir", ".nf"], ".nf"],
+    ] as const) {
+      const p = project(extra, { "q.ts": SCRIPT });
+      expect(git(p, ["init", "-q"]).status).toBe(0);
+      nf(p, ["run", "q.ts", "--quiet", ...flag]);
+      const id = readdirSync(join(p, dir)).find((f) => f.startsWith("run_"));
+      expect(id, dir).toBeDefined();
+      for (const f of ["script.ts", "result.json"])
+        expect(ignored(p, `${dir}/${id}/${f}`), `${dir}/${id}/${f}`).toBe(true);
+      expect(ignored(p, `${dir}/ledger.jsonl`)).toBe(true);
+    }
   });
 
   it("never changes an existing .nf/.gitignore, such as the * that earlier versions wrote", () => {

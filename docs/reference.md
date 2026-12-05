@@ -104,23 +104,23 @@ When there is no `nf.yaml`, as for `nf runs` in a folder with nothing to read or
 Commit `nf.yaml`, the Toolbox files it lists, and the `.nf/` folder as `nf` leaves it. Whenever `nf` writes into `.nf/` and it holds no `.gitignore`, `nf` writes this one:
 
 ```gitignore
-# Created by nf. Git ignores the files here that are generated or local to this machine: run
-# folders and the ledger of applied tokens, generated types, conformance reports and the token key.
-# Field notes (notes/) and saved scripts (scripts/) are not listed, so they are committed.
-/runs/
-/types/
-/conformance/
-/token.key
+# Created by nf. Git ignores everything here, such as run folders and the ledger of applied tokens,
+# generated types, conformance reports and the token key, except this file, field notes (notes/) and
+# saved scripts (scripts/), which are committed with the project.
+/*
+!/.gitignore
+!/notes/
+!/scripts/
 ```
 
-Git therefore ignores the run folders, whose journals hold rows read from your databases, the types and reports that `nf` can generate again, and the token key, which is a secret, even when your own `.gitignore` does not mention `.nf/`. Field notes and saved scripts are reviewed by a person, so they are committed with the project and every checkout sees them. Each path is anchored to `.nf/`, so the notes of a source named `runs` or `types` are not ignored. A team that wants nothing of `.nf/` in git adds `.nf/` to its own `.gitignore`.
+Git therefore ignores the run folders, whose journals hold rows read from your databases, the types and reports that `nf` can generate again, and the token key, which is a secret, even when your own `.gitignore` does not mention `.nf/`. Because the file ignores everything except what it names, a runs folder that you set inside `.nf/` under another name, such as `runsDir: .nf/journal`, is ignored too, and so is anything a later version of `nf` writes there. Field notes and saved scripts are reviewed by a person, so they are committed with the project and every checkout sees them. Only the top-level `notes/` and `scripts/` are kept, so a notes folder that you set elsewhere inside `.nf/` is ignored, and a runs folder or notes folder outside `.nf/`, including `~/.nf/runs`, is yours to keep out of git or to commit. A team that wants nothing of `.nf/` in git adds `.nf/` to its own `.gitignore`.
 
 `nf` never changes an existing `.nf/.gitignore`. A project that `nf` set up before this version has one that contains `*`, which ignores the whole folder, notes and saved scripts included. To switch to the file above, delete `.nf/.gitignore` and let `nf` write the new one the next time it writes into `.nf/`, or replace its `*` with the lines above yourself.
 
 Before this version, notes and saved scripts defaulted to `notes/` and `scripts/` beside `nf.yaml`, and runs to `~/.nf/runs`. `nf` moves and deletes nothing:
 
 - When none of the option, the variable and the field is set and `notes/` or `scripts/` exists beside `nf.yaml`, `nf` keeps using that folder and warns once per command that the default has moved, naming the move (`notes/` to `.nf/notes/`, `scripts/` to `.nf/scripts/`) and the `nf.yaml` field that keeps the old folder, such as `notes: notes` or `scriptsDir: scripts`. When both the old and the new folder exist, `nf` uses the old one and the warning says that both exist. The warning goes to stderr, except that `nf run` puts it in the envelope's `warnings`. `nf mcp` writes it to stderr once, when it starts.
-- A project whose `nf.yaml` sets no `runsDir` now keeps its runs in `.nf/runs/`, and its earlier runs stay in `~/.nf/runs`. When `--resume`, `--replay`, `nf runs show` or `nf scripts save --from-run` names a run that is not in `.nf/runs/` and `~/.nf/runs` exists, the `next` of `NO_SUCH_RUN` says to pass `--runs-dir ~/.nf/runs`, and `nf runs` says the same on stderr when it finds no runs.
+- A project whose `nf.yaml` sets no `runsDir` now keeps its runs and its [ledger](#the-ledger-of-applied-tokens) in `.nf/runs/`, and its earlier runs and ledger stay in `~/.nf/runs`. While no option, variable or field names the runs folder, `apply()` also reads `~/.nf/runs/ledger.jsonl` when it exists, so a token that a run applied before this version is still refused; `nf` appends only to `.nf/runs/ledger.jsonl` and never changes the old file. A runs folder that you name yourself reads only its own ledger, so to pin the runs folder of a project that applied changes before, copy the old ledger's lines into the new folder's `ledger.jsonl` first. When `--resume`, `--replay`, `nf runs show` or `nf scripts save --from-run` names a run that is not in `.nf/runs/` and `~/.nf/runs` exists, the `next` of `NO_SUCH_RUN` says to pass `--runs-dir ~/.nf/runs`, and `nf runs` says the same on stderr when it finds no runs.
 
 ### Fields
 
@@ -424,7 +424,7 @@ Because the token is bound to the rows, a `DELETE`, or an `UPDATE` that is bound
 
 ### The ledger of applied tokens
 
-`nf` keeps a ledger of the tokens that runs applied in `ledger.jsonl`, in the runs directory, so that a token applies its change once across runs and not only within one run. A run with `--no-journal` has no runs directory, so it neither reads nor writes the ledger.
+`nf` keeps a ledger of the tokens that runs applied in `ledger.jsonl`, in the runs directory, so that a token applies its change once across runs and not only within one run. When the runs directory is the default `.nf/runs` and `~/.nf/runs/ledger.jsonl` exists from an earlier version, a token that the default ledger does not list is decided by the old file, which `nf` reads and never writes, as [Where nf keeps its data](#where-nf-keeps-its-data) explains. A run with `--no-journal` has no runs directory, so it neither reads nor writes the ledger.
 
 Each `apply()` appends one JSON line before its transaction starts, with the token, the run id, the source, the state `applying` and the time (`at`). When the transaction ends it appends a second line, with the state `applied` after the commit or `rolled_back` after a rollback. The latest line of a token decides what a later `apply()` of it does:
 

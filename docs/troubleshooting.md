@@ -60,11 +60,11 @@ Check the slow statement's plan with `.explain()`, then filter on an indexed col
 
 `nf` keeps field notes, saved scripts and runs in the `.nf/` folder beside `nf.yaml` by default. Your project still has a `notes/` or `scripts/` folder beside `nf.yaml` from before, so `nf` keeps using it and says so on stderr, or in the envelope's `warnings` for `nf run`. Either move the folder into `.nf/` (for example `mv notes .nf/notes`), or keep it by adding `notes: notes` or `scriptsDir: scripts` to `nf.yaml`. Either way the warning stops. When the warning says that both folders exist, move the files of the old folder into the new one and delete the old one, because `nf` reads only the old one until then.
 
-If `.nf/.gitignore` holds only `*`, git ignores the moved notes and scripts too. Delete that file and let `nf` write the new one, which ignores only runs, types, conformance reports and the token key, as [Where nf keeps its data](reference.md#where-nf-keeps-its-data) shows.
+If `.nf/.gitignore` holds only `*`, git ignores the moved notes and scripts too. Delete that file and let `nf` write the new one, which ignores everything in `.nf/` except notes and saved scripts, as [Where nf keeps its data](reference.md#where-nf-keeps-its-data) shows.
 
 ### `run ... is not in .../.nf/runs`
 
-Runs made before `nf` kept them beside `nf.yaml` are still in `~/.nf/runs`. Pass `--runs-dir ~/.nf/runs` to `nf runs show`, `--resume`, `--replay` or `nf scripts save --from-run` to read one of them.
+Runs made before `nf` kept them beside `nf.yaml` are still in `~/.nf/runs`. Pass `--runs-dir ~/.nf/runs` to `nf runs show`, `--resume`, `--replay` or `nf scripts save --from-run` to read one of them. Their ledger of applied tokens is still read: while the runs folder is the default, `apply()` refuses a token that `~/.nf/runs/ledger.jsonl` lists as applied, as it did before.
 
 ## Error codes that a person fixes
 

@@ -262,4 +262,40 @@ describe("the ledger of applied tokens", () => {
     expect(replay.envelope.changes[0]!.applied).toBe(true);
     expect(readFileSync(ledgerFile(), "utf8")).toBe(before);
   });
+
+  it("refuses a token that an earlier ledger lists, and writes only to its own (#66)", async () => {
+    const token = await tokenOf();
+    // A run before #66 applied the token with the ledger in another folder, as ~/.nf/runs was.
+    const before = join(tmp, `before${++n}`);
+    mkdirSync(before);
+    expect(
+      (await go(writer(), { approve: [token], runsDir: before })).exit,
+    ).toBe(EXIT.ok);
+    const earlier = join(before, "ledger.jsonl");
+    const kept = readFileSync(earlier, "utf8");
+    const a = writer();
+    const { exit, envelope } = await go(a, {
+      approve: [token],
+      earlierLedgers: [earlier],
+    });
+    expect(exit).toBe(EXIT.approval);
+    expect(envelope.error?.message).toMatch(
+      new RegExp(`^change ${token} was already applied in run run_`),
+    );
+    expect(inserts(a)).toBe(1);
+    expect(existsSync(ledgerFile())).toBe(false);
+    expect(readFileSync(earlier, "utf8")).toBe(kept);
+    // A token left as applying in the earlier ledger names that file as the one to edit.
+    const other = join(tmp, `before${++n}`, "ledger.jsonl");
+    mkdirSync(join(other, ".."));
+    writeFileSync(
+      other,
+      `${JSON.stringify({ token, run: "run_0123456789ab", source: "db", state: "applying", at: "2026-12-01T00:00:00.000Z" })}\n`,
+    );
+    const b = await go(writer(), { approve: [token], earlierLedgers: [other] });
+    expect(b.exit).toBe(EXIT.approval);
+    expect(b.envelope.error?.message).toContain(
+      `removes that line from ${other}`,
+    );
+  });
 });

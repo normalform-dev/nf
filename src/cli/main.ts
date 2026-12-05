@@ -47,6 +47,7 @@ import {
   connectSource,
 } from "./connector.js";
 import {
+  earlierLedger,
   earlierRunsNext,
   type Folder,
   folderWarnings,
@@ -258,7 +259,8 @@ function shortForms(args: string[]): string[] {
 
 /**
  * Create the runs folder with mode 700. A runs folder inside the .nf beside nf.yaml, as the default is, journals
- * rows there, so that .nf gets its .gitignore too.
+ * rows there, so that .nf gets its .gitignore too: that file ignores everything in .nf except notes/ and scripts/,
+ * so a runs folder of any other name inside .nf stays out of git as well.
  */
 function makeRunsDir(cfg: Config, runsDir: string): string {
   try {
@@ -486,29 +488,52 @@ async function main(argv: string[]): Promise<number> {
     const notes = notesFolder();
     // The saved scripts folder matters to a run only when it runs a saved script.
     const scripts = values.script !== undefined ? scriptsFolder() : undefined;
-    const saved =
-      values.script !== undefined
-        ? loadSavedScript(scripts!.path, values.script)
-        : undefined;
-    const script = saved
-      ? { text: saved.text, path: saved.path }
-      : readScript(positionals[0]);
-    const mode = (values.mode ?? "observe") as Mode;
-    // The flags are checked before the runs folder is created, so that a mistyped flag leaves nothing behind.
-    if (!["observe", "propose", "apply"].includes(mode))
-      throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
-    const args = parseJsonArg(values.args);
-    const budget = parseBudget(values.budget, cfg.budget);
-    const identity = parseAuth(values.auth ?? []);
-    if (
-      (values.toolset !== undefined || Object.keys(identity).length) &&
-      !cfg.toolbox
-    )
-      throw new UsageError(
-        "--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file",
-      );
-    const runs = runsFolder(values["runs-dir"], cfg);
-    const runsDir = values["no-journal"] ? null : makeRunsDir(cfg, runs.path);
+    let saved: ReturnType<typeof loadSavedScript> | undefined;
+    let script: { text: string; path?: string };
+    let mode: Mode;
+    let args: unknown;
+    let budget: ReturnType<typeof parseBudget>;
+    let identity: ReturnType<typeof parseAuth>;
+    let runs: Folder;
+    let runsDir: string | null;
+    // The folders' warnings reach the envelope of a run. A command that stops before it has one writes them to
+    // stderr instead, and a saved script that is missing from a folder kept from before #66 also names the
+    // warning in its error's next, because the script may be in the new folder.
+    try {
+      try {
+        saved =
+          values.script !== undefined
+            ? loadSavedScript(scripts!.path, values.script)
+            : undefined;
+      } catch (e) {
+        if (e instanceof UsageError && scripts?.warning && !e.next)
+          e.next = `nf ${cmd}: ${scripts.warning}`;
+        throw e;
+      }
+      script = saved
+        ? { text: saved.text, path: saved.path }
+        : readScript(positionals[0]);
+      mode = (values.mode ?? "observe") as Mode;
+      // The flags are checked before the runs folder is created, so that a mistyped flag leaves nothing behind.
+      if (!["observe", "propose", "apply"].includes(mode))
+        throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
+      args = parseJsonArg(values.args);
+      budget = parseBudget(values.budget, cfg.budget);
+      identity = parseAuth(values.auth ?? []);
+      if (
+        (values.toolset !== undefined || Object.keys(identity).length) &&
+        !cfg.toolbox
+      )
+        throw new UsageError(
+          "--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file",
+        );
+      runs = runsFolder(values["runs-dir"], cfg);
+      runsDir = values["no-journal"] ? null : makeRunsDir(cfg, runs.path);
+    } catch (e) {
+      warnOn(notes, scripts ?? null);
+      throw e;
+    }
+    const ledger = earlierLedger(runs);
     const outcome = await run({
       script: script.text,
       scriptPath: script.path,
@@ -533,6 +558,7 @@ async function main(argv: string[]): Promise<number> {
         .filter(Boolean),
       budget,
       runsDir,
+      ...(ledger ? { earlierLedgers: [ledger] } : {}),
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
       ...withNext(earlierRunsNext(runs)),

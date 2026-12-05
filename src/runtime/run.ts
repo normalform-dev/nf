@@ -63,7 +63,7 @@ import {
   RunFolder,
   readRun,
 } from "./journal.js";
-import { Ledger, type LedgerLine } from "./ledger.js";
+import { type FoundLine, Ledger } from "./ledger.js";
 import {
   checkMeta,
   type Limits,
@@ -126,6 +126,8 @@ export interface RunOptions {
   budget?: Partial<Limits>;
   /** Where run folders are kept. null: keep no journal (no resume, no save). */
   runsDir: string | null;
+  /** Ledger files an apply also reads and never writes, such as ~/.nf/runs/ledger.jsonl from before #66. */
+  earlierLedgers?: string[];
   /** The advice of NO_SUCH_RUN when --resume or --replay names a run that is not in runsDir. */
   missingRunNext?: string;
   /** Warnings the caller found before the run, such as a notes folder kept from before #66, for the envelope. */
@@ -635,7 +637,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   let limits: Limits = resolveLimits(opts.budget, undefined);
   let folder: RunFolder | null = null;
   /** The ledger of applied tokens, kept in the runs directory. A run with no runs directory keeps none. */
-  const ledger = opts.runsDir ? new Ledger(opts.runsDir) : null;
+  const ledger = opts.runsDir
+    ? new Ledger(opts.runsDir, opts.earlierLedgers)
+    : null;
   let earlier: EarlierRun | undefined;
   const adapters = new Map<string, Adapter>();
   /** The workspace, `local`. It opens on the first call that needs it, and the run closes it with the sources. */
@@ -2147,7 +2151,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // The ledger refuses a token that an earlier run applied, or may have applied. Its check and the
       // "applying" line below are written in one synchronous step, with no await between them.
       if (ledger) {
-        let last: LedgerLine | undefined;
+        let last: FoundLine | undefined;
         try {
           last = ledger.latest(token);
         } catch (e) {
@@ -2164,7 +2168,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (last?.state === "applying")
           stop(
             "APPROVAL_REQUIRED",
-            `change ${token} was already applied in run ${last.run}, or may have been: that run did not record whether its commit succeeded, so the token stays refused until a person checks the data and removes that line from ${ledger.path}`,
+            `change ${token} was already applied in run ${last.run}, or may have been: that run did not record whether its commit succeeded, so the token stays refused until a person checks the data and removes that line from ${last.file}`,
           );
       }
       // The statement is set before it runs, so that failed() withholds an engine message that an exposed

@@ -1,20 +1,20 @@
 // The .nf folder beside nf.yaml holds what nf writes for a project: by default the run folders and the ledger, the
 // field notes, the saved scripts and the types, and always the token key and the conformance reports. nf writes a
-// .gitignore into it that names only what is generated or local to one machine, so that the token key and the
-// journals' rows stay out of git even when the project's own .gitignore forgets .nf/, while field notes and saved
-// scripts are committed with the project. Each path is anchored to .nf, so that a notes folder of a source named
-// runs or types is not ignored with them.
+// .gitignore into it that ignores everything except itself, notes/ and saved scripts/, so that the token key and
+// the journals' rows stay out of git even when the project's own .gitignore forgets .nf/, and so does a runs
+// folder set anywhere else inside .nf or anything nf writes there later, while field notes and saved scripts are
+// committed with the project. Each path is anchored to .nf, so that only the top-level notes/ and scripts/ are kept.
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import { basename, isAbsolute, join, relative, sep } from "node:path";
 
 /** The .gitignore nf writes into a .nf folder that has none. */
-export const NF_GITIGNORE = `# Created by nf. Git ignores the files here that are generated or local to this machine: run
-# folders and the ledger of applied tokens, generated types, conformance reports and the token key.
-# Field notes (notes/) and saved scripts (scripts/) are not listed, so they are committed.
-/runs/
-/types/
-/conformance/
-/token.key
+export const NF_GITIGNORE = `# Created by nf. Git ignores everything here, such as run folders and the ledger of applied tokens,
+# generated types, conformance reports and the token key, except this file, field notes (notes/) and
+# saved scripts (scripts/), which are committed with the project.
+/*
+!/.gitignore
+!/notes/
+!/scripts/
 `;
 
 /**
