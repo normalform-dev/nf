@@ -32,6 +32,8 @@ When several people or agents run the integration tests at once, each one should
 node scripts/test-db.mjs shop_you && NF_PGDATABASE=shop_you npm run test:pg
 ```
 
+A pull request must also pass `npm run lint`, which CI runs on every push and pull request. It checks the formatting and the lint rules of `src/`, `scripts/`, `packages/adapter-kit/src` and `test/` with [Biome](https://biomejs.dev) and changes no file. `npm run format` rewrites those files in Biome's formatting and applies its safe fixes, so that what `npm run lint` still reports afterwards needs a change by hand. `biome.json` holds the rules and lists the files Biome leaves alone, such as the generated files and the example scripts.
+
 ## Generated text
 
 Several copies of `nf`'s surface are generated from the code: `src/generated/surface.json`, which `nf guide` and the MCP server read, the regions of [docs/reference.md](docs/reference.md) between `<!-- nf:gen NAME -->` and `<!-- /nf:gen -->`, and the skill's generated references. Do not edit them by hand. Change the code they come from, such as `spec/script.d.ts`, `src/cli/options.ts` or the error codes, and run:
