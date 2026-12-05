@@ -6,8 +6,19 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
-import { differences, generate, readScriptApi, type Sources } from "../../scripts/gen-surface.js";
-import { BUDGET_KEYS, COMMANDS, OPTIONS, optionsOf, TOP_COMMANDS } from "../../src/cli/options.js";
+import {
+  differences,
+  generate,
+  readScriptApi,
+  type Sources,
+} from "../../scripts/gen-surface.js";
+import {
+  BUDGET_KEYS,
+  COMMANDS,
+  OPTIONS,
+  optionsOf,
+  TOP_COMMANDS,
+} from "../../src/cli/options.js";
 import { CODES, STOP_EXIT } from "../../src/runtime/errors.js";
 import { CODE_DOCS } from "../../src/runtime/hints.js";
 import { DEFAULT_LIMITS } from "../../src/runtime/meta.js";
@@ -30,10 +41,31 @@ const codes = new Set(Object.keys(CODES));
 function userDocs(): string[] {
   const walk = (dir: string): string[] =>
     existsSync(join(root, dir))
-      ? readdirSync(join(root, dir)).flatMap((f) => (statSync(join(root, dir, f)).isDirectory() ? walk(join(dir, f)) : f.endsWith(".md") ? [join(dir, f)] : []))
+      ? readdirSync(join(root, dir)).flatMap((f) =>
+          statSync(join(root, dir, f)).isDirectory()
+            ? walk(join(dir, f))
+            : f.endsWith(".md")
+              ? [join(dir, f)]
+              : [],
+        )
       : [];
-  const single = ["README.md", "docs/reference.md", "docs/security.md", "docs/mcp.md", "docs/toolbox.md", "docs/connectors.md", "docs/db2i.md", "docs/quickstart.md", "docs/README.md", "docs/troubleshooting.md"];
-  return [...single.filter((f) => existsSync(join(root, f))), ...walk("docs/guides"), ...walk("skills")];
+  const single = [
+    "README.md",
+    "docs/reference.md",
+    "docs/security.md",
+    "docs/mcp.md",
+    "docs/toolbox.md",
+    "docs/connectors.md",
+    "docs/db2i.md",
+    "docs/quickstart.md",
+    "docs/README.md",
+    "docs/troubleshooting.md",
+  ];
+  return [
+    ...single.filter((f) => existsSync(join(root, f))),
+    ...walk("docs/guides"),
+    ...walk("skills"),
+  ];
 }
 
 /** The code spans and the lines of fenced code blocks of a Markdown text, and its prose with both removed. */
@@ -81,15 +113,31 @@ describe("the generated surface", () => {
   });
 
   it("has a CODE_DOCS entry for every code", () => {
-    for (const c of codes) expect(CODE_DOCS[c as keyof typeof CODE_DOCS], c).toBeDefined();
+    for (const c of codes)
+      expect(CODE_DOCS[c as keyof typeof CODE_DOCS], c).toBeDefined();
   });
 
   it("lists in the prelude exactly the globals that script.d.ts declares", () => {
-    const sf = ts.createSourceFile("prelude.js", read("src/runtime/prelude.js"), ts.ScriptTarget.Latest, true);
+    const sf = ts.createSourceFile(
+      "prelude.js",
+      read("src/runtime/prelude.js"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
     let names: string[] | undefined;
     const visit = (n: ts.Node) => {
-      if (ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && n.name.text === "globals" && n.initializer && ts.isObjectLiteralExpression(n.initializer))
-        names = n.initializer.properties.map((p) => (p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name)) ? p.name.text : "?"));
+      if (
+        ts.isVariableDeclaration(n) &&
+        ts.isIdentifier(n.name) &&
+        n.name.text === "globals" &&
+        n.initializer &&
+        ts.isObjectLiteralExpression(n.initializer)
+      )
+        names = n.initializer.properties.map((p) =>
+          p.name && (ts.isIdentifier(p.name) || ts.isStringLiteral(p.name))
+            ? p.name.text
+            : "?",
+        );
       ts.forEachChild(n, visit);
     };
     visit(sf);
@@ -98,18 +146,33 @@ describe("the generated surface", () => {
   });
 
   it("reads in meta exactly the fields of ScriptMeta", () => {
-    const sf = ts.createSourceFile("meta.ts", read("src/runtime/meta.ts"), ts.ScriptTarget.Latest, true);
-    const meta = sf.statements.find((s): s is ts.InterfaceDeclaration => ts.isInterfaceDeclaration(s) && s.name.text === "Meta");
-    const fields = meta!.members.map((m) => (m.name && ts.isIdentifier(m.name) ? m.name.text : "?"));
+    const sf = ts.createSourceFile(
+      "meta.ts",
+      read("src/runtime/meta.ts"),
+      ts.ScriptTarget.Latest,
+      true,
+    );
+    const meta = sf.statements.find(
+      (s): s is ts.InterfaceDeclaration =>
+        ts.isInterfaceDeclaration(s) && s.name.text === "Meta",
+    );
+    const fields = meta!.members.map((m) =>
+      m.name && ts.isIdentifier(m.name) ? m.name.text : "?",
+    );
     expect(fields.sort()).toEqual(api.meta.map((m) => m.name).sort());
   });
 
   it("takes the budget keys from the Limits type", () => {
-    expect([...BUDGET_KEYS].sort()).toEqual(Object.keys({ ...DEFAULT_LIMITS, estimatedRows: 0 }).sort());
+    expect([...BUDGET_KEYS].sort()).toEqual(
+      Object.keys({ ...DEFAULT_LIMITS, estimatedRows: 0 }).sort(),
+    );
   });
 
   it("gives every global and member a doc comment", () => {
-    const missing = api.globals.flatMap((g) => [g, ...g.members]).filter((m) => !m.doc).map((m) => m.name);
+    const missing = api.globals
+      .flatMap((g) => [g, ...g.members])
+      .filter((m) => !m.doc)
+      .map((m) => m.name);
     expect(missing).toEqual([]);
   });
 
@@ -117,16 +180,31 @@ describe("the generated surface", () => {
     const dir = join(root, "examples", "scripts");
     const files = readdirSync(dir)
       .filter((f) => f.endsWith(".ts"))
-      .map((f) => readFileSync(join(dir, f), "utf8").split("\n").map((l) => l.trim()).join("\n"));
+      .map((f) =>
+        readFileSync(join(dir, f), "utf8")
+          .split("\n")
+          .map((l) => l.trim())
+          .join("\n"),
+      );
     for (const m of api.globals.flatMap((g) => [g, ...g.members]))
       for (const ex of m.examples) {
-        const excerpt = ex.split("\n").map((l) => l.trim()).join("\n");
-        expect(files.some((f) => f.includes(excerpt)), `${m.name}: ${ex}`).toBe(true);
+        const excerpt = ex
+          .split("\n")
+          .map((l) => l.trim())
+          .join("\n");
+        expect(
+          files.some((f) => f.includes(excerpt)),
+          `${m.name}: ${ex}`,
+        ).toBe(true);
       }
   });
 });
 
-const globalsWithMembers = new Map(api.globals.filter((g) => g.members.length).map((g) => [g.name, new Set(g.members.map((m) => m.name))]));
+const globalsWithMembers = new Map(
+  api.globals
+    .filter((g) => g.members.length)
+    .map((g) => [g.name, new Set(g.members.map((m) => m.name))]),
+);
 
 /** The commands and options that a Markdown text names in its code and do not exist. */
 function commandProblems(file: string, md: string): string[] {
@@ -134,13 +212,16 @@ function commandProblems(file: string, md: string): string[] {
   for (const raw of split(md).code) {
     // A quoted value, such as the JSON of --args, is not an option.
     const line = raw.replace(/'[^']*'|"[^"]*"/g, "''");
-    for (const m of line.matchAll(/(?:^|[\s(`|])(?:nf|main\.js)((?:\s+(?:-{1,2}[A-Za-z][\w-]*|[a-z][\w-]*|<[^>]*>|\[[^\]]*\]|[^\s|;&)]+))*)/g)) {
+    for (const m of line.matchAll(
+      /(?:^|[\s(`|])(?:nf|main\.js)((?:\s+(?:-{1,2}[A-Za-z][\w-]*|[a-z][\w-]*|<[^>]*>|\[[^\]]*\]|[^\s|;&)]+))*)/g,
+    )) {
       const words = m[1]!.trim().split(/\s+/).filter(Boolean);
       if (!words.length) continue;
       const cmd = words[0]!;
       // nf as a name, such as the MCP server's in claude mcp add nf -e ..., or a diagram's participant, is not the command.
       if (cmd.startsWith("--")) {
-        if (cmd !== "--help" && cmd !== "--version") problems.push(`${file}: nf ${cmd}`);
+        if (cmd !== "--help" && cmd !== "--version")
+          problems.push(`${file}: nf ${cmd}`);
         continue;
       }
       if (!/^[a-z][a-z-]*$/.test(cmd)) continue;
@@ -149,12 +230,16 @@ function commandProblems(file: string, md: string): string[] {
         continue;
       }
       const takes = new Set(optionsOf(cmd).map((o) => o.name));
-      const shorts = new Set(optionsOf(cmd).flatMap((o) => (o.short ? [o.short] : [])));
+      const shorts = new Set(
+        optionsOf(cmd).flatMap((o) => (o.short ? [o.short] : [])),
+      );
       for (const w of words.slice(1)) {
         const flag = /^--([a-z][\w-]*)/.exec(w)?.[1];
-        if (flag && !takes.has(flag)) problems.push(`${file}: nf ${cmd} takes no --${flag} (${raw})`);
+        if (flag && !takes.has(flag))
+          problems.push(`${file}: nf ${cmd} takes no --${flag} (${raw})`);
         const short = /^-([A-Za-z])(?:$|=)/.exec(w)?.[1];
-        if (short && !shorts.has(short)) problems.push(`${file}: nf ${cmd} takes no -${short} (${raw})`);
+        if (short && !shorts.has(short))
+          problems.push(`${file}: nf ${cmd} takes no -${short} (${raw})`);
       }
     }
   }
@@ -164,10 +249,18 @@ function commandProblems(file: string, md: string): string[] {
 /** Whether two words are within two edits of each other. */
 function near(a: string, b: string): boolean {
   if (Math.abs(a.length - b.length) > 2) return false;
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [
+    i,
+    ...Array<number>(b.length).fill(0),
+  ]);
   for (let j = 1; j <= b.length; j++) d[0]![j] = j;
   for (let i = 1; i <= a.length; i++)
-    for (let j = 1; j <= b.length; j++) d[i]![j] = Math.min(d[i - 1]![j]! + 1, d[i]![j - 1]! + 1, d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1));
+    for (let j = 1; j <= b.length; j++)
+      d[i]![j] = Math.min(
+        d[i - 1]![j]! + 1,
+        d[i]![j - 1]! + 1,
+        d[i - 1]![j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
   return d[a.length]![b.length]! <= 2;
 }
 
@@ -180,9 +273,19 @@ function near(a: string, b: string): boolean {
 function codeProblems(file: string, md: string): string[] {
   const problems: string[] = [];
   for (const span of split(md).code) {
-    for (const g of span.matchAll(/nf guide ([A-Z][A-Z_]+)\b/g)) if (!codes.has(g[1]!)) problems.push(`${file}: nf guide ${g[1]}`);
-    if (!/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(span) || codes.has(span) || span.startsWith("NF_")) continue;
-    if (/^(SCRIPT|BAD|NO|IDENTITY|UNKNOWN)_/.test(span) || [...codes].some((c) => near(span, c))) problems.push(`${file}: ${span} is not an error code`);
+    for (const g of span.matchAll(/nf guide ([A-Z][A-Z_]+)\b/g))
+      if (!codes.has(g[1]!)) problems.push(`${file}: nf guide ${g[1]}`);
+    if (
+      !/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(span) ||
+      codes.has(span) ||
+      span.startsWith("NF_")
+    )
+      continue;
+    if (
+      /^(SCRIPT|BAD|NO|IDENTITY|UNKNOWN)_/.test(span) ||
+      [...codes].some((c) => near(span, c))
+    )
+      problems.push(`${file}: ${span} is not an error code`);
   }
   return problems;
 }
@@ -191,21 +294,36 @@ function codeProblems(file: string, md: string): string[] {
 function memberProblems(file: string, md: string): string[] {
   const problems: string[] = [];
   for (const span of split(md).code)
-    for (const m of span.matchAll(/(?<![\w.])(sql|catalog|notes|local|budget)\.([A-Za-z]\w*)\b/g)) {
+    for (const m of span.matchAll(
+      /(?<![\w.])(sql|catalog|notes|local|budget)\.([A-Za-z]\w*)\b/g,
+    )) {
       const members = globalsWithMembers.get(m[1]!);
-      if (members && !members.has(`${m[1]}.${m[2]}`)) problems.push(`${file}: ${m[0]}`);
+      if (members && !members.has(`${m[1]}.${m[2]}`))
+        problems.push(`${file}: ${m[0]}`);
     }
   return problems;
 }
 
 describe("the docs checks", () => {
   it("catch a misspelled command, option, code and member, and pass the right ones", () => {
-    const bad = "Run `nf runn`, `nf run --mdoe propose`, `nf guide BUDGET_EXCEDED`, `SCRIPT_TIMEOUT` and `catalog.searh(text)`.";
-    expect(commandProblems("x.md", bad)).toEqual(["x.md: nf runn is not a command (nf runn)", "x.md: nf run takes no --mdoe (nf run --mdoe propose)"]);
-    expect(codeProblems("x.md", bad)).toEqual(["x.md: nf guide BUDGET_EXCEDED", "x.md: SCRIPT_TIMEOUT is not an error code"]);
+    const bad =
+      "Run `nf runn`, `nf run --mdoe propose`, `nf guide BUDGET_EXCEDED`, `SCRIPT_TIMEOUT` and `catalog.searh(text)`.";
+    expect(commandProblems("x.md", bad)).toEqual([
+      "x.md: nf runn is not a command (nf runn)",
+      "x.md: nf run takes no --mdoe (nf run --mdoe propose)",
+    ]);
+    expect(codeProblems("x.md", bad)).toEqual([
+      "x.md: nf guide BUDGET_EXCEDED",
+      "x.md: SCRIPT_TIMEOUT is not an error code",
+    ]);
     expect(memberProblems("x.md", bad)).toEqual(["x.md: catalog.searh"]);
-    const good = "Run `nf run --mode propose`, `nf guide BUDGET_EXCEEDED`, `NF_CONFIG`, `SEND_EMAIL` and `catalog.search(text)`.\n\n```bash\nnf run - --args '{\"x\": \"--y\"}'\n```\n";
-    expect([...commandProblems("x.md", good), ...codeProblems("x.md", good), ...memberProblems("x.md", good)]).toEqual([]);
+    const good =
+      'Run `nf run --mode propose`, `nf guide BUDGET_EXCEEDED`, `NF_CONFIG`, `SEND_EMAIL` and `catalog.search(text)`.\n\n```bash\nnf run - --args \'{"x": "--y"}\'\n```\n';
+    expect([
+      ...commandProblems("x.md", good),
+      ...codeProblems("x.md", good),
+      ...memberProblems("x.md", good),
+    ]).toEqual([]);
   });
 });
 
@@ -235,13 +353,21 @@ describe("the user-facing docs and the skill", () => {
       for (const m of prose.matchAll(/\]\(([^)\s]+)\)/g)) {
         const target = m[1]!;
         if (/^[a-z]+:/i.test(target)) continue;
-        const [path, anchor] = target.split("#") as [string, string | undefined];
-        const abs = path ? resolve(dirname(join(root, file)), path) : join(root, file);
+        const [path, anchor] = target.split("#") as [
+          string,
+          string | undefined,
+        ];
+        const abs = path
+          ? resolve(dirname(join(root, file)), path)
+          : join(root, file);
         if (!existsSync(abs)) {
           problems.push(`${file}: ${target} does not exist`);
           continue;
         }
-        if (anchor && abs.endsWith(".md") && !anchorsOf(abs).has(anchor)) problems.push(`${file}: ${target} has no anchor in ${relative(root, abs)}`);
+        if (anchor && abs.endsWith(".md") && !anchorsOf(abs).has(anchor))
+          problems.push(
+            `${file}: ${target} has no anchor in ${relative(root, abs)}`,
+          );
       }
     }
     expect(problems).toEqual([]);
@@ -249,7 +375,10 @@ describe("the user-facing docs and the skill", () => {
 
   it("list in the reference's nf.yaml table every top-level key that loadConfig reads", () => {
     const config = read("src/cli/config.ts");
-    const body = config.slice(config.indexOf("export function loadConfig"), config.indexOf("export function resolveSource"));
+    const body = config.slice(
+      config.indexOf("export function loadConfig"),
+      config.indexOf("export function resolveSource"),
+    );
     const keys = new Set([
       ...[...body.matchAll(/\braw\.(\w+)/g)].map((m) => m[1]!),
       ...[...body.matchAll(/"(\w+)" in doc/g)].map((m) => m[1]!),
@@ -257,7 +386,10 @@ describe("the user-facing docs and the skill", () => {
     ]);
     expect(keys).toContain("traceTags");
     const ref = read("docs/reference.md");
-    const table = ref.slice(ref.indexOf("## nf.yaml"), ref.indexOf("\n## ", ref.indexOf("## nf.yaml") + 1));
+    const table = ref.slice(
+      ref.indexOf("## nf.yaml"),
+      ref.indexOf("\n## ", ref.indexOf("## nf.yaml") + 1),
+    );
     const listed = [...table.matchAll(/^\| `([\w]+)/gm)].map((m) => m[1]!);
     for (const k of keys) expect(listed, k).toContain(k);
   });

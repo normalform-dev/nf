@@ -116,7 +116,8 @@ export const CODES = {
 export type Code = keyof typeof CODES;
 
 /** The exit code of a run that ends with this error code. A code outside the table is a fault in nf. */
-export const exitOf = (code: string): Exit => (CODES as Record<string, Exit>)[code] ?? EXIT.script;
+export const exitOf = (code: string): Exit =>
+  (CODES as Record<string, Exit>)[code] ?? EXIT.script;
 
 /** A refusal or a limit raised by the bridge itself, before or instead of a database call. */
 export class StopError extends Error {
@@ -170,7 +171,12 @@ export class SignOnError extends Error {
   source: string;
   /** What to do next, when this raise site knows better than the code's entry in hints.ts. */
   next?: string;
-  constructor(source: string, message: string, code: Code = "SIGN_ON_FAILED", next?: string) {
+  constructor(
+    source: string,
+    message: string,
+    code: Code = "SIGN_ON_FAILED",
+    next?: string,
+  ) {
     super(message);
     this.name = "SignOnError";
     this.code = code;

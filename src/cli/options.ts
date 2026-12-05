@@ -69,7 +69,8 @@ export const COMMANDS: CommandDoc[] = [
     usage: "nf catalog [table] [--source s] [--schema s]",
     summary:
       "Signs on to one source and reads its catalog. With a table, it reads the columns and keys of that table instead. Write the table as `schema.table` to name a schema; `--schema` does not apply then",
-    prints: "`source`, `card`, `identity`, `schemas`, and the `tables` of one schema; with a table, `source`, `columns` and `keys`",
+    prints:
+      "`source`, `card`, `identity`, `schemas`, and the `tables` of one schema; with a table, `source`, `columns` and `keys`",
     example: "nf catalog public.orders",
   },
   {
@@ -93,7 +94,8 @@ export const COMMANDS: CommandDoc[] = [
     usage: "nf sources [--check]",
     summary:
       "Lists the sources of `nf.yaml` and of its [MCP Toolbox files](#mcp-toolbox-files) with their type, engine and conformance level, read from the [conformance report](#the-conformance-suite) beside `nf.yaml`. It connects to nothing and fills in no environment variable, so it prints no connection field and needs no password set. With `--check` it also signs on to each source in turn and makes the identity check that a run makes before its script starts; one source that fails does not stop the others, and it exits 0 when every source passes and otherwise with the exit code of the first failure's error code, such as 5 for `SIGN_ON_FAILED`. See [Listing sources](#listing-sources)",
-    prints: "`{\"sources\": [{name, from, type, engine, level, conformance}, ...]}`, with a `check` on each source under `--check`",
+    prints:
+      '`{"sources": [{name, from, type, engine, level, conformance}, ...]}`, with a `check` on each source under `--check`',
     example: "nf sources --check",
   },
   {
@@ -101,14 +103,16 @@ export const COMMANDS: CommandDoc[] = [
     usage: "nf runs",
     summary:
       "Lists the runs in the runs folder, newest first. It needs no `nf.yaml` when `--runs-dir` or `NF_RUNS_DIR` names the folder, or when there is no `nf.yaml` to read. See [Listing runs](#listing-runs)",
-    prints: '`{"runsDir": <path>, "runs": [{id, time, mode, exit, firstLine}, ...]}`',
+    prints:
+      '`{"runsDir": <path>, "runs": [{id, time, mode, exit, firstLine}, ...]}`',
     example: "nf runs",
   },
   {
     name: "runs show",
     usage: "nf runs show <run id>",
     summary: "Prints the envelope a run kept in its `result.json`",
-    prints: "The run's [envelope](#the-envelope). `nf` itself exits 0, whatever the run's own exit code was",
+    prints:
+      "The run's [envelope](#the-envelope). `nf` itself exits 0, whatever the run's own exit code was",
     example: "nf runs show run_4f1c9a2b7d3e",
   },
   {
@@ -116,7 +120,8 @@ export const COMMANDS: CommandDoc[] = [
     usage: "nf scripts",
     summary:
       "Lists the [saved scripts](#saved-scripts) in `scripts/` beside `nf.yaml`, each with its description, parameters and the JSON Schema of its arguments. A script that cannot be read is listed with its `error`, which holds `code`, `message`, `next` and `see`, instead of stopping the list. A failure that is not one of nf's own errors, such as a file that cannot be opened, has the code `INTERNAL`",
-    prints: '`{"dir": <path>, "scripts": [{name, path, description, params, inputSchema}, ...]}`',
+    prints:
+      '`{"dir": <path>, "scripts": [{name, path, description, params, inputSchema}, ...]}`',
     example: "nf scripts",
   },
   {
@@ -130,14 +135,17 @@ export const COMMANDS: CommandDoc[] = [
   {
     name: "notes list",
     usage: "nf notes list [--status s]",
-    summary: "Lists the [field notes](#field-notes), after it has checked whether each one is stale. `--status` keeps only the notes with that status",
-    prints: "`notes`, the notes as their files hold them; `invalid`, the files that are not valid notes; and `unchecked`, the sources whose notes it could not check",
+    summary:
+      "Lists the [field notes](#field-notes), after it has checked whether each one is stale. `--status` keeps only the notes with that status",
+    prints:
+      "`notes`, the notes as their files hold them; `invalid`, the files that are not valid notes; and `unchecked`, the sources whose notes it could not check",
     example: "nf notes list --status proposed",
   },
   {
     name: "notes accept",
     usage: "nf notes accept <id> --by <name>",
-    summary: "Accepts a note, so that later runs see it, and records who accepted it and when. It refuses a stale note",
+    summary:
+      "Accepts a note, so that later runs see it, and records who accepted it and when. It refuses a stale note",
     prints: '`{"ok": true, "note": {...}}`',
     example: "nf notes accept n_2b7d3e4f1c9a --by adam",
   },
@@ -151,8 +159,10 @@ export const COMMANDS: CommandDoc[] = [
   {
     name: "notes check",
     usage: "nf notes check",
-    summary: "Checks every note's staleness and writes the status `stale` to each note it finds stale. It exits 1 when a file in the notes folder is not a valid note",
-    prints: "`ok`, `checked`, `stale` (the ids it marked), `invalid` and `unchecked`",
+    summary:
+      "Checks every note's staleness and writes the status `stale` to each note it finds stale. It exits 1 when a file in the notes folder is not a valid note",
+    prints:
+      "`ok`, `checked`, `stale` (the ids it marked), `invalid` and `unchecked`",
     example: "nf notes check",
   },
   {
@@ -166,16 +176,19 @@ export const COMMANDS: CommandDoc[] = [
   },
   {
     name: "guide",
-    usage: "nf guide [topic] [--all] [--offline] [--source a,b] [--config file]",
+    usage:
+      "nf guide [topic] [--all] [--offline] [--source a,b] [--config file]",
     summary:
       "Prints, as Markdown, how to run a script, each source with the SQL its portable fragments become there, what this configuration allows, the named tools and saved scripts, every script global, the error codes and the topics. It signs on to each source as `nf sources --check` does, and lists a source that fails with its code and what to do next. A topic, such as `script`, `local`, `BUDGET_EXCEEDED` or `run`, prints that part in full, and `--all` prints every topic. See [nf guide](#nf-guide)",
-    prints: "Markdown, not JSON. It exits 0 even when a source fails to sign on",
+    prints:
+      "Markdown, not JSON. It exits 0 even when a source fails to sign on",
     example: "nf guide catalog.profile",
   },
   {
     name: "help",
     usage: "nf help [command]\nnf --help\nnf <command> --help",
-    summary: "Prints the usage of `nf`, or of one command, and exits 0. `nf <command> -h` and `nf help <command>` print the same text as `nf <command> --help`",
+    summary:
+      "Prints the usage of `nf`, or of one command, and exits 0. `nf <command> -h` and `nf help <command>` print the same text as `nf <command> --help`",
     prints: "Text, not JSON",
     example: "nf run --help",
   },
@@ -183,13 +196,16 @@ export const COMMANDS: CommandDoc[] = [
     name: "--version",
     usage: "nf --version",
     summary: "Prints the version. `nf -V` and `nf -v` do the same",
-    prints: '`{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact`',
+    prints:
+      '`{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact`',
     example: "nf --version",
   },
 ];
 
 /** Every form, for an option that every command takes. */
-const ALL = COMMANDS.map((c) => c.name).filter((n) => n !== "help" && n !== "--version");
+const ALL = COMMANDS.map((c) => c.name).filter(
+  (n) => n !== "help" && n !== "--version",
+);
 const NOTES = ["notes list", "notes accept", "notes reject", "notes check"];
 
 export const OPTIONS = [
@@ -198,12 +214,31 @@ export const OPTIONS = [
     type: "string",
     short: "c",
     arg: "<file>",
-    commands: ["run", "catalog", "types", "adapter test", "sources", "runs", "runs show", "scripts", "scripts save", ...NOTES, "mcp", "guide"],
-    default: "`$NF_CONFIG`, then the nearest `nf.yaml` or `nf.yml` from the current folder up to the repository root",
+    commands: [
+      "run",
+      "catalog",
+      "types",
+      "adapter test",
+      "sources",
+      "runs",
+      "runs show",
+      "scripts",
+      "scripts save",
+      ...NOTES,
+      "mcp",
+      "guide",
+    ],
+    default:
+      "`$NF_CONFIG`, then the nearest `nf.yaml` or `nf.yml` from the current folder up to the repository root",
     env: "NF_CONFIG",
     meaning:
       "The configuration file. `--config` wins over `NF_CONFIG`, and both turn off the search that [Where nf finds nf.yaml](#where-nf-finds-nfyaml) describes. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to a file it finds. `nf mcp` reads `nf.yaml` only in the folder it starts in, not its parents",
-    helpFor: { mcp: { default: "`$NF_CONFIG`, then `nf.yaml` or `nf.yml` in the folder `nf mcp` starts in, not its parents" } },
+    helpFor: {
+      mcp: {
+        default:
+          "`$NF_CONFIG`, then `nf.yaml` or `nf.yml` in the folder `nf mcp` starts in, not its parents",
+      },
+    },
   },
   {
     name: "source",
@@ -222,7 +257,8 @@ export const OPTIONS = [
     arg: "<json | @file>",
     commands: ["run", "check"],
     default: "`{}`",
-    meaning: "The script's arguments as JSON, or `@` and a file that holds them. They are checked against `meta.args` before anything is sent",
+    meaning:
+      "The script's arguments as JSON, or `@` and a file that holds them. They are checked against `meta.args` before anything is sent",
   },
   {
     name: "mode",
@@ -234,8 +270,13 @@ export const OPTIONS = [
     meaning:
       "For `run`, `observe`, `propose` or `apply`. For `mcp`, the highest mode the `run` tool allows, `observe` or `propose`; `apply` stops `nf mcp` with `USAGE`, because the server never applies a change",
     helpFor: {
-      run: { meaning: "The mode the run starts in: `observe`, `propose` or `apply`" },
-      mcp: { meaning: "The highest mode the `run` tool allows, `observe` or `propose`; `apply` stops `nf mcp` with `USAGE`, because the server never applies a change" },
+      run: {
+        meaning: "The mode the run starts in: `observe`, `propose` or `apply`",
+      },
+      mcp: {
+        meaning:
+          "The highest mode the `run` tool allows, `observe` or `propose`; `apply` stops `nf mcp` with `USAGE`, because the server never applies a change",
+      },
     },
   },
   {
@@ -285,7 +326,8 @@ export const OPTIONS = [
     type: "boolean",
     commands: ["run", "mcp"],
     default: "Off",
-    meaning: "Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused",
+    meaning:
+      "Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused",
   },
   {
     name: "quiet",
@@ -347,15 +389,18 @@ export const OPTIONS = [
     arg: "<dir>",
     commands: ["types"],
     default: "`.nf/types` in the folder that holds `nf.yaml`",
-    meaning: "Where `nf types` writes its three files. A value you give is relative to the current folder",
+    meaning:
+      "Where `nf types` writes its three files. A value you give is relative to the current folder",
   },
   {
     name: "scripts",
     type: "string",
     arg: "<dir>",
     commands: ["types"],
-    default: "`scripts` in the folder that holds `nf.yaml`, the folder that `nf scripts` reads",
-    meaning: "The folder of scripts that the generated `tsconfig.json` checks. A value you give is relative to the current folder",
+    default:
+      "`scripts` in the folder that holds `nf.yaml`, the folder that `nf scripts` reads",
+    meaning:
+      "The folder of scripts that the generated `tsconfig.json` checks. A value you give is relative to the current folder",
   },
   {
     name: "tools-file",
@@ -363,7 +408,19 @@ export const OPTIONS = [
     short: "t",
     arg: "<file>",
     multiple: true,
-    commands: ["run", "check", "catalog", "types", "adapter test", "sources", "scripts", "scripts save", ...NOTES, "mcp", "guide"],
+    commands: [
+      "run",
+      "check",
+      "catalog",
+      "types",
+      "adapter test",
+      "sources",
+      "scripts",
+      "scripts save",
+      ...NOTES,
+      "mcp",
+      "guide",
+    ],
     meaning:
       "An [MCP Toolbox file](#mcp-toolbox-files) whose sources and named tools the command may use; when neither `--config` nor `NF_CONFIG` names a file and no `nf.yaml` or `nf.yml` is found, the Toolbox files are the whole configuration. Repeat it for several files. Without an `nf.yaml`, the default source is the Toolbox files' first source. `nf check` uses only the files' tools, so that it reads `meta` with the tools a run would offer",
   },
@@ -391,7 +448,8 @@ export const OPTIONS = [
     arg: "<s>",
     commands: ["notes list"],
     default: "All",
-    meaning: "Lists only the notes with this status: `proposed`, `accepted`, `rejected` or `stale`",
+    meaning:
+      "Lists only the notes with this status: `proposed`, `accepted`, `rejected` or `stale`",
   },
   {
     name: "by",
@@ -413,7 +471,8 @@ export const OPTIONS = [
     type: "boolean",
     commands: ["guide"],
     default: "Off",
-    meaning: "Signs on to nothing, and takes each source's level from its [conformance report](#the-conformance-suite)",
+    meaning:
+      "Signs on to nothing, and takes each source's level from its [conformance report](#the-conformance-suite)",
   },
   {
     name: "help",
@@ -421,7 +480,8 @@ export const OPTIONS = [
     short: "h",
     commands: ALL,
     default: "Off",
-    meaning: "Prints the command's help on stdout and exits 0, whatever else the command line holds",
+    meaning:
+      "Prints the command's help on stdout and exits 0, whatever else the command line holds",
   },
   {
     name: "version",
@@ -429,59 +489,93 @@ export const OPTIONS = [
     short: "V",
     commands: ["--version"],
     default: "Off",
-    meaning: "Prints the version. It takes the place of a command, as `nf --version`, rather than following one",
+    meaning:
+      "Prints the version. It takes the place of a command, as `nf --version`, rather than following one",
   },
 ] as const satisfies readonly OptionDoc[];
 
 /** The one-letter form of an option, without the dash. */
-export const shortOf = (name: string): string | undefined => (OPTIONS as readonly OptionDoc[]).find((o) => o.name === name)?.short;
+export const shortOf = (name: string): string | undefined =>
+  (OPTIONS as readonly OptionDoc[]).find((o) => o.name === name)?.short;
 
 /** The values parseArgs gives for the options, typed from the table. */
 export type OptionValues = {
-  [O in (typeof OPTIONS)[number] as O["name"]]?: O["type"] extends "boolean" ? boolean : O extends { multiple: true } ? string[] : string;
+  [O in (typeof OPTIONS)[number] as O["name"]]?: O["type"] extends "boolean"
+    ? boolean
+    : O extends { multiple: true }
+      ? string[]
+      : string;
 };
 
 /** The keys of --budget, meta.budget and nf.yaml's budget: the keys of Limits. */
-export const BUDGET_KEYS = ["statements", "rows", "seconds", "estimatedRows", "resultBytes", "artifactBytes"] as const;
+export const BUDGET_KEYS = [
+  "statements",
+  "rows",
+  "seconds",
+  "estimatedRows",
+  "resultBytes",
+  "artifactBytes",
+] as const;
 
 /** The commands nf dispatches on: the first word of each form, without help and --version. */
 export const TOP_COMMANDS = [...new Set(ALL.map((n) => n.split(" ")[0]!))];
 
 /** The forms of a top-level command, such as notes list, notes accept, notes reject and notes check for notes. */
-export const formsOf = (cmd: string): CommandDoc[] => COMMANDS.filter((c) => c.name === cmd || c.name.startsWith(`${cmd} `));
+export const formsOf = (cmd: string): CommandDoc[] =>
+  COMMANDS.filter((c) => c.name === cmd || c.name.startsWith(`${cmd} `));
 
 /** The options any form of a top-level command takes, in the table's order. */
 export const optionsOf = (cmd: string): readonly OptionDoc[] => {
   const forms = new Set(formsOf(cmd).map((c) => c.name));
-  return (OPTIONS as readonly OptionDoc[]).filter((o) => o.commands.some((c) => forms.has(c)));
+  return (OPTIONS as readonly OptionDoc[]).filter((o) =>
+    o.commands.some((c) => forms.has(c)),
+  );
 };
 
 /**
  * The form a command line names: the command and its first argument when they make a form, such as notes accept or
  * runs show, and otherwise the command itself when it is a form. undefined when neither is, as for a bare nf notes.
  */
-export function formOf(cmd: string, positionals: readonly string[]): string | undefined {
+export function formOf(
+  cmd: string,
+  positionals: readonly string[],
+): string | undefined {
   const forms = formsOf(cmd).map((c) => c.name);
-  const named = positionals[0] !== undefined ? `${cmd} ${positionals[0]}` : undefined;
+  const named =
+    positionals[0] !== undefined ? `${cmd} ${positionals[0]}` : undefined;
   if (named && forms.includes(named)) return named;
   return forms.includes(cmd) ? cmd : undefined;
 }
 
 /** The options one form takes, in the table's order. */
-export const formOptions = (form: string): readonly OptionDoc[] => (OPTIONS as readonly OptionDoc[]).filter((o) => o.commands.includes(form));
+export const formOptions = (form: string): readonly OptionDoc[] =>
+  (OPTIONS as readonly OptionDoc[]).filter((o) => o.commands.includes(form));
 
 /** The options nf mcp takes. It refuses the others, such as --source and --auth, rather than ignore them. */
 export const MCP_OPTIONS = new Set(optionsOf("mcp").map((o) => o.name));
 
 /** The parseArgs options of a top-level command. */
-export function parseOptionsOf(cmd: string): Record<string, { type: "string" | "boolean"; multiple?: boolean; short?: string }> {
+export function parseOptionsOf(
+  cmd: string,
+): Record<
+  string,
+  { type: "string" | "boolean"; multiple?: boolean; short?: string }
+> {
   return Object.fromEntries(
-    optionsOf(cmd).map((o) => [o.name, { type: o.type, ...(o.multiple ? { multiple: true } : {}), ...(o.short ? { short: o.short } : {}) }]),
+    optionsOf(cmd).map((o) => [
+      o.name,
+      {
+        type: o.type,
+        ...(o.multiple ? { multiple: true } : {}),
+        ...(o.short ? { short: o.short } : {}),
+      },
+    ]),
   );
 }
 
 /** Markdown as plain text: links keep their text, and backticks go. */
-export const plain = (md: string) => md.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/`/g, "");
+export const plain = (md: string) =>
+  md.replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/`/g, "");
 /** The first sentence of a text. */
 export const firstSentence = (text: string) => {
   const m = /^(.+?[.!?])(\s|$)/s.exec(text.trim());
@@ -503,11 +597,14 @@ const wrap = (text: string, width: number, indent: string): string => {
 };
 
 // -c, --config <file>; an option with no short form is indented by the width of "-c, ", so the long names line up.
-const optionLine = (o: OptionDoc) => `${o.short ? `-${o.short}, ` : "    "}--${o.name}${o.arg ? ` ${o.arg}` : ""}`;
+const optionLine = (o: OptionDoc) =>
+  `${o.short ? `-${o.short}, ` : "    "}--${o.name}${o.arg ? ` ${o.arg}` : ""}`;
 
 /** The text of nf --help. Its first line sends a reader to nf guide. */
 export function topHelp(): string {
-  const width = Math.max(...COMMANDS.map((c) => c.usage.split("\n")[0]!.length));
+  const width = Math.max(
+    ...COMMANDS.map((c) => c.usage.split("\n")[0]!.length),
+  );
   const lines = [
     "Start here: nf guide prints your sources and everything a script can use.",
     "",
@@ -516,7 +613,10 @@ export function topHelp(): string {
     "nf.yaml or nf.yml from the current folder up to the repository root, and nf mcp reads only the folder it starts in.",
     "",
     "Commands:",
-    ...COMMANDS.map((c) => `  ${c.usage.split("\n")[0]!.padEnd(width)}  ${plain(firstSentence(c.summary))}`),
+    ...COMMANDS.map(
+      (c) =>
+        `  ${c.usage.split("\n")[0]!.padEnd(width)}  ${plain(firstSentence(c.summary))}`,
+    ),
     "",
     "Run nf <command> --help for a command's options.",
     `Short forms: ${(OPTIONS as readonly OptionDoc[])
@@ -534,17 +634,35 @@ export function commandHelp(cmd: string): string {
   const out: string[] = [];
   for (const f of forms) {
     out.push(...f.usage.split("\n").map((u) => `Usage: ${u}`));
-    out.push("", `  ${wrap(plain(f.summary), 100, "  ")}`, "", `  Prints: ${wrap(plain(f.prints), 92, "  ")}`, `  Example: ${f.example}`, "");
+    out.push(
+      "",
+      `  ${wrap(plain(f.summary), 100, "  ")}`,
+      "",
+      `  Prints: ${wrap(plain(f.prints), 92, "  ")}`,
+      `  Example: ${f.example}`,
+      "",
+    );
   }
   const opts = cmd === "help" || cmd === "--version" ? [] : optionsOf(cmd);
   if (opts.length) {
     const width = Math.max(...opts.map((o) => optionLine(o).length));
     out.push("Options:");
     for (const o of opts) {
-      const { default: dflt, meaning } = { default: o.default, meaning: o.meaning, ...o.helpFor?.[cmd] };
-      const extra = [dflt ? `default: ${plain(dflt)}` : "", o.env ? `env ${o.env}` : ""].filter(Boolean).join("; ");
+      const { default: dflt, meaning } = {
+        default: o.default,
+        meaning: o.meaning,
+        ...o.helpFor?.[cmd],
+      };
+      const extra = [
+        dflt ? `default: ${plain(dflt)}` : "",
+        o.env ? `env ${o.env}` : "",
+      ]
+        .filter(Boolean)
+        .join("; ");
       const text = `${plain(firstSentence(meaning))}.${extra ? ` (${extra})` : ""}`;
-      out.push(`  ${optionLine(o).padEnd(width)}  ${wrap(text, 96 - width, " ".repeat(width + 4))}`);
+      out.push(
+        `  ${optionLine(o).padEnd(width)}  ${wrap(text, 96 - width, " ".repeat(width + 4))}`,
+      );
     }
   }
   return out.join("\n").trimEnd();

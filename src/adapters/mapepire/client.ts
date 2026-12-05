@@ -107,7 +107,12 @@ export interface MapepireQueryOptions {
   timeoutMs?: number;
 }
 
-export type MapepireCatalogKind = "schemas" | "tables" | "columns" | "primary_keys" | "foreign_keys";
+export type MapepireCatalogKind =
+  | "schemas"
+  | "tables"
+  | "columns"
+  | "primary_keys"
+  | "foreign_keys";
 
 /**
  * Arguments of `DatabaseMetaData`. Each is a pattern where JDBC takes one (`%` and `_`), and an absent one
@@ -151,9 +156,18 @@ export class MapepireError extends Error {
   /** The statement stopped because its timeout passed. */
   readonly timedOut: boolean;
 
-  constructor(message: string, info: {
-    reason: MapepireErrorReason; requestId?: string; requestType?: string; sqlstate?: string; sqlCode?: number; cancelled?: boolean; timedOut?: boolean;
-  }) {
+  constructor(
+    message: string,
+    info: {
+      reason: MapepireErrorReason;
+      requestId?: string;
+      requestType?: string;
+      sqlstate?: string;
+      sqlCode?: number;
+      cancelled?: boolean;
+      timedOut?: boolean;
+    },
+  ) {
     super(message);
     this.reason = info.reason;
     if (info.requestId !== undefined) this.requestId = info.requestId;
@@ -166,7 +180,11 @@ export class MapepireError extends Error {
 }
 
 type Reply = Record<string, unknown>;
-interface Pending { type: string; resolve(r: Reply): void; reject(e: MapepireError): void }
+interface Pending {
+  type: string;
+  resolve(r: Reply): void;
+  reject(e: MapepireError): void;
+}
 
 const MAIN_CLASS = "com.github.ibm.mapepire.MapepireServer";
 const STDERR_LINES = 40;
@@ -178,18 +196,27 @@ let exitHookInstalled = false;
 function track(child: ChildProcessWithoutNullStreams) {
   if (!exitHookInstalled) {
     exitHookInstalled = true;
-    process.on("exit", () => { for (const c of live) c.kill("SIGKILL"); });
+    process.on("exit", () => {
+      for (const c of live) c.kill("SIGKILL");
+    });
   }
   live.add(child);
   child.once("exit", () => live.delete(child));
 }
 
 /** Start the server and connect it to a database. */
-export async function startMapepire(server: MapepireServerConfig, connect: MapepireConnectOptions): Promise<MapepireClient> {
+export async function startMapepire(
+  server: MapepireServerConfig,
+  connect: MapepireConnectOptions,
+): Promise<MapepireClient> {
   const classpath = [server.jar, ...(server.drivers ?? [])].join(delimiter);
-  const child = spawn(server.java ?? "java", [...(server.jvmArgs ?? []), "-cp", classpath, MAIN_CLASS, "--single"], {
-    stdio: ["pipe", "pipe", "pipe"],
-  });
+  const child = spawn(
+    server.java ?? "java",
+    [...(server.jvmArgs ?? []), "-cp", classpath, MAIN_CLASS, "--single"],
+    {
+      stdio: ["pipe", "pipe", "pipe"],
+    },
+  );
   const client = new MapepireClient(child);
   try {
     await client.connect(connect);
@@ -220,10 +247,16 @@ export class MapepireClient {
     // server, and the last lines are kept to explain an unexpected exit.
     readLines(child.stderr, (line) => this.log(line));
 
-    child.on("error", (e) => this.fail(`the Mapepire server could not start: ${e.message}`));
+    child.on("error", (e) =>
+      this.fail(`the Mapepire server could not start: ${e.message}`),
+    );
     child.on("exit", (code, signal) => {
-      const how = signal ? `was killed by ${signal}` : `exited with code ${code}`;
-      const tail = this.stderrTail.length ? `; its last log lines:\n${this.mask(this.stderrTail.join("\n"))}` : "";
+      const how = signal
+        ? `was killed by ${signal}`
+        : `exited with code ${code}`;
+      const tail = this.stderrTail.length
+        ? `; its last log lines:\n${this.mask(this.stderrTail.join("\n"))}`
+        : "";
       this.fail(`the Mapepire server ${how}${tail}`);
     });
     // Writing to a server that has exited fails with EPIPE; the exit handler reports it.
@@ -248,16 +281,28 @@ export class MapepireClient {
   /** Open the server's JDBC connection. `startMapepire` calls this; call it again only to reconnect. */
   async connect(o: MapepireConnectOptions): Promise<MapepireConnectInfo> {
     if (o.password) this.secrets.push(o.password);
-    const req: Reply = { type: "connect", url: o.url, exact_numbers: o.exactNumbers ?? true };
+    const req: Reply = {
+      type: "connect",
+      url: o.url,
+      exact_numbers: o.exactNumbers ?? true,
+    };
     if (o.driver !== undefined) req.driver = o.driver;
     if (o.user !== undefined) req.user = o.user;
     if (o.password !== undefined) req.password = o.password;
     if (o.application !== undefined) req.application = o.application;
     if (o.props) {
       // The server splits the string on ";" and each pair at its first "=", so neither may appear where it would cut.
-      const bad = Object.entries(o.props).find(([k, v]) => /[;=]/.test(k) || String(v).includes(";"));
-      if (bad) throw new MapepireError(`the connection property ${bad[0]} cannot be passed: a name may not hold ";" or "=", nor a value ";"`, { reason: "invalid", requestType: "connect" });
-      req.props = Object.entries(o.props).map(([k, v]) => `${k}=${v}`).join(";");
+      const bad = Object.entries(o.props).find(
+        ([k, v]) => /[;=]/.test(k) || String(v).includes(";"),
+      );
+      if (bad)
+        throw new MapepireError(
+          `the connection property ${bad[0]} cannot be passed: a name may not hold ";" or "=", nor a value ";"`,
+          { reason: "invalid", requestType: "connect" },
+        );
+      req.props = Object.entries(o.props)
+        .map(([k, v]) => `${k}=${v}`)
+        .join(";");
     }
     const r = await this.send(req);
     this.connected = { job: typeof r.job === "string" ? r.job : null };
@@ -265,9 +310,16 @@ export class MapepireClient {
   }
 
   /** Run a statement, with parameters if any are given. The first block of rows comes back with the reply. */
-  async query(sql: string, parameters: unknown[] = [], o: MapepireQueryOptions = {}): Promise<MapepireResult> {
+  async query(
+    sql: string,
+    parameters: unknown[] = [],
+    o: MapepireQueryOptions = {},
+  ): Promise<MapepireResult> {
     const req: Reply = {
-      type: parameters.length ? "prepare_sql_execute" : "sql", sql, rows: o.rows ?? 100, terse: true,
+      type: parameters.length ? "prepare_sql_execute" : "sql",
+      sql,
+      rows: o.rows ?? 100,
+      terse: true,
     };
     if (parameters.length) req.parameters = parameters.map(param);
     if (o.timeoutMs !== undefined) req.timeout = seconds(o.timeoutMs);
@@ -275,18 +327,35 @@ export class MapepireClient {
   }
 
   /** Prepare a statement without running it, and describe its columns and parameters. */
-  async prepare(sql: string, o: { id?: string } = {}): Promise<MapepirePrepared> {
+  async prepare(
+    sql: string,
+    o: { id?: string } = {},
+  ): Promise<MapepirePrepared> {
     const r = await this.send({ type: "prepare_sql", sql }, o.id);
     const meta = (r.metadata ?? {}) as Reply;
-    return { id: String(r.id), columns: columns(meta.columns), parameters: parametersOf(meta.parameters) };
+    return {
+      id: String(r.id),
+      columns: columns(meta.columns),
+      parameters: parametersOf(meta.parameters),
+    };
   }
 
   /**
    * Run again, with new parameters, a statement that `prepare` prepared, or that `query` ran with parameters.
    * `o.id` is this execution's request id, which `cancel` takes; the result's `id` stays the statement's id.
    */
-  async execute(id: string, parameters: unknown[] = [], o: MapepireQueryOptions = {}): Promise<MapepireResult> {
-    const req: Reply = { type: "execute", cont_id: id, parameters: parameters.map(param), rows: o.rows ?? 100, terse: true };
+  async execute(
+    id: string,
+    parameters: unknown[] = [],
+    o: MapepireQueryOptions = {},
+  ): Promise<MapepireResult> {
+    const req: Reply = {
+      type: "execute",
+      cont_id: id,
+      parameters: parameters.map(param),
+      rows: o.rows ?? 100,
+      terse: true,
+    };
     if (o.timeoutMs !== undefined) req.timeout = seconds(o.timeoutMs);
     const r = await this.send(req, o.id);
     return { ...result(r), id };
@@ -294,7 +363,12 @@ export class MapepireClient {
 
   /** The next block of rows of a result that is not done. The server sends no column metadata with it. */
   async fetchMore(id: string, rows = 100): Promise<MapepireResult> {
-    const r = await this.send({ type: "sqlmore", cont_id: id, rows, terse: true });
+    const r = await this.send({
+      type: "sqlmore",
+      cont_id: id,
+      rows,
+      terse: true,
+    });
     return { ...result(r), id };
   }
 
@@ -314,7 +388,14 @@ export class MapepireClient {
 
   /** Cancel every statement still waiting for its reply. */
   async cancelAll(): Promise<void> {
-    const ids = [...this.pending].filter(([, p]) => p.type === "sql" || p.type === "prepare_sql_execute" || p.type === "execute").map(([id]) => id);
+    const ids = [...this.pending]
+      .filter(
+        ([, p]) =>
+          p.type === "sql" ||
+          p.type === "prepare_sql_execute" ||
+          p.type === "execute",
+      )
+      .map(([id]) => id);
     await Promise.all(ids.map((id) => this.cancel(id).catch(() => undefined)));
   }
 
@@ -322,9 +403,18 @@ export class MapepireClient {
    * Read `DatabaseMetaData`. Rows are arrays in the column order the JDBC specification fixes for each call,
    * because drivers differ in the case of the column names (pgjdbc says `table_schem`, jt400 `TABLE_SCHEM`).
    */
-  async catalog(kind: MapepireCatalogKind, o: MapepireCatalogOptions = {}): Promise<MapepireResult> {
-    const req: Reply = { type: "catalog", kind, rows: o.rows ?? 1000, terse: true };
-    for (const k of ["catalog", "schema", "table", "column", "types"] as const) if (o[k] !== undefined) req[k] = o[k];
+  async catalog(
+    kind: MapepireCatalogKind,
+    o: MapepireCatalogOptions = {},
+  ): Promise<MapepireResult> {
+    const req: Reply = {
+      type: "catalog",
+      kind,
+      rows: o.rows ?? 1000,
+      terse: true,
+    };
+    for (const k of ["catalog", "schema", "table", "column", "types"] as const)
+      if (o[k] !== undefined) req[k] = o[k];
     return result(await this.send(req, o.id));
   }
 
@@ -352,10 +442,22 @@ export class MapepireClient {
   close(): Promise<void> {
     this.closing ??= (async () => {
       // A server that has exited, or never started, has nothing to stop.
-      if (this.exited || this.child.exitCode !== null || this.child.signalCode !== null) return;
+      if (
+        this.exited ||
+        this.child.exitCode !== null ||
+        this.child.signalCode !== null
+      )
+        return;
       // A java that cannot start emits "error" and never "exit".
-      const exited = new Promise<void>((res) => { this.child.once("exit", () => res()); this.child.once("error", () => res()); });
-      this.rejectAll(new MapepireError("the Mapepire client was closed", { reason: "closed" }));
+      const exited = new Promise<void>((res) => {
+        this.child.once("exit", () => res());
+        this.child.once("error", () => res());
+      });
+      this.rejectAll(
+        new MapepireError("the Mapepire client was closed", {
+          reason: "closed",
+        }),
+      );
       this.write(JSON.stringify({ id: this.newId(), type: "exit" }));
       this.child.stdin.end();
       if (await within(exited, EXIT_GRACE_MS)) return;
@@ -375,14 +477,33 @@ export class MapepireClient {
     const rid = id ?? this.newId();
     const type = String(req.type);
     if (this.exited) return Promise.reject(this.exited);
-    if (this.closing) return Promise.reject(new MapepireError("the Mapepire client is closed", { reason: "closed", requestId: rid, requestType: type }));
-    if (this.pending.has(rid)) return Promise.reject(new MapepireError(`request id ${rid} is already in flight`, { reason: "invalid", requestId: rid, requestType: type }));
+    if (this.closing)
+      return Promise.reject(
+        new MapepireError("the Mapepire client is closed", {
+          reason: "closed",
+          requestId: rid,
+          requestType: type,
+        }),
+      );
+    if (this.pending.has(rid))
+      return Promise.reject(
+        new MapepireError(`request id ${rid} is already in flight`, {
+          reason: "invalid",
+          requestId: rid,
+          requestType: type,
+        }),
+      );
     let line: string;
     try {
       line = JSON.stringify({ id: rid, ...req });
     } catch (e) {
       // A bigint inside an array or object, or a circular value, has no JSON form.
-      return Promise.reject(new MapepireError(`the ${type} request cannot be sent as JSON: ${(e as Error).message}`, { reason: "invalid", requestId: rid, requestType: type }));
+      return Promise.reject(
+        new MapepireError(
+          `the ${type} request cannot be sent as JSON: ${(e as Error).message}`,
+          { reason: "invalid", requestId: rid, requestType: type },
+        ),
+      );
     }
     return new Promise<Reply>((resolve, reject) => {
       this.pending.set(rid, { type, resolve, reject });
@@ -415,12 +536,29 @@ export class MapepireClient {
     this.pending.delete(id);
     // Only an explicit success counts: a reply without the field means the request did not complete.
     if (reply.success !== true) {
-      p.reject(new MapepireError(this.mask(String(reply.error ?? "the server's reply did not say the request succeeded")), {
-        reason: "request", requestId: id, requestType: p.type,
-        ...(typeof reply.sql_state === "string" ? { sqlstate: reply.sql_state } : {}),
-        ...(typeof reply.sql_rc === "number" ? { sqlCode: reply.sql_rc } : {}),
-        cancelled: reply.cancelled === true, timedOut: reply.timed_out === true,
-      }));
+      p.reject(
+        new MapepireError(
+          this.mask(
+            String(
+              reply.error ??
+                "the server's reply did not say the request succeeded",
+            ),
+          ),
+          {
+            reason: "request",
+            requestId: id,
+            requestType: p.type,
+            ...(typeof reply.sql_state === "string"
+              ? { sqlstate: reply.sql_state }
+              : {}),
+            ...(typeof reply.sql_rc === "number"
+              ? { sqlCode: reply.sql_rc }
+              : {}),
+            cancelled: reply.cancelled === true,
+            timedOut: reply.timed_out === true,
+          },
+        ),
+      );
     } else {
       p.resolve(reply);
     }
@@ -428,7 +566,9 @@ export class MapepireClient {
 
   private fail(message: string) {
     if (this.exited) return;
-    this.exited = new MapepireError(message, { reason: this.closing ? "closed" : "exited" });
+    this.exited = new MapepireError(message, {
+      reason: this.closing ? "closed" : "exited",
+    });
     this.rejectAll(this.exited);
   }
 
@@ -436,7 +576,13 @@ export class MapepireClient {
     const all = [...this.pending];
     this.pending.clear();
     for (const [id, p] of all) {
-      p.reject(new MapepireError(e.message, { reason: e.reason, requestId: id, requestType: p.type }));
+      p.reject(
+        new MapepireError(e.message, {
+          reason: e.reason,
+          requestId: id,
+          requestType: p.type,
+        }),
+      );
     }
   }
 
@@ -451,7 +597,10 @@ export class MapepireClient {
  * Call `onLine` with each line of a stream, decoded as UTF-8 across chunk boundaries. Only each new chunk is
  * searched for a line end, and a line's chunks are joined once, so a long line costs time linear in its length.
  */
-function readLines(stream: NodeJS.ReadableStream, onLine: (line: string) => void) {
+function readLines(
+  stream: NodeJS.ReadableStream,
+  onLine: (line: string) => void,
+) {
   const decoder = new StringDecoder("utf8");
   const parts: string[] = [];
   stream.on("data", (chunk: Buffer) => {
@@ -481,7 +630,9 @@ function seconds(ms: number): number {
 
 async function within(p: Promise<void>, ms: number): Promise<boolean> {
   let timer: NodeJS.Timeout | undefined;
-  const timeout = new Promise<boolean>((res) => { timer = setTimeout(() => res(false), ms); });
+  const timeout = new Promise<boolean>((res) => {
+    timer = setTimeout(() => res(false), ms);
+  });
   try {
     return await Promise.race([p.then(() => true), timeout]);
   } finally {
@@ -497,8 +648,13 @@ function columns(raw: unknown): MapepireColumn[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((c: Reply) => {
     const col: MapepireColumn = {
-      name: String(c.name), label: String(c.label ?? c.name), type: String(c.type), jdbcType: num(c.jdbc_type, 1111),
-      precision: num(c.precision), scale: num(c.scale), displaySize: num(c.display_size),
+      name: String(c.name),
+      label: String(c.label ?? c.name),
+      type: String(c.type),
+      jdbcType: num(c.jdbc_type, 1111),
+      precision: num(c.precision),
+      scale: num(c.scale),
+      displaySize: num(c.display_size),
     };
     if (typeof c.nullable === "number") col.nullable = c.nullable;
     return col;
@@ -509,7 +665,11 @@ function parametersOf(raw: unknown): MapepireParameter[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((p: Reply) => {
     const out: MapepireParameter = {
-      index: num(p.index), type: String(p.type), jdbcType: num(p.jdbc_type, 1111), precision: num(p.precision), scale: num(p.scale),
+      index: num(p.index),
+      type: String(p.type),
+      jdbcType: num(p.jdbc_type, 1111),
+      precision: num(p.precision),
+      scale: num(p.scale),
     };
     if (typeof p.name === "string") out.name = p.name;
     return out;

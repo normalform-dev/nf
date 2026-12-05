@@ -9,16 +9,40 @@ import { type RunOptions, run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts, shopDatabase } from "./fake.js";
 
 const shop = shopDatabase();
-const dead = { shop: { connect: () => Promise.reject(new Error("a replay connects to nothing")) } };
+const dead = {
+  shop: {
+    connect: () => Promise.reject(new Error("a replay connects to nothing")),
+  },
+};
 
 async function threeWays(script: string, extra: Partial<RunOptions> = {}) {
   const runsDir = mkdtempSync(join(tmpdir(), "nf-budget-replay-"));
-  const first = await run(opts(script, fakeAdapter("shop", [], { shop }), { runsDir, ...extra }));
+  const first = await run(
+    opts(script, fakeAdapter("shop", [], { shop }), { runsDir, ...extra }),
+  );
   expect(first.exit, JSON.stringify(first.envelope.error)).toBe(0);
-  const replay = await run({ ...opts(script, []), sources: dead, runsDir, replay: first.envelope.run.id, ...extra });
-  const resume = await run(opts(script, fakeAdapter("shop", [], { shop }), { runsDir, resume: first.envelope.run.id, ...extra }));
+  const replay = await run({
+    ...opts(script, []),
+    sources: dead,
+    runsDir,
+    replay: first.envelope.run.id,
+    ...extra,
+  });
+  const resume = await run(
+    opts(script, fakeAdapter("shop", [], { shop }), {
+      runsDir,
+      resume: first.envelope.run.id,
+      ...extra,
+    }),
+  );
   // A resumed run journals the costs it took from the earlier run, so a replay of it reads the same meters too.
-  const replayOfResume = await run({ ...opts(script, []), sources: dead, runsDir, replay: resume.envelope.run.id, ...extra });
+  const replayOfResume = await run({
+    ...opts(script, []),
+    sources: dead,
+    runsDir,
+    replay: resume.envelope.run.id,
+    ...extra,
+  });
   return { first, replay, resume, replayOfResume };
 }
 
@@ -82,7 +106,11 @@ describe("the script's budget meters on --replay and --resume", () => {
       return [lengths, a, [budget.statements.spent(), budget.rows.spent()]];
     }`;
     const { first, replay, resume, replayOfResume } = await threeWays(script);
-    expect(first.envelope.result).toEqual([[1, 2, 3, 4, 5], [5, 15], [7, 22]]);
+    expect(first.envelope.result).toEqual([
+      [1, 2, 3, 4, 5],
+      [5, 15],
+      [7, 22],
+    ]);
     for (const again of [replay, resume, replayOfResume]) {
       expect(again.exit, JSON.stringify(again.envelope.error)).toBe(0);
       expect(again.envelope.result).toEqual(first.envelope.result);
@@ -98,11 +126,22 @@ describe("the script's budget meters on --replay and --resume", () => {
       return [a, budget.statements.spent(), budget.rows.spent()];
     }`;
     const runsDir = mkdtempSync(join(tmpdir(), "nf-budget-replay-"));
-    const extra = { runsDir, mode: "propose" as const, notesDir: join(runsDir, "notes") };
-    const first = await run(opts(script, fakeAdapter("shop", [], { shop, writer: true }), extra));
+    const extra = {
+      runsDir,
+      mode: "propose" as const,
+      notesDir: join(runsDir, "notes"),
+    };
+    const first = await run(
+      opts(script, fakeAdapter("shop", [], { shop, writer: true }), extra),
+    );
     expect(first.exit, JSON.stringify(first.envelope.error)).toBe(0);
     expect(first.envelope.result).toEqual([2, 3, 1]);
-    const replay = await run({ ...opts(script, []), sources: dead, ...extra, replay: first.envelope.run.id });
+    const replay = await run({
+      ...opts(script, []),
+      sources: dead,
+      ...extra,
+      replay: first.envelope.run.id,
+    });
     expect(replay.envelope.result).toEqual(first.envelope.result);
   });
 });

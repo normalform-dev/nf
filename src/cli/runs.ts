@@ -10,8 +10,16 @@ import type { Envelope } from "../runtime/run.js";
 const RUN_ID = /^run_[0-9a-f]{8,32}$/;
 
 /** The runs folder: --runs-dir, then $NF_RUNS_DIR, then runsDir in nf.yaml, then ~/.nf/runs. */
-export function runsDirOf(flag: string | undefined, configRunsDir: string | undefined): string {
-  return resolve(flag ?? process.env.NF_RUNS_DIR ?? configRunsDir ?? join(homedir(), ".nf", "runs"));
+export function runsDirOf(
+  flag: string | undefined,
+  configRunsDir: string | undefined,
+): string {
+  return resolve(
+    flag ??
+      process.env.NF_RUNS_DIR ??
+      configRunsDir ??
+      join(homedir(), ".nf", "runs"),
+  );
 }
 
 export interface RunSummary {
@@ -39,29 +47,52 @@ export function listRuns(runsDir: string): RunSummary[] {
     let mode: string | null = null;
     let exit: number | null = null;
     try {
-      const env = JSON.parse(readFileSync(join(dir, "result.json"), "utf8")) as Partial<Envelope>;
+      const env = JSON.parse(
+        readFileSync(join(dir, "result.json"), "utf8"),
+      ) as Partial<Envelope>;
       mode = env.run?.mode ?? null;
       exit = env.ok ? 0 : exitOf(env.error?.code ?? "INTERNAL");
     } catch {
       // No envelope: the run has not finished, or its process died before it wrote one.
     }
-    const line = readFileSync(script, "utf8").split("\n").find((l) => l.trim()) ?? "";
-    runs.push({ id, time: new Date(ms).toISOString(), mode, exit, firstLine: line.trim().slice(0, 120), ms });
+    const line =
+      readFileSync(script, "utf8")
+        .split("\n")
+        .find((l) => l.trim()) ?? "";
+    runs.push({
+      id,
+      time: new Date(ms).toISOString(),
+      mode,
+      exit,
+      firstLine: line.trim().slice(0, 120),
+      ms,
+    });
   }
-  return runs.sort((a, b) => b.ms - a.ms || (a.id < b.id ? 1 : -1)).map(({ ms: _ms, ...r }) => r);
+  return runs
+    .sort((a, b) => b.ms - a.ms || (a.id < b.id ? 1 : -1))
+    .map(({ ms: _ms, ...r }) => r);
 }
 
 /** The envelope of one run, as its result.json holds it. */
 export function showRun(runsDir: string, id: string | undefined): unknown {
   if (!id) throw new UsageError("nf runs show takes a run id");
-  if (!RUN_ID.test(id)) throw new UsageError(`${JSON.stringify(id)} is not a run id`, "BAD_RUN_ID");
+  if (!RUN_ID.test(id))
+    throw new UsageError(`${JSON.stringify(id)} is not a run id`, "BAD_RUN_ID");
   const dir = join(runsDir, id);
-  if (!existsSync(dir)) throw new UsageError(`run ${id} is not in ${runsDir}`, "NO_SUCH_RUN");
+  if (!existsSync(dir))
+    throw new UsageError(`run ${id} is not in ${runsDir}`, "NO_SUCH_RUN");
   const file = join(dir, "result.json");
-  if (!existsSync(file)) throw new UsageError(`run ${id} has no envelope: it has not finished, or its process stopped before it wrote one`, "NO_SUCH_RUN");
+  if (!existsSync(file))
+    throw new UsageError(
+      `run ${id} has no envelope: it has not finished, or its process stopped before it wrote one`,
+      "NO_SUCH_RUN",
+    );
   try {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch (e) {
-    throw new UsageError(`${file} is not JSON: ${(e as Error).message}`, "NO_SUCH_RUN");
+    throw new UsageError(
+      `${file} is not JSON: ${(e as Error).message}`,
+      "NO_SUCH_RUN",
+    );
   }
 }

@@ -1,6 +1,13 @@
 // The ledger of applied tokens: ledger.jsonl in the runs directory keeps a token from being applied by a
 // second run. A token whose apply rolled back may be tried again; one whose apply may have committed may not.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -9,7 +16,12 @@ import { DbError, EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
 import { type Fake, fakeAdapter, opts, type Rule } from "./fake.js";
 
-const schema = JSON.parse(readFileSync(new URL("../../spec/envelope.schema.json", import.meta.url), "utf8"));
+const schema = JSON.parse(
+  readFileSync(
+    new URL("../../spec/envelope.schema.json", import.meta.url),
+    "utf8",
+  ),
+);
 const validate = new Ajv2020({ strict: false }).compile(schema);
 const tmp = mkdtempSync(join(tmpdir(), "nf-ledger-"));
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
@@ -21,13 +33,21 @@ beforeEach(() => {
   mkdirSync(runsDir);
 });
 const ledgerFile = () => join(runsDir, "ledger.jsonl");
-const ledger = () => readFileSync(ledgerFile(), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
+const ledger = () =>
+  readFileSync(ledgerFile(), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
 
 const INSERT = "sql`INSERT INTO orders (status) VALUES (${'new'})`";
 const SCRIPT = `export default async () => apply(await propose(${INSERT}))`;
-const rules = (extra: Partial<Rule> = {}): Rule[] => [{ match: /^INSERT INTO orders/, rows: [{ id: 9, status: "new" }], ...extra }];
-const writer = (extra: Partial<Rule> = {}) => fakeAdapter("db", rules(extra), { writer: true });
-const inserts = (a: Fake) => a.sent.filter((s) => s.startsWith("INSERT")).length;
+const rules = (extra: Partial<Rule> = {}): Rule[] => [
+  { match: /^INSERT INTO orders/, rows: [{ id: 9, status: "new" }], ...extra },
+];
+const writer = (extra: Partial<Rule> = {}) =>
+  fakeAdapter("db", rules(extra), { writer: true });
+const inserts = (a: Fake) =>
+  a.sent.filter((s) => s.startsWith("INSERT")).length;
 
 async function go(a: Fake, extra: Parameters<typeof opts>[2] = {}) {
   const out = await run(opts(SCRIPT, a, { mode: "apply", runsDir, ...extra }));
@@ -35,7 +55,16 @@ async function go(a: Fake, extra: Parameters<typeof opts>[2] = {}) {
   return out;
 }
 /** The token of the change, from a propose-mode run that keeps no ledger. */
-const tokenOf = async () => (await run(opts(`export default async () => (await propose(${INSERT})).token`, writer(), { mode: "propose" }))).envelope.result as string;
+const tokenOf = async () =>
+  (
+    await run(
+      opts(
+        `export default async () => (await propose(${INSERT})).token`,
+        writer(),
+        { mode: "propose" },
+      ),
+    )
+  ).envelope.result as string;
 
 describe("the ledger of applied tokens", () => {
   it("records applying, then applied, and refuses the token in a second run", async () => {
@@ -43,15 +72,37 @@ describe("the ledger of applied tokens", () => {
     const first = await go(writer(), { approve: [token] });
     expect(first.exit).toBe(EXIT.ok);
     expect(ledger()).toEqual([
-      { token, run: first.envelope.run.id, source: "db", state: "applying", at: expect.any(String) },
-      { token, run: first.envelope.run.id, source: "db", state: "applied", at: expect.any(String) },
+      {
+        token,
+        run: first.envelope.run.id,
+        source: "db",
+        state: "applying",
+        at: expect.any(String),
+      },
+      {
+        token,
+        run: first.envelope.run.id,
+        source: "db",
+        state: "applied",
+        at: expect.any(String),
+      },
     ]);
-    expect(Object.keys(ledger()[0]!)).toEqual(["token", "run", "source", "state", "at"]);
+    expect(Object.keys(ledger()[0]!)).toEqual([
+      "token",
+      "run",
+      "source",
+      "state",
+      "at",
+    ]);
 
     const a = writer();
     const second = await go(a, { approve: [token] });
     expect(second.exit).toBe(EXIT.approval);
-    expect(second.envelope.error).toMatchObject({ code: "APPROVAL_REQUIRED", ref: "q2", message: `change ${token} was already applied in run ${first.envelope.run.id}` });
+    expect(second.envelope.error).toMatchObject({
+      code: "APPROVAL_REQUIRED",
+      ref: "q2",
+      message: `change ${token} was already applied in run ${first.envelope.run.id}`,
+    });
     // Only the proposal ran: the apply sent nothing.
     expect(inserts(a)).toBe(1);
     expect(second.envelope.changes[0]!.applied).toBe(false);
@@ -61,13 +112,24 @@ describe("the ledger of applied tokens", () => {
   it("lets a token whose apply rolled back be tried again", async () => {
     const token = await tokenOf();
     // The proposal's write passes; the apply's write fails on the database, inside the transaction.
-    const failing = await go(writer({ error: { code: "OTHER", message: "deadlock detected" }, errorAfter: 1 }), { approve: [token] });
+    const failing = await go(
+      writer({
+        error: { code: "OTHER", message: "deadlock detected" },
+        errorAfter: 1,
+      }),
+      { approve: [token] },
+    );
     expect(failing.exit).toBe(EXIT.query);
     expect(ledger().map((l) => l.state)).toEqual(["applying", "rolled_back"]);
 
     const retry = await go(writer(), { approve: [token] });
     expect(retry.exit).toBe(EXIT.ok);
-    expect(ledger().map((l) => l.state)).toEqual(["applying", "rolled_back", "applying", "applied"]);
+    expect(ledger().map((l) => l.state)).toEqual([
+      "applying",
+      "rolled_back",
+      "applying",
+      "applied",
+    ]);
   });
 
   it("records rolled_back when the change drifted", async () => {
@@ -75,7 +137,19 @@ describe("the ledger of applied tokens", () => {
     // The apply touches two rows where the proposal touched one.
     const a = writer();
     const tx = a.transaction!.bind(a);
-    a.transaction = (fn, o) => (o.commit ? tx((t) => fn({ execute: async (text, params) => ({ ...(await t.execute(text, params)), affectedRows: 2 }) }), o) : tx(fn, o));
+    a.transaction = (fn, o) =>
+      o.commit
+        ? tx(
+            (t) =>
+              fn({
+                execute: async (text, params) => ({
+                  ...(await t.execute(text, params)),
+                  affectedRows: 2,
+                }),
+              }),
+            o,
+          )
+        : tx(fn, o);
     const drifted = await go(a, { approve: [token] });
     expect(drifted.envelope.error?.code).toBe("CHANGE_DRIFTED");
     expect(ledger().map((l) => l.state)).toEqual(["applying", "rolled_back"]);
@@ -83,11 +157,24 @@ describe("the ledger of applied tokens", () => {
 
   it("refuses a token whose applying line has nothing after it, because the change may have committed", async () => {
     const token = await tokenOf();
-    writeFileSync(ledgerFile(), JSON.stringify({ token, run: "run_0123456789ab", source: "db", state: "applying", at: "2026-12-01T00:00:00.000Z" }) + "\n");
+    writeFileSync(
+      ledgerFile(),
+      JSON.stringify({
+        token,
+        run: "run_0123456789ab",
+        source: "db",
+        state: "applying",
+        at: "2026-12-01T00:00:00.000Z",
+      }) + "\n",
+    );
     const a = writer();
     const { exit, envelope } = await go(a, { approve: [token] });
     expect(exit).toBe(EXIT.approval);
-    expect(envelope.error?.message).toMatch(new RegExp(`^change ${token} was already applied in run run_0123456789ab, or may have been: .* removes that line from .*ledger\\.jsonl$`));
+    expect(envelope.error?.message).toMatch(
+      new RegExp(
+        `^change ${token} was already applied in run run_0123456789ab, or may have been: .* removes that line from .*ledger\\.jsonl$`,
+      ),
+    );
     expect(inserts(a)).toBe(1);
   });
 
@@ -98,12 +185,21 @@ describe("the ledger of applied tokens", () => {
     a.transaction = async (fn, o) => {
       const out = await tx(fn, o);
       if (!o.commit) return out;
-      throw new DbError({ code: "OTHER", message: "the connection was lost during COMMIT" });
+      throw new DbError({
+        code: "OTHER",
+        message: "the connection was lost during COMMIT",
+      });
     };
     const { exit, envelope } = await go(a, { approve: [token] });
     expect(exit).toBe(EXIT.query);
     expect(ledger().map((l) => l.state)).toEqual(["applying"]);
-    expect(envelope.warnings.some((w) => w.includes(`the commit of change ${token} failed and may have taken effect`))).toBe(true);
+    expect(
+      envelope.warnings.some((w) =>
+        w.includes(
+          `the commit of change ${token} failed and may have taken effect`,
+        ),
+      ),
+    ).toBe(true);
     const again = await go(writer(), { approve: [token] });
     expect(again.envelope.error?.code).toBe("APPROVAL_REQUIRED");
   });
@@ -114,7 +210,10 @@ describe("the ledger of applied tokens", () => {
     const tx = a.transaction!.bind(a);
     a.transaction = async (fn, o) => {
       if (!o.commit) return tx(fn, o);
-      throw new DbError({ code: "SIGN_ON_FAILED", message: "password authentication failed" });
+      throw new DbError({
+        code: "SIGN_ON_FAILED",
+        message: "password authentication failed",
+      });
     };
     const { envelope } = await go(a, { approve: [token] });
     expect(envelope.error?.code).toBe("SIGN_ON_FAILED");
@@ -126,12 +225,20 @@ describe("the ledger of applied tokens", () => {
     writeFileSync(ledgerFile(), "not json\n");
     const { exit, envelope } = await go(writer(), { approve: [token] });
     expect(exit).toBe(EXIT.approval);
-    expect(envelope.error?.message).toMatch(/line 1 of .*ledger\.jsonl is not JSON/);
+    expect(envelope.error?.message).toMatch(
+      /line 1 of .*ledger\.jsonl is not JSON/,
+    );
   });
 
   it("is not kept by a run with no runs directory", async () => {
     const token = await tokenOf();
-    const { exit } = await run(opts(SCRIPT, writer(), { mode: "apply", approve: [token], runsDir: null }));
+    const { exit } = await run(
+      opts(SCRIPT, writer(), {
+        mode: "apply",
+        approve: [token],
+        runsDir: null,
+      }),
+    );
     expect(exit).toBe(EXIT.ok);
     expect(existsSync(ledgerFile())).toBe(false);
   });
@@ -140,7 +247,19 @@ describe("the ledger of applied tokens", () => {
     const token = await tokenOf();
     const first = await go(writer(), { approve: [token] });
     const before = readFileSync(ledgerFile(), "utf8");
-    const replay = await run({ ...opts(SCRIPT, writer()), sources: { db: { connect: () => Promise.reject(new Error("a replay connects to nothing")) } }, mode: "apply", approve: [token], runsDir, replay: first.envelope.run.id });
+    const replay = await run({
+      ...opts(SCRIPT, writer()),
+      sources: {
+        db: {
+          connect: () =>
+            Promise.reject(new Error("a replay connects to nothing")),
+        },
+      },
+      mode: "apply",
+      approve: [token],
+      runsDir,
+      replay: first.envelope.run.id,
+    });
     expect(replay.exit).toBe(EXIT.ok);
     expect(replay.envelope.changes[0]!.applied).toBe(true);
     expect(readFileSync(ledgerFile(), "utf8")).toBe(before);

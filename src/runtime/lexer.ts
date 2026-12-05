@@ -15,7 +15,12 @@
 // Positions are never exposed: the lexer works in JavaScript string indexes internally and returns tokens only.
 
 export type Token =
-  | { kind: "word"; text: string; quoted: boolean; /** Internal: a U&"..." name not yet decoded. */ unicode?: boolean }
+  | {
+      kind: "word";
+      text: string;
+      quoted: boolean /** Internal: a U&"..." name not yet decoded. */;
+      unicode?: boolean;
+    }
   | { kind: "string"; text: string }
   | { kind: "param" }
   | { kind: "number" }
@@ -37,7 +42,8 @@ const NAME_START = /[A-Za-z_]|[^\x00-\x7f]/;
 const WHITE_SPACE = /[ \t\n\r\f\v]/;
 const NAME_PART = /[A-Za-z0-9_$]|[^\x00-\x7f]/;
 // A dollar quote's tag is a name without $.
-const DOLLAR_TAG = /\$(?:(?:[A-Za-z_]|[^\x00-\x7f])(?:[A-Za-z0-9_]|[^\x00-\x7f])*)?\$/y;
+const DOLLAR_TAG =
+  /\$(?:(?:[A-Za-z_]|[^\x00-\x7f])(?:[A-Za-z0-9_]|[^\x00-\x7f])*)?\$/y;
 const NUMBER = /(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?/y;
 /** The match of a sticky expression at index i, or null. */
 const at = (re: RegExp, text: string, i: number) => {
@@ -55,7 +61,10 @@ export function endsOpen(text: string, options: LexOptions): boolean {
   return scan(text, options).open;
 }
 
-function scan(text: string, options: LexOptions): { tokens: Token[]; open: boolean } {
+function scan(
+  text: string,
+  options: LexOptions,
+): { tokens: Token[]; open: boolean } {
   const tokens: Token[] = [];
   const close = options.quote === "[" ? "]" : options.quote;
   let i = 0;
@@ -117,13 +126,19 @@ function scan(text: string, options: LexOptions): { tokens: Token[]; open: boole
       const tag = at(DOLLAR_TAG, text, i)!;
       const end = text.indexOf(tag, i + tag.length);
       if (end < 0) open = true;
-      tokens.push({ kind: "string", text: text.slice(i + tag.length, end < 0 ? text.length : end) });
+      tokens.push({
+        kind: "string",
+        text: text.slice(i + tag.length, end < 0 ? text.length : end),
+      });
       i = end < 0 ? text.length : end + tag.length;
     } else if (ch === "$" && /[0-9]/.test(text[i + 1] ?? "")) {
       i++;
       while (/[0-9]/.test(text[i] ?? "")) i++;
       tokens.push({ kind: "param" });
-    } else if (/[0-9]/.test(ch) || (ch === "." && /[0-9]/.test(text[i + 1] ?? ""))) {
+    } else if (
+      /[0-9]/.test(ch) ||
+      (ch === "." && /[0-9]/.test(text[i + 1] ?? ""))
+    ) {
       i += at(NUMBER, text, i)!.length;
       tokens.push({ kind: "number" });
     } else if (NAME_START.test(ch)) {
@@ -169,11 +184,20 @@ function decodeUnicodeNames(tokens: Token[]): Token[] {
     let escape = "\\";
     const a = tokens[k + 1];
     const b = tokens[k + 2];
-    if (a?.kind === "word" && !a.quoted && a.text.toUpperCase() === "UESCAPE" && b?.kind === "string") {
+    if (
+      a?.kind === "word" &&
+      !a.quoted &&
+      a.text.toUpperCase() === "UESCAPE" &&
+      b?.kind === "string"
+    ) {
       escape = b.text;
       k += 2;
     }
-    out.push({ kind: "word", text: decodeEscapes(t.text, escape), quoted: true });
+    out.push({
+      kind: "word",
+      text: decodeEscapes(t.text, escape),
+      quoted: true,
+    });
   }
   return out;
 }
@@ -221,10 +245,15 @@ export interface RoutineCall {
  */
 export function routineCalls(tokens: Token[]): RoutineCall[] {
   const calls: RoutineCall[] = [];
-  const isPunct = (t: Token | undefined, text: string) => t?.kind === "punct" && t.text === text;
+  const isPunct = (t: Token | undefined, text: string) =>
+    t?.kind === "punct" && t.text === text;
   for (let k = 0; k < tokens.length; k++) {
     const last = tokens[k]!;
-    if (last.kind !== "word" || !(isPunct(tokens[k + 1], "(") || isPunct(tokens[k - 1], "."))) continue;
+    if (
+      last.kind !== "word" ||
+      !(isPunct(tokens[k + 1], "(") || isPunct(tokens[k - 1], "."))
+    )
+      continue;
     const parts = [{ text: last.text, quoted: last.quoted }];
     let j = k;
     while (j >= 2) {

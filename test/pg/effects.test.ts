@@ -15,15 +15,28 @@ import { EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;
-const adminUrl = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
-const shop = resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop");
+const adminUrl =
+  process.env.NF_ADMIN_URL ??
+  `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
+const shop = resolveSource(
+  loadConfig(join(root, "examples", "nf.yaml")),
+  "shop",
+);
 const admin = new pg.Client({ connectionString: adminUrl });
 const META = `export const meta = { name: "effects-test", description: "a call that acts outside the transaction" };\n`;
 const KEY = 424301;
 
 const go = (body: string, mode: "observe" | "propose" = "observe") =>
-  run({ script: META + body, sources: { shop: { connect: () => connectPostgres(shop) } }, runsDir: null, progress: () => {}, mode });
-const audited = async () => (await admin.query("SELECT count(*)::int AS n FROM nf_effects.audit")).rows[0].n as number;
+  run({
+    script: META + body,
+    sources: { shop: { connect: () => connectPostgres(shop) } },
+    runsDir: null,
+    progress: () => {},
+    mode,
+  });
+const audited = async () =>
+  (await admin.query("SELECT count(*)::int AS n FROM nf_effects.audit")).rows[0]
+    .n as number;
 /**
  * The advice for these refusals: nf refuses the object in every mode, propose included, so the advice is to stop and
  * tell the person. It must not send the agent to --mode propose, which a run in propose mode has already done.
@@ -33,7 +46,13 @@ const expectStopAdvice = (next: string | undefined, label?: string) => {
   expect(next, label).toMatch(/every mode, propose included/);
   expect(next, label).not.toMatch(/--mode propose/);
 };
-const locks = async () => (await admin.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1", [KEY])).rows[0].n as number;
+const locks = async () =>
+  (
+    await admin.query(
+      "SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1",
+      [KEY],
+    )
+  ).rows[0].n as number;
 
 beforeAll(async () => {
   await admin.connect();
@@ -63,7 +82,9 @@ afterAll(async () => {
 
 describe("functions and views that act outside the read-only transaction", () => {
   it("refuses a function that writes through dblink, and nothing is written", async () => {
-    const { exit, envelope } = await go("export default async () => sql`SELECT nf_effects.log_visit('agent') AS r`");
+    const { exit, envelope } = await go(
+      "export default async () => sql`SELECT nf_effects.log_visit('agent') AS r`",
+    );
     expect(exit).not.toBe(EXIT.ok);
     expect(envelope.error).toMatchObject({ code: "READ_ONLY" });
     expect(envelope.error!.message).toMatch(/log_visit/);
@@ -71,14 +92,18 @@ describe("functions and views that act outside the read-only transaction", () =>
   });
 
   it("refuses a function that runs dynamic SQL", async () => {
-    const { exit, envelope } = await go("export default async () => sql`SELECT nf_effects.run_text('SELECT 1')`");
+    const { exit, envelope } = await go(
+      "export default async () => sql`SELECT nf_effects.run_text('SELECT 1')`",
+    );
     expect(exit).not.toBe(EXIT.ok);
     expect(envelope.error).toMatchObject({ code: "READ_ONLY" });
   });
 
   it("refuses a function that takes an advisory lock, and one that calls it", async () => {
     for (const f of ["hold_lock", "calls_hold"]) {
-      const { exit, envelope } = await go(`export default async () => sql\`SELECT nf_effects.${f}(${KEY}) AS locked\``);
+      const { exit, envelope } = await go(
+        `export default async () => sql\`SELECT nf_effects.${f}(${KEY}) AS locked\``,
+      );
       expect(exit, f).not.toBe(EXIT.ok);
       expect(envelope.error, f).toMatchObject({ code: "READ_ONLY" });
     }
@@ -86,7 +111,9 @@ describe("functions and views that act outside the read-only transaction", () =>
   });
 
   it("refuses a view whose definition takes an advisory lock, and no lock is left", async () => {
-    const { exit, envelope } = await go("export default async () => sql`SELECT * FROM nf_effects.region_lock`");
+    const { exit, envelope } = await go(
+      "export default async () => sql`SELECT * FROM nf_effects.region_lock`",
+    );
     expect(exit).not.toBe(EXIT.ok);
     expect(envelope.error).toMatchObject({ code: "READ_ONLY" });
     expect(envelope.error!.message).toMatch(/region_lock/);
@@ -95,8 +122,13 @@ describe("functions and views that act outside the read-only transaction", () =>
   });
 
   it("refuses a function that reads that view, and a name written as U&", async () => {
-    for (const statement of ["SELECT nf_effects.count_locked() AS n", 'SELECT * FROM nf_effects.U&"region\\\\005flock"']) {
-      const { exit, envelope } = await go(`export default async () => sql\`${statement}\``);
+    for (const statement of [
+      "SELECT nf_effects.count_locked() AS n",
+      'SELECT * FROM nf_effects.U&"region\\\\005flock"',
+    ]) {
+      const { exit, envelope } = await go(
+        `export default async () => sql\`${statement}\``,
+      );
       expect(exit, statement).not.toBe(EXIT.ok);
       expect(envelope.error, statement).toMatchObject({ code: "READ_ONLY" });
     }
@@ -126,24 +158,53 @@ describe("functions and views that act outside the read-only transaction", () =>
     const runsDir = join(dir, "runs");
     const tokenKeyFile = join(dir, ".nf", "token.key");
     const restricted = ["public.customers.name"];
-    const body = "export default async () => sql`SELECT id FROM nf_effects.region_lock`";
+    const body =
+      "export default async () => sql`SELECT id FROM nf_effects.region_lock`";
     try {
-      const live = await run({ script: META + body, sources: { shop: { connect: () => connectPostgres(shop), restricted } }, runsDir, tokenKeyFile, progress: () => {} });
+      const live = await run({
+        script: META + body,
+        sources: { shop: { connect: () => connectPostgres(shop), restricted } },
+        runsDir,
+        tokenKeyFile,
+        progress: () => {},
+      });
       expect(live.envelope.error).toMatchObject({ code: "READ_ONLY" });
-      expect(live.envelope.error!.message).toMatch(/nf_effects\.region_lock is a view whose effect can outlive the transaction/);
+      expect(live.envelope.error!.message).toMatch(
+        /nf_effects\.region_lock is a view whose effect can outlive the transaction/,
+      );
       expectStopAdvice(live.envelope.error!.next, "live");
       const replay = await run({
         script: META + body,
-        sources: { shop: { connect: () => Promise.reject(new Error("a replay connects to nothing")), restricted } },
+        sources: {
+          shop: {
+            connect: () =>
+              Promise.reject(new Error("a replay connects to nothing")),
+            restricted,
+          },
+        },
         runsDir,
         tokenKeyFile,
         replay: live.envelope.run.id,
         progress: () => {},
       });
-      expect(replay.envelope.error).toMatchObject({ code: "READ_ONLY", message: live.envelope.error!.message, next: live.envelope.error!.next });
+      expect(replay.envelope.error).toMatchObject({
+        code: "READ_ONLY",
+        message: live.envelope.error!.message,
+        next: live.envelope.error!.next,
+      });
       // An engine's error on an exposed statement is still withheld.
-      const engine = await run({ script: META + "export default async () => sql`SELECT 1/0 AS n FROM nf_effects.region_names`", sources: { shop: { connect: () => connectPostgres(shop), restricted } }, runsDir: null, tokenKeyFile, progress: () => {} });
-      expect(engine.envelope.error!.message).toMatch(/the engine's message is withheld/);
+      const engine = await run({
+        script:
+          META +
+          "export default async () => sql`SELECT 1/0 AS n FROM nf_effects.region_names`",
+        sources: { shop: { connect: () => connectPostgres(shop), restricted } },
+        runsDir: null,
+        tokenKeyFile,
+        progress: () => {},
+      });
+      expect(engine.envelope.error!.message).toMatch(
+        /the engine's message is withheld/,
+      );
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -161,8 +222,12 @@ describe("functions and views that act outside the read-only transaction", () =>
 
 describe("COPY to the client", () => {
   it("refuses COPY TO STDOUT before it is sent, instead of crashing the process", async () => {
-    const { exit, envelope } = await go("export default async () => sql`COPY (SELECT 1) TO STDOUT`");
+    const { exit, envelope } = await go(
+      "export default async () => sql`COPY (SELECT 1) TO STDOUT`",
+    );
     expect(exit).not.toBe(EXIT.ok);
-    expect(envelope.error!.message).toMatch(/COPY to STDOUT or from STDIN is not supported/);
+    expect(envelope.error!.message).toMatch(
+      /COPY to STDOUT or from STDIN is not supported/,
+    );
   });
 });

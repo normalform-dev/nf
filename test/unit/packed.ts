@@ -17,7 +17,10 @@ export const cli = join(root, "dist", "src", "cli", "main.js");
  * of the kit at once write the same files, so npm pack could read one half-written.
  */
 function exclusive<T>(fn: () => T): T {
-  const lock = join(tmpdir(), `nf-pack-${createHash("sha256").update(root).digest("hex").slice(0, 12)}.lock`);
+  const lock = join(
+    tmpdir(),
+    `nf-pack-${createHash("sha256").update(root).digest("hex").slice(0, 12)}.lock`,
+  );
   const pause = new Int32Array(new SharedArrayBuffer(4));
   for (const t0 = Date.now(); ; ) {
     try {
@@ -28,9 +31,11 @@ function exclusive<T>(fn: () => T): T {
       // A pack takes seconds, so a lock older than two minutes was left by a test run that died. Both limits stay
       // under the five minutes that the callers' beforeAll hooks allow.
       try {
-        if (Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { recursive: true, force: true });
+        if (Date.now() - statSync(lock).mtimeMs > 120_000)
+          rmSync(lock, { recursive: true, force: true });
       } catch {}
-      if (Date.now() - t0 > 240_000) throw new Error(`waited four minutes for ${lock}`);
+      if (Date.now() - t0 > 240_000)
+        throw new Error(`waited four minutes for ${lock}`);
       Atomics.wait(pause, 0, 0, 200);
     }
   }
@@ -51,9 +56,27 @@ export function installNf(project: string, packs: string): void {
   const target = join(project, "node_modules", "normalform");
   mkdirSync(target, { recursive: true });
   mkdirSync(packs, { recursive: true });
-  const tarball = exclusive(() => execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], { cwd: root, encoding: "utf8" }).trim().split("\n").at(-1)!);
-  execFileSync("tar", ["-xzf", join(packs, tarball), "-C", target, "--strip-components=1"]);
-  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "nf-library-user", private: true, type: "module" }));
+  const tarball = exclusive(
+    () =>
+      execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], {
+        cwd: root,
+        encoding: "utf8",
+      })
+        .trim()
+        .split("\n")
+        .at(-1)!,
+  );
+  execFileSync("tar", [
+    "-xzf",
+    join(packs, tarball),
+    "-C",
+    target,
+    "--strip-components=1",
+  ]);
+  writeFileSync(
+    join(project, "package.json"),
+    JSON.stringify({ name: "nf-library-user", private: true, type: "module" }),
+  );
 }
 
 /**
@@ -66,13 +89,45 @@ export function installSqliteExample(project: string, packs: string): void {
   mkdirSync(packs, { recursive: true });
   const [kit, connector] = exclusive(() => {
     // npm pack builds the kit first (its prepack script).
-    const pack = (folder: string) => execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], { cwd: join(root, folder), encoding: "utf8" }).trim().split("\n").at(-1)!;
+    const pack = (folder: string) =>
+      execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], {
+        cwd: join(root, folder),
+        encoding: "utf8",
+      })
+        .trim()
+        .split("\n")
+        .at(-1)!;
     return [pack("packages/adapter-kit"), pack("examples/connectors/sqlite")];
   });
-  writeFileSync(join(project, "package.json"), JSON.stringify({ name: "nf-connector-gate", private: true }));
-  execFileSync("npm", ["install", "--offline", "--no-audit", "--no-fund", "--silent", join(packs, kit), join(packs, connector)], { cwd: project, stdio: "ignore" });
-  execFileSync(process.execPath, [join(root, "examples", "connectors", "sqlite", "seed.mjs"), join(project, "shop.db")], { stdio: "ignore" });
+  writeFileSync(
+    join(project, "package.json"),
+    JSON.stringify({ name: "nf-connector-gate", private: true }),
+  );
+  execFileSync(
+    "npm",
+    [
+      "install",
+      "--offline",
+      "--no-audit",
+      "--no-fund",
+      "--silent",
+      join(packs, kit),
+      join(packs, connector),
+    ],
+    { cwd: project, stdio: "ignore" },
+  );
+  execFileSync(
+    process.execPath,
+    [
+      join(root, "examples", "connectors", "sqlite", "seed.mjs"),
+      join(project, "shop.db"),
+    ],
+    { stdio: "ignore" },
+  );
   // The connector reports a file this process can write as an identity that may write.
   chmodSync(join(project, "shop.db"), 0o444);
-  writeFileSync(join(project, "nf.yaml"), "sources:\n  shop:\n    type: module\n    module: nf-connector-sqlite\n    file: ./shop.db\n    readOnlyAccount: true\n");
+  writeFileSync(
+    join(project, "nf.yaml"),
+    "sources:\n  shop:\n    type: module\n    module: nf-connector-sqlite\n    file: ./shop.db\n    readOnlyAccount: true\n",
+  );
 }

@@ -64,11 +64,18 @@ function interpolate(v: unknown, path: string): unknown {
       missing ??= name;
       return "";
     });
-    if (missing) throw new UsageError(`${path}: the environment variable ${missing} is not set`, "BAD_CONFIG");
+    if (missing)
+      throw new UsageError(
+        `${path}: the environment variable ${missing} is not set`,
+        "BAD_CONFIG",
+      );
     return out;
   }
   if (Array.isArray(v)) return v.map((x, i) => interpolate(x, `${path}[${i}]`));
-  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, interpolate(x, `${path}.${k}`)]));
+  if (v && typeof v === "object")
+    return Object.fromEntries(
+      Object.entries(v).map(([k, x]) => [k, interpolate(x, `${path}.${k}`)]),
+    );
   return v;
 }
 
@@ -102,7 +109,9 @@ function realHome(): string | undefined {
  * compared by real path, because the current folder is always a real path and HOME may name the home folder
  * through a symbolic link. With walk false, only the current folder is read, as nf mcp does.
  */
-export function discoverConfig(opts: { walk?: boolean } = {}): string | undefined {
+export function discoverConfig(
+  opts: { walk?: boolean } = {},
+): string | undefined {
   // process.cwd() throws when the current folder was removed or cannot be read; then there is nothing to find,
   // and nf runs still falls back to its default runs folder.
   let cwd: string;
@@ -128,11 +137,15 @@ export function discoverConfig(opts: { walk?: boolean } = {}): string | undefine
         const file = join(dir, name);
         if (existsSync(file)) return file;
       }
-    if (root === undefined || dir === root || dirname(dir) === dir) return undefined;
+    if (root === undefined || dir === root || dirname(dir) === dir)
+      return undefined;
   }
 }
 
-export function findConfig(explicit?: string, opts: { walk?: boolean } = {}): string {
+export function findConfig(
+  explicit?: string,
+  opts: { walk?: boolean } = {},
+): string {
   // A file named by --config or NF_CONFIG is the only candidate: falling back to a discovered nf.yaml when it is
   // missing would run against sources the caller did not choose.
   const chosen = explicit || process.env.NF_CONFIG;
@@ -142,8 +155,17 @@ export function findConfig(explicit?: string, opts: { walk?: boolean } = {}): st
   }
   const found = discoverConfig(opts);
   if (found) return found;
-  if (opts.walk === false) throw new UsageError("no nf.yaml or nf.yml in this folder: pass --config, or set NF_CONFIG", "NO_CONFIG", NO_CONFIG_NEXT);
-  throw new UsageError("no nf.yaml or nf.yml in this folder or its parents up to the repository root: pass --config, or set NF_CONFIG", "NO_CONFIG", NO_CONFIG_NEXT);
+  if (opts.walk === false)
+    throw new UsageError(
+      "no nf.yaml or nf.yml in this folder: pass --config, or set NF_CONFIG",
+      "NO_CONFIG",
+      NO_CONFIG_NEXT,
+    );
+  throw new UsageError(
+    "no nf.yaml or nf.yml in this folder or its parents up to the repository root: pass --config, or set NF_CONFIG",
+    "NO_CONFIG",
+    NO_CONFIG_NEXT,
+  );
 }
 
 /** The advice of NO_CONFIG when no file was named: where nf looks, and a minimal nf.yaml for one PostgreSQL source. */
@@ -168,8 +190,16 @@ function withToolbox(cfg: Config, files: string[]): Config {
   if (!files.length) return cfg;
   const tb = loadToolbox(files);
   for (const s of Object.values(tb.sources)) {
-    if (Object.hasOwn(cfg.sources, s.name)) throw new UsageError(`${s.file}: source ${s.name} is also a source of ${cfg.path}; rename one of them`, "BAD_CONFIG");
-    cfg.sources[s.name] = { ...postgresConfig(s), type: "postgres", toolbox: s.file };
+    if (Object.hasOwn(cfg.sources, s.name))
+      throw new UsageError(
+        `${s.file}: source ${s.name} is also a source of ${cfg.path}; rename one of them`,
+        "BAD_CONFIG",
+      );
+    cfg.sources[s.name] = {
+      ...postgresConfig(s),
+      type: "postgres",
+      toolbox: s.file,
+    };
   }
   cfg.toolbox = tb;
   return cfg;
@@ -181,12 +211,30 @@ function withToolbox(cfg: Config, files: string[]): Config {
  * With walk false, nf.yaml is looked for in the current folder only, as nf mcp does: an MCP client chooses the
  * folder the server starts in, so a server must not change its sources with that folder's parents.
  */
-export function loadConfig(explicit?: string, opts: { toolsFiles?: string[]; walk?: boolean } = {}): Config {
+export function loadConfig(
+  explicit?: string,
+  opts: { toolsFiles?: string[]; walk?: boolean } = {},
+): Config {
   const toolsFiles = (opts.toolsFiles ?? []).map((f) => resolve(f));
   const walk = { walk: opts.walk };
-  if (toolsFiles.length && !explicit && !process.env.NF_CONFIG && !discoverConfig(walk)) {
-    const cfg = withToolbox({ path: toolsFiles[0]!, sources: Object.create(null) as Record<string, SourceConfig> }, toolsFiles);
-    if (!Object.keys(cfg.sources).length) throw new UsageError(`${toolsFiles.join(", ")}: no sources`, "BAD_CONFIG");
+  if (
+    toolsFiles.length &&
+    !explicit &&
+    !process.env.NF_CONFIG &&
+    !discoverConfig(walk)
+  ) {
+    const cfg = withToolbox(
+      {
+        path: toolsFiles[0]!,
+        sources: Object.create(null) as Record<string, SourceConfig>,
+      },
+      toolsFiles,
+    );
+    if (!Object.keys(cfg.sources).length)
+      throw new UsageError(
+        `${toolsFiles.join(", ")}: no sources`,
+        "BAD_CONFIG",
+      );
     return cfg;
   }
   const path = findConfig(explicit, walk);
@@ -196,60 +244,151 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[]; wal
   } catch (e) {
     throw new UsageError(`${path}: ${(e as Error).message}`, "BAD_CONFIG");
   }
-  if (!doc || typeof doc !== "object" || (!("sources" in doc) && !("toolbox" in doc))) throw new UsageError(`${path}: needs a sources: map or a toolbox: list`, "BAD_CONFIG");
-  const raw = doc as { sources?: Record<string, Record<string, unknown>>; runsDir?: string; notes?: unknown; budget?: Record<string, number>; toolbox?: unknown };
-  if (raw.sources !== undefined && (!raw.sources || typeof raw.sources !== "object" || Array.isArray(raw.sources))) throw new UsageError(`${path}: sources must be a map`, "BAD_CONFIG");
+  if (
+    !doc ||
+    typeof doc !== "object" ||
+    (!("sources" in doc) && !("toolbox" in doc))
+  )
+    throw new UsageError(
+      `${path}: needs a sources: map or a toolbox: list`,
+      "BAD_CONFIG",
+    );
+  const raw = doc as {
+    sources?: Record<string, Record<string, unknown>>;
+    runsDir?: string;
+    notes?: unknown;
+    budget?: Record<string, number>;
+    toolbox?: unknown;
+  };
+  if (
+    raw.sources !== undefined &&
+    (!raw.sources ||
+      typeof raw.sources !== "object" ||
+      Array.isArray(raw.sources))
+  )
+    throw new UsageError(`${path}: sources must be a map`, "BAD_CONFIG");
   // toolbox: one path or a list of paths, relative to nf.yaml.
-  const listed = typeof raw.toolbox === "string" ? [raw.toolbox] : raw.toolbox ?? [];
-  if (!Array.isArray(listed) || listed.some((f) => typeof f !== "string" || !f)) throw new UsageError(`${path}: toolbox must be a path or a list of paths to MCP Toolbox files`, "BAD_CONFIG");
+  const listed =
+    typeof raw.toolbox === "string" ? [raw.toolbox] : (raw.toolbox ?? []);
+  if (!Array.isArray(listed) || listed.some((f) => typeof f !== "string" || !f))
+    throw new UsageError(
+      `${path}: toolbox must be a path or a list of paths to MCP Toolbox files`,
+      "BAD_CONFIG",
+    );
   // With no prototype, a source may be named constructor or __proto__ like any other name.
   const sources: Record<string, SourceConfig> = Object.create(null);
   for (const [name, s] of Object.entries(raw.sources ?? {})) {
-    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`${path}: source name ${JSON.stringify(name)} is not a plain name`, "BAD_CONFIG");
-    if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name))
+      throw new UsageError(
+        `${path}: source name ${JSON.stringify(name)} is not a plain name`,
+        "BAD_CONFIG",
+      );
+    if (!s || typeof s !== "object")
+      throw new UsageError(
+        `${path}: sources.${name} must be a map`,
+        "BAD_CONFIG",
+      );
     // Only the fields this source uses are interpolated, so an unrelated source's variables need not be set.
     const v = s as Record<string, unknown>;
     if (v.restricted !== undefined) {
-      if (!Array.isArray(v.restricted)) throw new UsageError(`${path}: sources.${name}.restricted must be a list of schema.table.column`, "BAD_CONFIG");
+      if (!Array.isArray(v.restricted))
+        throw new UsageError(
+          `${path}: sources.${name}.restricted must be a list of schema.table.column`,
+          "BAD_CONFIG",
+        );
       for (const e of v.restricted)
-        if (!parseRestricted(e)) throw new UsageError(`${path}: sources.${name}.restricted: ${JSON.stringify(e)} is not schema.table.column`, "BAD_CONFIG");
+        if (!parseRestricted(e))
+          throw new UsageError(
+            `${path}: sources.${name}.restricted: ${JSON.stringify(e)} is not schema.table.column`,
+            "BAD_CONFIG",
+          );
     }
     // The runtime refuses an identity that can bypass read-only mode. Only a Db2 for i source may accept one,
     // because no Db2 for i profile is provably read-only (see docs/security.md); a PostgreSQL superuser never is.
-    if (v.allowSpecialAuthorities !== undefined && (v.type !== "mapepire" || v.engine !== "db2i" || typeof v.allowSpecialAuthorities !== "boolean"))
-      throw new UsageError(`${path}: sources.${name}.allowSpecialAuthorities: only a mapepire source with engine db2i takes it, as true or false`, "BAD_CONFIG");
+    if (
+      v.allowSpecialAuthorities !== undefined &&
+      (v.type !== "mapepire" ||
+        v.engine !== "db2i" ||
+        typeof v.allowSpecialAuthorities !== "boolean")
+    )
+      throw new UsageError(
+        `${path}: sources.${name}.allowSpecialAuthorities: only a mapepire source with engine db2i takes it, as true or false`,
+        "BAD_CONFIG",
+      );
     if (v.type === "module") {
       if (typeof v.module !== "string" || !v.module.trim())
-        throw new UsageError(`${path}: sources.${name}.module: name the connector, as a path relative to this file or as a package name`, "BAD_CONFIG");
-      sources[name] = { ...(v as object), name, type: "module" } as SourceConfig;
+        throw new UsageError(
+          `${path}: sources.${name}.module: name the connector, as a path relative to this file or as a package name`,
+          "BAD_CONFIG",
+        );
+      sources[name] = {
+        ...(v as object),
+        name,
+        type: "module",
+      } as SourceConfig;
       continue;
     }
     if (v.type === "mapepire") {
       if (v.engine !== "db2i" && v.engine !== "postgresql")
-        throw new UsageError(`${path}: sources.${name}.engine ${JSON.stringify(v.engine)}: a mapepire source names its engine, db2i or postgresql`, "BAD_CONFIG");
-      sources[name] = { ...(v as object), name, type: "mapepire" } as SourceConfig;
+        throw new UsageError(
+          `${path}: sources.${name}.engine ${JSON.stringify(v.engine)}: a mapepire source names its engine, db2i or postgresql`,
+          "BAD_CONFIG",
+        );
+      sources[name] = {
+        ...(v as object),
+        name,
+        type: "mapepire",
+      } as SourceConfig;
       continue;
     }
-    if (v.type !== "postgres") throw new UsageError(`${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, or module for a custom connector`, "BAD_CONFIG");
-    sources[name] = { ...(v as object), name, type: "postgres" } as SourceConfig;
+    if (v.type !== "postgres")
+      throw new UsageError(
+        `${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, or module for a custom connector`,
+        "BAD_CONFIG",
+      );
+    sources[name] = {
+      ...(v as object),
+      name,
+      type: "postgres",
+    } as SourceConfig;
   }
-  const cfg = withToolbox({ path, sources }, [...(listed as string[]).map((f) => resolve(dirname(path), f)), ...toolsFiles]);
-  if (!Object.keys(sources).length) throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
-  if (raw.notes !== undefined && (typeof raw.notes !== "string" || !raw.notes.trim()))
-    throw new UsageError(`${path}: notes is the field notes folder, as a path relative to this file`, "BAD_CONFIG");
+  const cfg = withToolbox({ path, sources }, [
+    ...(listed as string[]).map((f) => resolve(dirname(path), f)),
+    ...toolsFiles,
+  ]);
+  if (!Object.keys(sources).length)
+    throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
+  if (
+    raw.notes !== undefined &&
+    (typeof raw.notes !== "string" || !raw.notes.trim())
+  )
+    throw new UsageError(
+      `${path}: notes is the field notes folder, as a path relative to this file`,
+      "BAD_CONFIG",
+    );
   if (raw.budget !== undefined) {
-    if (!raw.budget || typeof raw.budget !== "object" || Array.isArray(raw.budget)) throw new UsageError(`${path}: budget must be a map`, "BAD_CONFIG");
+    if (
+      !raw.budget ||
+      typeof raw.budget !== "object" ||
+      Array.isArray(raw.budget)
+    )
+      throw new UsageError(`${path}: budget must be a map`, "BAD_CONFIG");
     for (const [k, v] of Object.entries(raw.budget)) {
       const problem = budgetProblem(k, v);
-      if (problem) throw new UsageError(`${path}: budget.${problem}`, "BAD_CONFIG");
+      if (problem)
+        throw new UsageError(`${path}: budget.${problem}`, "BAD_CONFIG");
     }
   }
   const traceTags = (doc as { traceTags?: unknown }).traceTags;
-  if (traceTags !== undefined && typeof traceTags !== "boolean") throw new UsageError(`${path}: traceTags: use true or false`, "BAD_CONFIG");
+  if (traceTags !== undefined && typeof traceTags !== "boolean")
+    throw new UsageError(`${path}: traceTags: use true or false`, "BAD_CONFIG");
   return {
     ...cfg,
     ...(raw.runsDir ? { runsDir: resolve(dirname(path), raw.runsDir) } : {}),
-    notesDir: resolve(dirname(path), (raw.notes as string | undefined) ?? "notes"),
+    notesDir: resolve(
+      dirname(path),
+      (raw.notes as string | undefined) ?? "notes",
+    ),
     ...(raw.budget ? { budget: raw.budget } : {}),
     ...(traceTags ? { traceTags } : {}),
   };
@@ -259,7 +398,11 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[]; wal
 export function resolveSource(cfg: Config, name: string): SourceConfig {
   // An own property only: a name such as constructor or toString is not a source of every configuration.
   const s = Object.hasOwn(cfg.sources, name) ? cfg.sources[name] : undefined;
-  if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
+  if (!s)
+    throw new UsageError(
+      `source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`,
+      "NO_SOURCE",
+    );
   // A Toolbox source's variables were filled in, Toolbox's way, when its file was read.
   if (s.toolbox) return { ...s };
   // The restricted columns are used exactly as written, so that a variable cannot change which columns are protected.
@@ -269,8 +412,14 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
   // A connector checks its own fields. Only readOnlyAccount belongs to the runtime, and it must be a real
   // boolean, so that a value from a variable cannot change the check by accident.
   if (out.type === "module") {
-    if (out.readOnlyAccount !== undefined && typeof out.readOnlyAccount !== "boolean")
-      throw new UsageError(`sources.${name}.readOnlyAccount: use true or false`, "BAD_CONFIG");
+    if (
+      out.readOnlyAccount !== undefined &&
+      typeof out.readOnlyAccount !== "boolean"
+    )
+      throw new UsageError(
+        `sources.${name}.readOnlyAccount: use true or false`,
+        "BAD_CONFIG",
+      );
     return out;
   }
   if (typeof out.port === "string") out.port = Number(out.port);
@@ -280,22 +429,36 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
     for (const k of ["jar", "driver", "java"] as const) {
       const p = out[k];
       if (!p) delete out[k];
-      else if (k !== "java" || p.includes("/")) out[k] = resolve(dirname(cfg.path), p);
+      else if (k !== "java" || p.includes("/"))
+        out[k] = resolve(dirname(cfg.path), p);
     }
-    if (out.allowWritableReader !== undefined && typeof out.allowWritableReader !== "boolean")
-      throw new UsageError(`sources.${name}.allowWritableReader: use true or false`, "BAD_CONFIG");
+    if (
+      out.allowWritableReader !== undefined &&
+      typeof out.allowWritableReader !== "boolean"
+    )
+      throw new UsageError(
+        `sources.${name}.allowWritableReader: use true or false`,
+        "BAD_CONFIG",
+      );
     return out;
   }
   // A value from a variable is a string, and node-postgres reads any non-empty string as true, so ssl: ${X:-false}
   // would turn TLS on. Only the strings "true" and "false" stand for the booleans.
   const ssl: unknown = out.ssl;
   if (typeof ssl === "string") {
-    if (ssl !== "true" && ssl !== "false") throw new UsageError(`sources.${name}.ssl ${JSON.stringify(ssl)}: use true, false or a map of TLS options`, "BAD_CONFIG");
+    if (ssl !== "true" && ssl !== "false")
+      throw new UsageError(
+        `sources.${name}.ssl ${JSON.stringify(ssl)}: use true, false or a map of TLS options`,
+        "BAD_CONFIG",
+      );
     out.ssl = ssl === "true";
   }
   // pg-connection-string reads any text without a scheme as a host name, so a mistyped url would sign on
   // to a host named after part of it and fail with a misleading message. An empty url, such as ${URL:-}, means none.
   if (out.url && !/^postgres(ql)?:\/\//i.test(String(out.url)))
-    throw new UsageError(`sources.${name}.url: the url is not a PostgreSQL connection URL; it starts with postgres:// or postgresql://`, "BAD_CONFIG");
+    throw new UsageError(
+      `sources.${name}.url: the url is not a PostgreSQL connection URL; it starts with postgres:// or postgresql://`,
+      "BAD_CONFIG",
+    );
   return out;
 }

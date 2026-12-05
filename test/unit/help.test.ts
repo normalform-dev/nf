@@ -2,7 +2,13 @@
 // nf guide, and a USAGE error names the command's options and ends with the help to run.
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { commandHelp, formOptions, optionsOf, TOP_COMMANDS, topHelp } from "../../src/cli/options.js";
+import {
+  commandHelp,
+  formOptions,
+  optionsOf,
+  TOP_COMMANDS,
+  topHelp,
+} from "../../src/cli/options.js";
 import { cli } from "./packed.js";
 
 const nf = (...args: string[]) => {
@@ -17,7 +23,9 @@ describe("help", () => {
       const r = nf(...args);
       expect(r.status, args.join(" ")).toBe(0);
       expect(r.stdout).toBe(topHelp() + "\n");
-      expect(r.stdout.split("\n")[0]).toBe("Start here: nf guide prints your sources and everything a script can use.");
+      expect(r.stdout.split("\n")[0]).toBe(
+        "Start here: nf guide prints your sources and everything a script can use.",
+      );
       expect(r.stderr).toBe("");
     }
   });
@@ -25,7 +33,11 @@ describe("help", () => {
   it("prints each command's help on stdout for --help, -h and help <command>", () => {
     for (const cmd of [...TOP_COMMANDS, "help"]) {
       const want = commandHelp(cmd) + "\n";
-      for (const args of [[cmd, "--help"], [cmd, "-h"], ["help", cmd]]) {
+      for (const args of [
+        [cmd, "--help"],
+        [cmd, "-h"],
+        ["help", cmd],
+      ]) {
         const r = nf(...args);
         expect(r.status, args.join(" ")).toBe(0);
         expect(r.stdout, args.join(" ")).toBe(want);
@@ -35,7 +47,9 @@ describe("help", () => {
   }, 60_000);
 
   it("lists every option of a command in its help", () => {
-    for (const cmd of TOP_COMMANDS) for (const o of optionsOf(cmd)) expect(commandHelp(cmd), `${cmd} --${o.name}`).toContain(`--${o.name}`);
+    for (const cmd of TOP_COMMANDS)
+      for (const o of optionsOf(cmd))
+        expect(commandHelp(cmd), `${cmd} --${o.name}`).toContain(`--${o.name}`);
   });
 
   it("prints help even beside an option the command does not take", () => {
@@ -47,7 +61,10 @@ describe("help", () => {
   it("refuses help for a command that does not exist", () => {
     const r = nf("help", "nosuch");
     expect(r.status).toBe(2);
-    expect(JSON.parse(r.stdout).error).toMatchObject({ code: "USAGE", see: "nf guide USAGE" });
+    expect(JSON.parse(r.stdout).error).toMatchObject({
+      code: "USAGE",
+      see: "nf guide USAGE",
+    });
   });
 });
 
@@ -65,9 +82,16 @@ describe("USAGE errors", () => {
     const r = nf("sources", "--mode", "observe");
     expect(r.status).toBe(2);
     const { error } = JSON.parse(r.stdout);
-    expect(error.message).toMatch(/^nf sources takes no --mode\. It takes .*--check.*\. Run nf sources --help\.$/);
-    for (const o of optionsOf("sources")) expect(error.message).toContain(`--${o.name}`);
-    expect(error).toMatchObject({ code: "USAGE", see: "nf guide USAGE", next: expect.any(String) });
+    expect(error.message).toMatch(
+      /^nf sources takes no --mode\. It takes .*--check.*\. Run nf sources --help\.$/,
+    );
+    for (const o of optionsOf("sources"))
+      expect(error.message).toContain(`--${o.name}`);
+    expect(error).toMatchObject({
+      code: "USAGE",
+      see: "nf guide USAGE",
+      next: expect.any(String),
+    });
   });
 
   it("refuses an option of a sibling form, such as --by on notes reject, before it reads nf.yaml", () => {
@@ -75,22 +99,45 @@ describe("USAGE errors", () => {
       [["notes", "reject", "zzz", "--by", "adam"], "notes reject", "by"],
       [["notes", "check", "--status", "proposed"], "notes check", "status"],
       [["scripts", "--from-run", "run_aaaaaaaaaaaa"], "scripts", "from-run"],
-      [["notes", "accept", "zzz", "--by", "adam", "--status", "proposed"], "notes accept", "status"],
+      [
+        ["notes", "accept", "zzz", "--by", "adam", "--status", "proposed"],
+        "notes accept",
+        "status",
+      ],
     ] as const) {
       const r = nf(...args, "--config", "/nonexistent/nf.yaml");
       expect(r.status, args.join(" ")).toBe(2);
       const { error } = JSON.parse(r.stdout);
       expect(error.code, args.join(" ")).toBe("USAGE");
-      expect(error.message).toMatch(new RegExp(`^nf ${form} takes no --${flag}\\. It takes --config.*\\. Run nf ${form.split(" ")[0]} --help\\.$`));
-      for (const o of formOptions(form)) expect(error.message).toContain(`--${o.name}`);
+      expect(error.message).toMatch(
+        new RegExp(
+          `^nf ${form} takes no --${flag}\\. It takes --config.*\\. Run nf ${form.split(" ")[0]} --help\\.$`,
+        ),
+      );
+      for (const o of formOptions(form))
+        expect(error.message).toContain(`--${o.name}`);
     }
     // The form's own options still parse: notes accept takes --by.
-    const r = nf("notes", "accept", "zzz", "--by", "adam", "--config", "/nonexistent/nf.yaml");
+    const r = nf(
+      "notes",
+      "accept",
+      "zzz",
+      "--by",
+      "adam",
+      "--config",
+      "/nonexistent/nf.yaml",
+    );
     expect(JSON.parse(r.stdout).error.code).toBe("NO_CONFIG");
   });
 
   it("ends every USAGE message with the help to run", () => {
-    for (const args of [["check"], ["runs", "show"], ["nosuch"], ["guide", "nosuch"], ["sources", "--mode", "observe"]]) {
+    for (const args of [
+      ["check"],
+      ["runs", "show"],
+      ["nosuch"],
+      ["guide", "nosuch"],
+      ["sources", "--mode", "observe"],
+    ]) {
       const r = nf(...args);
       expect(r.status, args.join(" ")).toBe(2);
       const { error } = JSON.parse(r.stdout);

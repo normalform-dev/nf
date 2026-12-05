@@ -10,17 +10,32 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import type { Adapter, Column, DialectCard, ExecuteResult } from "../../spec/adapter.js";
+import type {
+  Adapter,
+  Column,
+  DialectCard,
+  ExecuteResult,
+} from "../../spec/adapter.js";
 import { RestrictedError, UsageError } from "./errors.js";
 import { cutName, lexOptions, listedCall, sameName } from "./guard.js";
 import { leadingKeywords, lex } from "./lexer.js";
 import { writeNfGitignore } from "./nf-dir.js";
 
 /** A column as the catalog stores its names. */
-export interface ColumnRef { schema: string; table: string; column: string }
+export interface ColumnRef {
+  schema: string;
+  table: string;
+  column: string;
+}
 
 /** What makes a statement exposed. Each list is empty when that reason does not apply. */
-export interface Exposure { tables: string[]; views: string[]; relations: string[]; routines: string[]; statements: string[] }
+export interface Exposure {
+  tables: string[];
+  views: string[];
+  relations: string[];
+  routines: string[];
+  statements: string[];
+}
 
 /** The shape of every token: tok_ and 26 characters of lower-case base32. */
 export const TOKEN = /^tok_[a-z2-7]{26}$/;
@@ -30,7 +45,8 @@ const BASE32 = "abcdefghijklmnopqrstuvwxyz234567";
 export function parseRestricted(entry: unknown): ColumnRef | null {
   if (typeof entry !== "string") return null;
   const parts = entry.split(".");
-  if (parts.length !== 3 || parts.some((p) => !p.trim() || p !== p.trim())) return null;
+  if (parts.length !== 3 || parts.some((p) => !p.trim() || p !== p.trim()))
+    return null;
   return { schema: parts[0]!, table: parts[1]!, column: parts[2]! };
 }
 
@@ -57,7 +73,15 @@ function base32(bytes: Buffer): string {
  * text "42" and the integer 42 get different tokens, and equal values get equal tokens on every source.
  */
 export function tokenOf(key: Buffer, value: unknown): string {
-  return "tok_" + base32(createHmac("sha256", key).update(JSON.stringify(value)).digest().subarray(0, 16));
+  return (
+    "tok_" +
+    base32(
+      createHmac("sha256", key)
+        .update(JSON.stringify(value))
+        .digest()
+        .subarray(0, 16),
+    )
+  );
 }
 
 /**
@@ -75,20 +99,37 @@ export function loadTokenKey(file: string): Buffer {
 function readOrCreateKey(file: string): Buffer {
   const read = () => {
     const text = readFileSync(file, "utf8").trim();
-    if (!/^[0-9a-f]{64}$/i.test(text)) throw new UsageError(`the token key ${file} is not 64 hexadecimal digits: restore it, or delete it to start a new key, which changes every token`, "BAD_CONFIG");
+    if (!/^[0-9a-f]{64}$/i.test(text))
+      throw new UsageError(
+        `the token key ${file} is not 64 hexadecimal digits: restore it, or delete it to start a new key, which changes every token`,
+        "BAD_CONFIG",
+      );
     return Buffer.from(text, "hex");
   };
   try {
     return read();
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT") throw e instanceof UsageError ? e : new UsageError(`cannot read the token key ${file}: ${(e as Error).message}`, "BAD_CONFIG");
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT")
+      throw e instanceof UsageError
+        ? e
+        : new UsageError(
+            `cannot read the token key ${file}: ${(e as Error).message}`,
+            "BAD_CONFIG",
+          );
   }
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     // wx: another process that creates the key first wins, and this one reads its key below.
-    writeFileSync(file, randomBytes(32).toString("hex") + "\n", { flag: "wx", mode: 0o600 });
+    writeFileSync(file, randomBytes(32).toString("hex") + "\n", {
+      flag: "wx",
+      mode: 0o600,
+    });
   } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw new UsageError(`cannot create the token key ${file}: ${(e as Error).message}`, "BAD_CONFIG");
+    if ((e as NodeJS.ErrnoException).code !== "EEXIST")
+      throw new UsageError(
+        `cannot create the token key ${file}: ${(e as Error).message}`,
+        "BAD_CONFIG",
+      );
   }
   return read();
 }
@@ -103,13 +144,20 @@ export class Restricted {
     private readonly views: string[],
     private readonly key: Buffer,
   ) {
-    this.restricted = new Set(columns.map((c) => JSON.stringify([c.schema, c.table, c.column])));
+    this.restricted = new Set(
+      columns.map((c) => JSON.stringify([c.schema, c.table, c.column])),
+    );
     this.tables = [...new Set(columns.map((c) => c.table))];
   }
 
   /** Whether a column's origin is a restricted column. */
   isRestricted(origin: Column["origin"]): boolean {
-    return !!origin && this.restricted.has(JSON.stringify([origin.schema, origin.table, origin.column]));
+    return (
+      !!origin &&
+      this.restricted.has(
+        JSON.stringify([origin.schema, origin.table, origin.column]),
+      )
+    );
   }
 
   /**
@@ -122,19 +170,44 @@ export class Restricted {
   exposure(text: string): Exposure | null {
     const tokens = lex(text, lexOptions(this.card));
     const words = new Set<string>();
-    for (const t of tokens) if (t.kind === "word") words.add(cutName(this.card, t.text).toLowerCase());
-    const named = (list: string[]) => list.filter((n) => words.has(n.toLowerCase()));
-    const relations = (this.card.exposing?.relations ?? []).filter((r) => tokens.some((t) => t.kind === "word" && sameName(this.card, t, r)));
-    const routine = listedCall(this.card, tokens, this.card.exposing?.routines ?? []);
+    for (const t of tokens)
+      if (t.kind === "word")
+        words.add(cutName(this.card, t.text).toLowerCase());
+    const named = (list: string[]) =>
+      list.filter((n) => words.has(n.toLowerCase()));
+    const relations = (this.card.exposing?.relations ?? []).filter((r) =>
+      tokens.some((t) => t.kind === "word" && sameName(this.card, t, r)),
+    );
+    const routine = listedCall(
+      this.card,
+      tokens,
+      this.card.exposing?.routines ?? [],
+    );
     // A listed statement counts wherever its keywords stand together among a statement's leading keywords,
     // so that EXPLAIN ANALYZE EXECUTE counts as EXECUTE does.
     const leads = leadingKeywords(tokens);
-    const statements = (this.card.exposing?.statements ?? []).filter((entry) => {
-      const w = entry.trim().toUpperCase().split(/\s+/);
-      return leads.some((lead) => lead.some((_, i) => w.every((x, j) => lead[i + j] === x)));
-    });
-    const e: Exposure = { tables: named(this.tables), views: named(this.views), relations, routines: routine ? [routine] : [], statements };
-    return e.tables.length || e.views.length || e.relations.length || e.routines.length || e.statements.length ? e : null;
+    const statements = (this.card.exposing?.statements ?? []).filter(
+      (entry) => {
+        const w = entry.trim().toUpperCase().split(/\s+/);
+        return leads.some((lead) =>
+          lead.some((_, i) => w.every((x, j) => lead[i + j] === x)),
+        );
+      },
+    );
+    const e: Exposure = {
+      tables: named(this.tables),
+      views: named(this.views),
+      relations,
+      routines: routine ? [routine] : [],
+      statements,
+    };
+    return e.tables.length ||
+      e.views.length ||
+      e.relations.length ||
+      e.routines.length ||
+      e.statements.length
+      ? e
+      : null;
   }
 
   /**
@@ -143,7 +216,8 @@ export class Restricted {
    */
   token(value: unknown, journaled = false): unknown {
     if (value === null || value === undefined) return null;
-    if (journaled && typeof value === "string" && TOKEN.test(value)) return value;
+    if (journaled && typeof value === "string" && TOKEN.test(value))
+      return value;
     return tokenOf(this.key, value);
   }
 
@@ -152,7 +226,11 @@ export class Restricted {
    * result with RESTRICTED. A column whose origin is restricted holds tokens, and its type becomes text.
    * `journaled` is true for a result read back from a journal, whose values may already be tokens.
    */
-  result<T extends Pick<ExecuteResult, "rows" | "columns">>(text: string, res: T, journaled = false): T {
+  result<T extends Pick<ExecuteResult, "rows" | "columns">>(
+    text: string,
+    res: T,
+    journaled = false,
+  ): T {
     const exposed = this.exposure(text);
     if (exposed) {
       const bare = res.columns.filter((c) => !c.origin).map((c) => c.name);
@@ -162,17 +240,32 @@ export class Restricted {
             "Select the restricted column itself to get tokens, or load the table into the workspace to count, group or join on them",
         );
     }
-    const hidden = res.columns.filter((c) => this.isRestricted(c.origin)).map((c) => c.name);
+    const hidden = res.columns
+      .filter((c) => this.isRestricted(c.origin))
+      .map((c) => c.name);
     if (!hidden.length) return res;
     return {
       ...res,
-      columns: res.columns.map((c) => (hidden.includes(c.name) ? { name: c.name, type: "text", nativeType: c.nativeType, ...(c.origin ? { origin: c.origin } : {}) } : c)),
+      columns: res.columns.map((c) =>
+        hidden.includes(c.name)
+          ? {
+              name: c.name,
+              type: "text",
+              nativeType: c.nativeType,
+              ...(c.origin ? { origin: c.origin } : {}),
+            }
+          : c,
+      ),
       rows: res.rows.map((row) => this.tokenizeRow(row, hidden, journaled)),
     };
   }
 
   /** A row with the named columns' values replaced by their tokens. */
-  tokenizeRow(row: Record<string, unknown>, names: string[], journaled = false): Record<string, unknown> {
+  tokenizeRow(
+    row: Record<string, unknown>,
+    names: string[],
+    journaled = false,
+  ): Record<string, unknown> {
     const out = { ...row };
     for (const n of names) if (n in out) out[n] = this.token(out[n], journaled);
     return out;
@@ -188,16 +281,34 @@ export class Restricted {
    * an exposed statement is withheld too, because the write may have copied a restricted value into another
    * column, where no origin marks it.
    */
-  samples(text: string, before: Pick<ExecuteResult, "rows" | "columns">, after: Pick<ExecuteResult, "rows" | "columns">) {
-    const one = (s: Pick<ExecuteResult, "rows" | "columns">, exposed: boolean) => {
+  samples(
+    text: string,
+    before: Pick<ExecuteResult, "rows" | "columns">,
+    after: Pick<ExecuteResult, "rows" | "columns">,
+  ) {
+    const one = (
+      s: Pick<ExecuteResult, "rows" | "columns">,
+      exposed: boolean,
+    ) => {
       if (!s.rows.length) return { rows: s.rows, withheld: false };
-      if (exposed || s.columns.some((c) => !c.origin)) return { rows: [], withheld: true };
-      const hidden = s.columns.filter((c) => this.isRestricted(c.origin)).map((c) => c.name);
-      return { rows: s.rows.map((r) => this.tokenizeRow(r, hidden)), withheld: false };
+      if (exposed || s.columns.some((c) => !c.origin))
+        return { rows: [], withheld: true };
+      const hidden = s.columns
+        .filter((c) => this.isRestricted(c.origin))
+        .map((c) => c.name);
+      return {
+        rows: s.rows.map((r) => this.tokenizeRow(r, hidden)),
+        withheld: false,
+      };
     };
     const b = one(before, false);
     const a = one(after, !!this.exposure(text));
-    return { before: b.rows, after: a.rows, withheldBefore: b.withheld, withheldAfter: a.withheld };
+    return {
+      before: b.rows,
+      after: a.rows,
+      withheldBefore: b.withheld,
+      withheldAfter: a.withheld,
+    };
   }
 
   /**
@@ -207,7 +318,9 @@ export class Restricted {
    * row confirm a guessed restricted value offline.
    */
   digest(x: unknown): string {
-    return createHmac("sha256", this.key).update(JSON.stringify(x)).digest("hex");
+    return createHmac("sha256", this.key)
+      .update(JSON.stringify(x))
+      .digest("hex");
   }
 
   /** The message that replaces an engine's own message on an exposed statement, which may quote a value. */
@@ -221,8 +334,12 @@ function describeExposure(e: Exposure): string {
     ...e.tables.map((t) => `names ${t}, which holds a restricted column`),
     ...e.views.map((v) => `names the view ${v}`),
     ...e.relations.map((r) => `names ${r}, which shows stored values`),
-    ...e.routines.map((r) => `calls ${r}, which runs SQL text or reads a whole row`),
-    ...e.statements.map((s) => `is ${s}, which runs SQL that its text does not show`),
+    ...e.routines.map(
+      (r) => `calls ${r}, which runs SQL text or reads a whole row`,
+    ),
+    ...e.statements.map(
+      (s) => `is ${s}, which runs SQL that its text does not show`,
+    ),
   ];
   return why.join(" and ");
 }
@@ -233,25 +350,51 @@ function describeExposure(e: Exposure): string {
  * create the token key. Each failure is BAD_CONFIG, so that a column that is misspelled, and so protects
  * nothing, stops the run before the script starts.
  */
-export async function restrictSource(source: string, adapter: Adapter, entries: unknown[], keyFile: string | undefined): Promise<Restricted> {
-  const bad = (m: string) => new UsageError(`source ${source}: ${m}`, "BAD_CONFIG");
+export async function restrictSource(
+  source: string,
+  adapter: Adapter,
+  entries: unknown[],
+  keyFile: string | undefined,
+): Promise<Restricted> {
+  const bad = (m: string) =>
+    new UsageError(`source ${source}: ${m}`, "BAD_CONFIG");
   if (!adapter.card.features.columnOrigin)
-    throw bad(`restricted columns need an adapter that reports each result column's origin, and the ${adapter.card.engine} adapter's card does not state features.columnOrigin`);
+    throw bad(
+      `restricted columns need an adapter that reports each result column's origin, and the ${adapter.card.engine} adapter's card does not state features.columnOrigin`,
+    );
   const columns: ColumnRef[] = [];
   for (const e of entries) {
     const c = parseRestricted(e);
-    if (!c) throw bad(`restricted entry ${JSON.stringify(e)} is not schema.table.column`);
+    if (!c)
+      throw bad(
+        `restricted entry ${JSON.stringify(e)} is not schema.table.column`,
+      );
     columns.push(c);
   }
   for (const table of new Set(columns.map((c) => `${c.schema}.${c.table}`))) {
-    const have = new Set((await adapter.catalog.columns(table)).map((c) => c.name));
+    const have = new Set(
+      (await adapter.catalog.columns(table)).map((c) => c.name),
+    );
     for (const c of columns.filter((x) => `${x.schema}.${x.table}` === table))
-      if (!have.has(c.column)) throw bad(`restricted column ${c.schema}.${c.table}.${c.column} is not in the catalog; write each part as the catalog stores it`);
+      if (!have.has(c.column))
+        throw bad(
+          `restricted column ${c.schema}.${c.table}.${c.column} is not in the catalog; write each part as the catalog stores it`,
+        );
   }
   const views: string[] = [];
-  for (const s of await adapter.catalog.schemas()) for (const t of await adapter.catalog.tables(s.schema)) if (t.kind === "view") views.push(t.name);
-  if (!keyFile) throw bad("restricted columns need a token key file, which nf keeps in .nf/token.key beside nf.yaml");
-  return new Restricted(adapter.card, columns, [...new Set(views)], loadTokenKey(keyFile));
+  for (const s of await adapter.catalog.schemas())
+    for (const t of await adapter.catalog.tables(s.schema))
+      if (t.kind === "view") views.push(t.name);
+  if (!keyFile)
+    throw bad(
+      "restricted columns need a token key file, which nf keeps in .nf/token.key beside nf.yaml",
+    );
+  return new Restricted(
+    adapter.card,
+    columns,
+    [...new Set(views)],
+    loadTokenKey(keyFile),
+  );
 }
 
 /**
@@ -259,6 +402,13 @@ export async function restrictSource(source: string, adapter: Adapter, entries: 
  * journal, the evidence, the sandbox and the workspace. A source with no restricted columns passes its
  * result through unchanged. Throws RESTRICTED as Restricted.result does.
  */
-export function restrictResult<T extends Pick<ExecuteResult, "rows" | "columns">>(restricted: Restricted | undefined, text: string, res: T, journaled = false): T {
+export function restrictResult<
+  T extends Pick<ExecuteResult, "rows" | "columns">,
+>(
+  restricted: Restricted | undefined,
+  text: string,
+  res: T,
+  journaled = false,
+): T {
   return restricted ? restricted.result(text, res, journaled) : res;
 }

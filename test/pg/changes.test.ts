@@ -14,30 +14,49 @@ import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;
-const adminUrl = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
-const shop = resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop");
-const validate = new Ajv2020({ strict: false }).compile(JSON.parse(readFileSync(join(root, "spec", "envelope.schema.json"), "utf8")));
+const adminUrl =
+  process.env.NF_ADMIN_URL ??
+  `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
+const shop = resolveSource(
+  loadConfig(join(root, "examples", "nf.yaml")),
+  "shop",
+);
+const validate = new Ajv2020({ strict: false }).compile(
+  JSON.parse(readFileSync(join(root, "spec", "envelope.schema.json"), "utf8")),
+);
 const admin = new pg.Client({ connectionString: adminUrl });
 const META = `export const meta = { name: "pg-changes", description: "change tokens against a real server" };\n`;
 
 async function go(text: string, extra: Partial<RunOptions> = {}) {
-  const out = await run({ script: META + text, sources: { shop: { connect: () => connectPostgres(shop) } }, runsDir: null, progress: () => {}, ...extra });
+  const out = await run({
+    script: META + text,
+    sources: { shop: { connect: () => connectPostgres(shop) } },
+    runsDir: null,
+    progress: () => {},
+    ...extra,
+  });
   expect(validate(out.envelope), JSON.stringify(validate.errors)).toBe(true);
   return out;
 }
 
-const statusOf = async (id: number) => (await admin.query("SELECT status FROM orders WHERE id = $1", [id])).rows[0].status as string;
+const statusOf = async (id: number) =>
+  (await admin.query("SELECT status FROM orders WHERE id = $1", [id])).rows[0]
+    .status as string;
 /** Run `fn` with the row's status as it is now, and put that status back afterwards. */
 async function keeping(id: number, fn: (original: string) => Promise<void>) {
   const original = await statusOf(id);
   try {
     await fn(original);
   } finally {
-    await admin.query("UPDATE orders SET status = $1 WHERE id = $2", [original, id]);
+    await admin.query("UPDATE orders SET status = $1 WHERE id = $2", [
+      original,
+      id,
+    ]);
   }
 }
 /** A status other than the ones given. */
-const other = (...not: string[]) => ["open", "shipped", "returned"].find((s) => !not.includes(s))!;
+const other = (...not: string[]) =>
+  ["open", "shipped", "returned"].find((s) => !not.includes(s))!;
 
 beforeAll(async () => {
   await admin.connect();
@@ -49,7 +68,10 @@ afterAll(async () => {
 describe("change tokens", () => {
   it("refuses a statement that has its own RETURNING clause, and changes nothing", async () => {
     await keeping(19991, async (original) => {
-      const { exit, envelope } = await go(`export default async () => propose(sql\`UPDATE orders SET status = \${${JSON.stringify(other(original))}} WHERE id = \${19991} RETURNING id\`)`, { mode: "propose" });
+      const { exit, envelope } = await go(
+        `export default async () => propose(sql\`UPDATE orders SET status = \${${JSON.stringify(other(original))}} WHERE id = \${19991} RETURNING id\`)`,
+        { mode: "propose" },
+      );
       expect(exit).toBe(EXIT.refused);
       expect(envelope.error?.code).toBe("REFUSED");
       expect(envelope.error?.message).toMatch(/RETURNING/);
@@ -63,14 +85,22 @@ describe("change tokens", () => {
       const target = other(original);
       const meddled = other(original, target);
       const update = `sql\`UPDATE orders SET status = \${${JSON.stringify(target)}} WHERE id = \${19992}\``;
-      const first = await go(`export default async () => (await propose(${update})).token`, { mode: "propose" });
+      const first = await go(
+        `export default async () => (await propose(${update})).token`,
+        { mode: "propose" },
+      );
       expect(first.exit).toBe(EXIT.ok);
       expect(first.envelope.sources[0]!.writer).toEqual({ user: "nf_writer" });
       const token = first.envelope.result as string;
       // The run proposes, waits on the database, then applies. Another session changes the row while it waits.
-      const running = go(`export default async () => { const c = await propose(${update}); await sql\`SELECT pg_sleep(1.5)\`; return apply(c); }`, { mode: "apply", approve: [token] });
+      const running = go(
+        `export default async () => { const c = await propose(${update}); await sql\`SELECT pg_sleep(1.5)\`; return apply(c); }`,
+        { mode: "apply", approve: [token] },
+      );
       await new Promise((r) => setTimeout(r, 700));
-      await admin.query("UPDATE orders SET status = $1 WHERE id = 19992", [meddled]);
+      await admin.query("UPDATE orders SET status = $1 WHERE id = 19992", [
+        meddled,
+      ]);
       const { exit, envelope } = await running;
       expect(exit).toBe(EXIT.approval);
       expect(envelope.error?.code).toBe("CHANGE_DRIFTED");
@@ -99,14 +129,20 @@ describe("change tokens", () => {
 
 describe("budgets under parallel calls", () => {
   it("does not read more rows than the row budget", async () => {
-    const { exit, envelope } = await go("export default async () => parallel([1, 2, 3].map(() => () => sql`SELECT id FROM orders ORDER BY id LIMIT 8`))", { budget: { rows: 10 } });
+    const { exit, envelope } = await go(
+      "export default async () => parallel([1, 2, 3].map(() => () => sql`SELECT id FROM orders ORDER BY id LIMIT 8`))",
+      { budget: { rows: 10 } },
+    );
     expect(exit).toBe(EXIT.budget);
     expect(envelope.error?.code).toBe("BUDGET_EXCEEDED");
     expect(envelope.budget.rows.spent).toBeLessThanOrEqual(10);
   });
 
   it("does not send more statements than the statement budget while estimates are pending", async () => {
-    const { exit, envelope } = await go("export default async () => parallel([1, 2, 3, 4, 5].map((n) => () => sql`SELECT id FROM orders WHERE id = ${n}`))", { budget: { statements: 2, estimatedRows: 1_000_000 } });
+    const { exit, envelope } = await go(
+      "export default async () => parallel([1, 2, 3, 4, 5].map((n) => () => sql`SELECT id FROM orders WHERE id = ${n}`))",
+      { budget: { statements: 2, estimatedRows: 1_000_000 } },
+    );
     expect(exit).toBe(EXIT.budget);
     expect(envelope.error?.code).toBe("BUDGET_EXCEEDED");
     expect(envelope.budget.statements.spent).toBeLessThanOrEqual(2);

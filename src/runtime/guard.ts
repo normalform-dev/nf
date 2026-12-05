@@ -4,7 +4,9 @@
 import type { DialectCard } from "../../spec/adapter.js";
 import { leadingKeywords, lex, routineCalls, type Token } from "./lexer.js";
 
-export type Refusal = { kind: "routine"; entry: string } | { kind: "statement"; entry: string };
+export type Refusal =
+  | { kind: "routine"; entry: string }
+  | { kind: "statement"; entry: string };
 
 /**
  * The first entry of the card's guard lists that the statement uses, or null.
@@ -22,9 +24,14 @@ export function guardRefusal(card: DialectCard, text: string): Refusal | null {
   const routine = listedCall(card, tokens, sideEffectRoutines);
   if (routine) return { kind: "routine", entry: routine };
   if (sessionStatements.length) {
-    const entries = sessionStatements.map((e) => ({ entry: e, words: e.trim().toUpperCase().split(/\s+/) }));
+    const entries = sessionStatements.map((e) => ({
+      entry: e,
+      words: e.trim().toUpperCase().split(/\s+/),
+    }));
     for (const lead of leadingKeywords(tokens)) {
-      for (const { entry, words } of entries) if (words.length <= lead.length && words.every((w, i) => lead[i] === w)) return { kind: "statement", entry };
+      for (const { entry, words } of entries)
+        if (words.length <= lead.length && words.every((w, i) => lead[i] === w))
+          return { kind: "statement", entry };
     }
   }
   return null;
@@ -49,17 +56,33 @@ export function cutName(card: DialectCard, name: string): string {
 }
 
 /** How the lexer reads a statement on this card's engine. */
-export const lexOptions = (card: DialectCard) => ({ quote: card.identifiers.quote, dollarQuotes: card.parameters.style === "numbered" });
+export const lexOptions = (card: DialectCard) => ({
+  quote: card.identifiers.quote,
+  dollarQuotes: card.parameters.style === "numbered",
+});
 
 /** Whether a name as a statement writes it is the list entry, with both folded as the engine folds names (see guardRefusal). */
-export function sameName(card: DialectCard, part: { text: string; quoted: boolean }, entry: string): boolean {
+export function sameName(
+  card: DialectCard,
+  part: { text: string; quoted: boolean },
+  entry: string,
+): boolean {
   const fold = card.identifiers.unquotedFold;
-  const foldEntry = (s: string) => (fold === "upper" ? s.toUpperCase() : fold === "lower" ? s.toLowerCase() : s);
-  return part.quoted ? part.text === foldEntry(entry) : fold === "none" ? part.text.toLowerCase() === entry.toLowerCase() : foldEntry(part.text) === foldEntry(entry);
+  const foldEntry = (s: string) =>
+    fold === "upper" ? s.toUpperCase() : fold === "lower" ? s.toLowerCase() : s;
+  return part.quoted
+    ? part.text === foldEntry(entry)
+    : fold === "none"
+      ? part.text.toLowerCase() === entry.toLowerCase()
+      : foldEntry(part.text) === foldEntry(entry);
 }
 
 /** The first entry of a list of routines, written as guard.sideEffectRoutines is, that the statement's tokens call, or null. */
-export function listedCall(card: DialectCard, tokens: Token[], list: string[]): string | null {
+export function listedCall(
+  card: DialectCard,
+  tokens: Token[],
+  list: string[],
+): string | null {
   if (!list.length) return null;
   const entries = list.map((e) => ({ entry: e, parts: e.split(".") }));
   for (const call of routineCalls(tokens)) {

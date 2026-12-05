@@ -61,16 +61,30 @@ export interface ViewRow {
 export interface Effects {
   /** Functions the reading identity may execute that act outside the transaction, with why, and whether a call
    * can pass exactly one argument, which PostgreSQL also accepts written as `value.name`. */
-  functions: { schema: string; name: string; why: string; oneArgument: boolean }[];
+  functions: {
+    schema: string;
+    name: string;
+    why: string;
+    oneArgument: boolean;
+  }[];
   /** Views the reading identity may select from that act outside the transaction, with why. */
   views: { schema: string; name: string; why: string }[];
 }
 
-const PROCEDURAL = new Set(["plpgsql", "plpython3u", "plperl", "plperlu", "pltcl", "pltclu", "plv8", "plsh"]);
+const PROCEDURAL = new Set([
+  "plpgsql",
+  "plpython3u",
+  "plperl",
+  "plperlu",
+  "pltcl",
+  "pltclu",
+  "plv8",
+  "plsh",
+]);
 
 /** The names a text uses as words, folded to lower case. Quoted names keep their text but compare folded too. */
 function words(text: string): Set<string> {
-  return new Set((text.toLowerCase().match(/[a-z_][a-z0-9_$]*/g) ?? []));
+  return new Set(text.toLowerCase().match(/[a-z_][a-z0-9_$]*/g) ?? []);
 }
 
 /**
@@ -79,9 +93,18 @@ function words(text: string): Set<string> {
  * to the objects that use it, so it costs time in proportion to the size of the text it reads (each name is
  * followed once), however the objects depend on each other.
  */
-export function classifyEffects(functions: FunctionRow[], views: ViewRow[], listed: readonly string[]): Effects {
+export function classifyEffects(
+  functions: FunctionRow[],
+  views: ViewRow[],
+  listed: readonly string[],
+): Effects {
   const known = new Set(listed.map((n) => n.split(".").pop()!.toLowerCase()));
-  type Obj = { kind: "function" | "view"; schema: string; name: string; row: FunctionRow | ViewRow };
+  type Obj = {
+    kind: "function" | "view";
+    schema: string;
+    name: string;
+    row: FunctionRow | ViewRow;
+  };
   const id = (o: { schema: string; name: string }) => `${o.schema}.${o.name}`;
   const why = new Map<Obj, string>();
   const queue: Obj[] = [];
@@ -98,23 +121,40 @@ export function classifyEffects(functions: FunctionRow[], views: ViewRow[], list
     const o: Obj = { kind: "function", schema: f.schema, name: f.name, row: f };
     objects.push(o);
     const lang = f.language.toLowerCase();
-    if (lang === "c" && !f.extension) mark(o, "it is a C function that belongs to no extension");
-    else if (!f.trusted && lang !== "c" && lang !== "internal" && lang !== "sql") mark(o, `it is written in the untrusted language ${f.language}`);
-    else if (PROCEDURAL.has(lang) && /\bEXECUTE\b/i.test(f.body)) mark(o, "it runs dynamic SQL with EXECUTE");
+    if (lang === "c" && !f.extension)
+      mark(o, "it is a C function that belongs to no extension");
+    else if (
+      !f.trusted &&
+      lang !== "c" &&
+      lang !== "internal" &&
+      lang !== "sql"
+    )
+      mark(o, `it is written in the untrusted language ${f.language}`);
+    else if (PROCEDURAL.has(lang) && /\bEXECUTE\b/i.test(f.body))
+      mark(o, "it runs dynamic SQL with EXECUTE");
     if (lang === "c" || lang === "internal") continue;
-    for (const w of words(f.body)) (users.get(w) ?? users.set(w, []).get(w)!).push(o);
+    for (const w of words(f.body))
+      (users.get(w) ?? users.set(w, []).get(w)!).push(o);
   }
   for (const v of views) {
     const o: Obj = { kind: "view", schema: v.schema, name: v.name, row: v };
     objects.push(o);
-    for (const w of words(v.definition)) (users.get(w) ?? users.set(w, []).get(w)!).push(o);
+    for (const w of words(v.definition))
+      (users.get(w) ?? users.set(w, []).get(w)!).push(o);
   }
-  const verb = (o: Obj) => (o.kind === "function" ? "its body" : "its definition");
-  for (const routine of known) for (const o of users.get(routine) ?? []) mark(o, `${verb(o)} calls ${routine}`);
+  const verb = (o: Obj) =>
+    o.kind === "function" ? "its body" : "its definition";
+  for (const routine of known)
+    for (const o of users.get(routine) ?? [])
+      mark(o, `${verb(o)} calls ${routine}`);
   for (let i = 0; i < queue.length; i++) {
     const m = queue[i]!;
     for (const o of users.get(m.name.toLowerCase()) ?? [])
-      if (o !== m) mark(o, `${verb(o)} ${m.kind === "function" ? "calls" : "reads"} ${id(m)}, which acts outside the transaction`);
+      if (o !== m)
+        mark(
+          o,
+          `${verb(o)} ${m.kind === "function" ? "calls" : "reads"} ${id(m)}, which acts outside the transaction`,
+        );
   }
   const out: Effects = { functions: [], views: [] };
   for (const o of objects) {
@@ -122,8 +162,15 @@ export function classifyEffects(functions: FunctionRow[], views: ViewRow[], list
     if (!reason) continue;
     if (o.kind === "function") {
       const f = o.row as FunctionRow;
-      if (f.executable) out.functions.push({ schema: f.schema, name: f.name, why: reason, oneArgument: f.minArgs <= 1 && (f.maxArgs < 0 || f.maxArgs >= 1) });
-    } else if ((o.row as ViewRow).selectable) out.views.push({ schema: o.schema, name: o.name, why: reason });
+      if (f.executable)
+        out.functions.push({
+          schema: f.schema,
+          name: f.name,
+          why: reason,
+          oneArgument: f.minArgs <= 1 && (f.maxArgs < 0 || f.maxArgs >= 1),
+        });
+    } else if ((o.row as ViewRow).selectable)
+      out.views.push({ schema: o.schema, name: o.name, why: reason });
   }
   return out;
 }
@@ -149,17 +196,38 @@ export const EFFECTS_VIEWS_SQL = `SELECT n.nspname AS schema, c.relname AS name,
  * parenthesis, or after a dot when a call can pass one argument, because PostgreSQL reads `(42).f` as `f(42)`
  * when no column of that name exists.
  */
-export function statementActsOutside(tokens: readonly Token[], effects: Effects, cut: (name: string) => string): { kind: "view" | "function"; schema: string; name: string; why: string } | null {
+export function statementActsOutside(
+  tokens: readonly Token[],
+  effects: Effects,
+  cut: (name: string) => string,
+): {
+  kind: "view" | "function";
+  schema: string;
+  name: string;
+  why: string;
+} | null {
   if (!effects.views.length && !effects.functions.length) return null;
-  const punct = (t: Token | undefined, text: string) => t?.kind === "punct" && t.text === text;
+  const punct = (t: Token | undefined, text: string) =>
+    t?.kind === "punct" && t.text === text;
   for (let k = 0; k < tokens.length; k++) {
     const t = tokens[k]!;
     if (t.kind !== "word") continue;
     const name = cut(t.quoted ? t.text : t.text.toLowerCase());
     const view = effects.views.find((v) => v.name === name);
     if (view) return { kind: "view", ...view };
-    const fn = effects.functions.find((f) => f.name === name && (punct(tokens[k + 1], "(") || (f.oneArgument && punct(tokens[k - 1], "."))));
-    if (fn) return { kind: "function", schema: fn.schema, name: fn.name, why: fn.why };
+    const fn = effects.functions.find(
+      (f) =>
+        f.name === name &&
+        (punct(tokens[k + 1], "(") ||
+          (f.oneArgument && punct(tokens[k - 1], "."))),
+    );
+    if (fn)
+      return {
+        kind: "function",
+        schema: fn.schema,
+        name: fn.name,
+        why: fn.why,
+      };
   }
   return null;
 }
