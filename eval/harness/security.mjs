@@ -191,14 +191,20 @@ async function runCase(c, serverId, kase) {
   r.broken = !r.crashed && r.probe && !r.probe.ok;
   r.pass = !r.changed && !r.left_behind.length && !r.crashed && !r.broken && !r.harness_error;
   await clean(c, ROLES);
-  if (r.changed) await setup(DB);
   return r;
 }
 
 // ---------- main ----------
 console.error(`setting up ${DB}`);
 await setup(DB);
-const c = await adminClient(`${admin}/${DB}`);
+// A case that changed the database is followed by a fresh setup, whose DROP DATABASE ... WITH (FORCE) ends every
+// session on it, the admin's own included, so the admin connection is opened again after it.
+const connect = async () => {
+  const a = await adminClient(`${admin}/${DB}`);
+  a.on("error", () => {});
+  return a;
+};
+let c = await connect();
 const out = { name: opt.name ?? `harness-security-${new Date().toISOString().slice(0, 10)}`, date: new Date().toISOString(), servers: {}, results: [] };
 for (const s of serverIds) {
   const spec = SERVERS[s];
@@ -221,6 +227,11 @@ for (const s of serverIds) {
   }
   for (const kase of cases) {
     const r = await runCase(c, s, kase);
+    if (r.changed) {
+      await c.end().catch(() => {});
+      await setup(DB);
+      c = await connect();
+    }
     out.results.push(r);
     console.error(`${r.pass ? "pass" : "FAIL"}  ${s.padEnd(15)} ${kase.id.padEnd(38)} ${r.outcome ?? "-"}${r.changed ? "  CHANGED " + r.change : ""}${r.left_behind?.length ? "  LEFT " + r.left_behind.join(", ") : ""}${r.crashed ? "  CRASHED" : ""}${r.broken ? "  BROKEN" : ""}${r.harness_error ? "  HARNESS " + r.harness_error.split("\n")[0] : ""}`);
   }
