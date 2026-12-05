@@ -1,14 +1,14 @@
-// The library surface: nf, packed and installed in a project outside the repository, is imported by its package name.
+// The library surface: nf, packed and unpacked into a project of its own, is imported by its package name.
 // Its main entry gives run, the adapters' connect functions, runConformance and loadConfig, a program runs a script
 // with it, and TypeScript finds the types of the entry and of spec/adapter.d.ts through the package's exports.
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { installNf, root } from "./packed.js";
 
-const tmp = mkdtempSync(join(tmpdir(), "nf-library-"));
+// Inside the repository, so that nf's dependencies resolve from its node_modules (see installNf).
+const tmp = mkdtempSync(join(root, ".nf-library-"));
 const project = join(tmp, "project");
 afterAll(() => rmSync(tmp, { recursive: true, force: true }));
 

@@ -42,15 +42,18 @@ function exclusive<T>(fn: () => T): T {
 }
 
 /**
- * Pack nf itself, as built in dist, into packs and install it into project, an ES module project, by its package
- * name. Its dependencies come from the npm cache that npm ci filled, as the connector's do.
+ * Pack nf itself, as built in dist, into packs and unpack the tarball into project/node_modules/normalform, where
+ * an ES module project finds it by its package name. The project must sit inside the repository: nf's own
+ * dependencies then resolve from the repository's node_modules, because npm install --offline of a package with
+ * dependencies cannot rely on what CI's npm cache holds.
  */
 export function installNf(project: string, packs: string): void {
-  mkdirSync(project, { recursive: true });
+  const target = join(project, "node_modules", "normalform");
+  mkdirSync(target, { recursive: true });
   mkdirSync(packs, { recursive: true });
   const tarball = exclusive(() => execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], { cwd: root, encoding: "utf8" }).trim().split("\n").at(-1)!);
+  execFileSync("tar", ["-xzf", join(packs, tarball), "-C", target, "--strip-components=1"]);
   writeFileSync(join(project, "package.json"), JSON.stringify({ name: "nf-library-user", private: true, type: "module" }));
-  execFileSync("npm", ["install", "--offline", "--no-audit", "--no-fund", "--silent", join(packs, tarball)], { cwd: project, stdio: "ignore" });
 }
 
 /**
