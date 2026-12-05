@@ -1,0 +1,6 @@
+{
+  "cause": "A subquery per customer makes the statement outlast the run's time budget of 1 second.",
+  "budget": {
+    "seconds": 1
+  }
+}

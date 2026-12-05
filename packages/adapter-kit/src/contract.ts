@@ -7,7 +7,8 @@
 // Contract version 1.1. An adapter names the version it implements in its card's `contract`. The
 // runtime refuses an adapter whose major version it does not support, and accepts any minor version
 // of a major it supports, because a minor version only adds optional members. Version 1.1 added
-// Column.origin, features.columnOrigin and the card's `exposing` lists, which restricted columns need.
+// Column.origin, features.columnOrigin, identifiers.maxBytes and the card's `exposing` lists, which restricted
+// columns need.
 //
 // Engine-specific calls live under the engine's namespace, such as "ibmi/visualExplain". An adapter
 // lists the ones it offers in `card.extensions` and implements them in `extensions`. They are always
@@ -59,7 +60,17 @@ export interface DialectCard {
    */
   level: 1 | 2 | 3;
   parameters: { style: "question" | "numbered" };
-  identifiers: { quote: '"' | "`" | "["; unquotedFold: "lower" | "upper" | "none" };
+  identifiers: {
+    quote: '"' | "`" | "[";
+    unquotedFold: "lower" | "upper" | "none";
+    /**
+     * Contract 1.1. The most bytes an identifier keeps, when the engine silently cuts a longer one to that many
+     * bytes of UTF-8 at a character boundary, as PostgreSQL cuts each name to max_identifier_length (63). The
+     * runtime cuts the names in a statement the same way before it compares them with restricted tables and
+     * views. Absent when the engine keeps or refuses a longer name.
+     */
+    maxBytes?: number;
+  };
   limit: "limit" | "fetch-first" | "top";
   /** Where the engine keeps its own catalog. */
   catalog: string;

@@ -3,7 +3,7 @@
 //   NF_PGHOST, NF_PGPORT    default 127.0.0.1:54329
 //   NF_ADMIN_URL            the admin connection the seed uses
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -243,6 +243,8 @@ describe("nf types", () => {
     execFileSync(process.execPath, [cli, "types", "--config", join(root, "examples", "nf.yaml"), "--out", join(dir, ".nf", "types"), "--scripts", join(dir, "scripts")], { cwd: dir });
     const tsc = join(root, "node_modules", "typescript", "bin", "tsc");
     execFileSync(process.execPath, [tsc, "-p", join(dir, ".nf", "types", "tsconfig.json")]);
+    // This .nf is not the one beside nf.yaml, so nf writes no .gitignore into it.
+    expect(existsSync(join(dir, ".nf", ".gitignore"))).toBe(false);
     writeFileSync(join(dir, "scripts", "bad.ts"), META + "export default async () => { const r = await sql<OrdersRow>`SELECT * FROM orders`; return r[0]?.order_dat; }\n");
     let out = "";
     try {
@@ -251,5 +253,43 @@ describe("nf types", () => {
       out = String((e as { stdout?: string }).stdout);
     }
     expect(out).toMatch(/bad\.ts.*order_dat/);
+  }, 60_000);
+
+  it("(k) writes .nf/types beside nf.yaml from a subfolder, with a tsconfig that checks the scripts/ beside it", () => {
+    // A repository whose nf.yaml is at its root, found by walking up from src/deep/ (docs/design/config.md).
+    const dir = join(tmp, "repo-k");
+    const deep = join(dir, "src", "deep");
+    mkdirSync(join(dir, ".git"), { recursive: true });
+    mkdirSync(deep, { recursive: true });
+    mkdirSync(join(dir, "scripts"));
+    writeFileSync(join(dir, "nf.yaml"), readFileSync(join(root, "examples", "nf.yaml"), "utf8"));
+    writeFileSync(join(dir, "scripts", "bad.ts"), META + "export default async () => { const r = await sql<OrdersRow>`SELECT * FROM orders`; return r[0]?.order_dat; }\n");
+    const env: Record<string, string | undefined> = { ...process.env, HOME: join(tmp, "home-k") };
+    delete env.NF_CONFIG;
+    const cli = join(root, "dist", "src", "cli", "main.js");
+    const types = join(realpathSync(dir), ".nf", "types");
+    const doc = JSON.parse(execFileSync(process.execPath, [cli, "types"], { cwd: deep, encoding: "utf8", env })) as { ok: boolean; wrote: string[] };
+    expect(doc).toEqual({ ok: true, wrote: ["script.d.ts", "tables.d.ts", "tsconfig.json"].map((f) => join(types, f)) });
+    expect(readdirSync(deep)).toEqual([]);
+    expect(JSON.parse(readFileSync(join(types, "tsconfig.json"), "utf8")).include).toContain("../../scripts/**/*.ts");
+    expect(readFileSync(join(dir, ".nf", ".gitignore"), "utf8")).toBe("# Created by nf automatically.\n*\n");
+    let out = "";
+    try {
+      execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", join(types, "tsconfig.json")], { encoding: "utf8" });
+    } catch (e) {
+      out = String((e as { stdout?: string }).stdout);
+    }
+    expect(out).toMatch(/bad\.ts.*order_dat/);
+    // An --out that names the same .nf through a symbolic link still gets the .gitignore.
+    rmSync(join(dir, ".nf", ".gitignore"));
+    const link = join(tmp, "repo-k-link");
+    symlinkSync(dir, link);
+    execFileSync(process.execPath, [cli, "types", "--out", join(link, ".nf", "types")], { cwd: deep, env });
+    expect(existsSync(join(dir, ".nf", ".gitignore"))).toBe(true);
+    // An explicit --out and --scripts stay relative to the current folder, and a folder outside that .nf gets no .gitignore.
+    execFileSync(process.execPath, [cli, "types", "--out", "out", "--scripts", "mine"], { cwd: deep, env });
+    expect(readdirSync(join(deep, "out")).sort()).toEqual(["script.d.ts", "tables.d.ts", "tsconfig.json"]);
+    expect(JSON.parse(readFileSync(join(deep, "out", "tsconfig.json"), "utf8")).include).toContain("../mine/**/*.ts");
+    expect(existsSync(join(deep, "out", ".gitignore"))).toBe(false);
   }, 60_000);
 });

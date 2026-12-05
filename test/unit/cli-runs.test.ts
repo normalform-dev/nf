@@ -9,6 +9,8 @@ import { afterAll, describe, expect, it } from "vitest";
 import { loadConfig } from "../../src/cli/config.js";
 import { listRuns, showRun } from "../../src/cli/runs.js";
 import { configSources, listSources, type SourceEntry } from "../../src/cli/sources.js";
+import { SignOnError } from "../../src/runtime/errors.js";
+import { hintOf } from "../../src/runtime/hints.js";
 import { run } from "../../src/runtime/run.js";
 import { type Fake, fakeAdapter, opts } from "./fake.js";
 
@@ -113,12 +115,15 @@ describe("nf sources", () => {
 
   it("with --check, signs on to each source, reports each failure on its own, and exits with the first failure's code", () => {
     const r = nf(dir, ["sources", "--check"], { NF_TEST_UNSET_PASSWORD: "x" });
-    const sources = r.doc.sources as { name: string; check: { ok: boolean; error?: { code: string } } }[];
+    const sources = r.doc.sources as { name: string; check: { ok: boolean; error?: { code: string; next?: string; see?: string } } }[];
     expect(sources.map((s) => [s.name, s.check.ok, s.check.error?.code])).toEqual([
       ["pg", false, "SIGN_ON_FAILED"],
       ["ibmi", false, "BAD_CONFIG"],
       ["conn", false, "BAD_CONFIG"],
     ]);
+    // Each failure carries what to do next and the guide topic, as every error nf reports does.
+    for (const s of sources) expect(s.check.error, s.name).toMatchObject({ next: expect.stringMatching(/\S/), see: `nf guide ${s.check.error!.code}` });
+    expect(sources[0]!.check.error!.next).toBe(hintOf("SIGN_ON_FAILED").next);
     expect(r.status).toBe(5);
   });
 
@@ -139,12 +144,16 @@ describe("nf sources", () => {
       entries: [
         entry("ok", ok), entry("writes", writes), entry("allowed", allowed, { allowWritableReader: true }), entry("unsafe", unsafe), entry("contract", contract),
         entry("down", () => Promise.reject(new Error("refused"))),
+        entry("own", () => Promise.reject(new SignOnError("own", "source own: no route", "SIGN_ON_FAILED", "Open the port first."))),
       ],
     });
     expect(rows.map((r) => [r.name, r.check?.ok, r.check?.error?.code ?? null])).toEqual([
       ["ok", true, null], ["writes", false, "IDENTITY_MAY_WRITE"], ["allowed", true, null], ["unsafe", false, "IDENTITY_UNSAFE"],
-      ["contract", false, "ADAPTER_CONTRACT"], ["down", false, "INTERNAL"],
+      ["contract", false, "ADAPTER_CONTRACT"], ["down", false, "INTERNAL"], ["own", false, "SIGN_ON_FAILED"],
     ]);
+    // A failure carries the code's next, or the raise site's own when it gives one, and the guide topic.
+    expect(rows[1]!.check!.error).toMatchObject({ next: hintOf("IDENTITY_MAY_WRITE").next, see: "nf guide IDENTITY_MAY_WRITE" });
+    expect(rows[6]!.check!.error).toMatchObject({ next: "Open the port first.", see: "nf guide SIGN_ON_FAILED" });
     expect(rows[0]).toMatchObject({ engine: "fake", level: 2, conformance: "declared", check: { identity: { user: "reader", safe: true, can_write: false, reasons: [] }, warnings: [] } });
     expect(rows[2]!.check!.warnings![0]).toMatch(/may write/);
     expect([ok, writes, allowed, unsafe, contract].every((a) => a.closed)).toBe(true);

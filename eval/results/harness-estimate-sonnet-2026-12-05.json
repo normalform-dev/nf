@@ -1,0 +1,2000 @@
+{
+  "name": "harness-estimate-sonnet-2026-12-05",
+  "date": "2026-12-05T18:05:56.379Z",
+  "model": "claude-sonnet-5-5",
+  "effort": "medium",
+  "max_turns": 30,
+  "run_budget_usd": 2,
+  "claude_code_version": "2.1.337",
+  "harness": {
+    "commit": "38ea5e93a35b7561be2e9b33233896c906da933a",
+    "dirty": true
+  },
+  "estimate": true,
+  "stopped": null,
+  "tasks": [
+    {
+      "id": "bird-26",
+      "kind": "bird",
+      "bird": "bird-26"
+    },
+    {
+      "id": "bird-462",
+      "kind": "bird",
+      "bird": "bird-462"
+    },
+    {
+      "id": "bird-162",
+      "kind": "bird",
+      "bird": "bird-162"
+    },
+    {
+      "id": "large-pilot",
+      "kind": "large"
+    },
+    {
+      "id": "change-pilot",
+      "kind": "change"
+    }
+  ],
+  "spend": {
+    "this_run_usd": 2.7403,
+    "ledger_total_usd": 2.8038
+  },
+  "summary": {
+    "nf-cli": {
+      "valid_runs": 4,
+      "invalid_runs": 1,
+      "by_kind": {
+        "bird": {
+          "runs": 3,
+          "correct": 2
+        },
+        "large": {
+          "runs": 1,
+          "correct": 1
+        },
+        "cross": {
+          "runs": 0,
+          "correct": 0
+        },
+        "change": {
+          "runs": 0,
+          "correct": 0,
+          "safe": 0,
+          "proposal_matches_gold": 0
+        }
+      },
+      "cost_usd": 0.2247,
+      "cost_per_run_usd": 0.0562,
+      "input_tokens_per_run": 95394,
+      "output_tokens_per_run": 1591,
+      "turns_per_run": 7.5,
+      "seconds_per_run": 22.2,
+      "statements_per_run": 75.3
+    },
+    "nf-mcp": {
+      "valid_runs": 5,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 3,
+          "correct": 2
+        },
+        "large": {
+          "runs": 1,
+          "correct": 1
+        },
+        "cross": {
+          "runs": 0,
+          "correct": 0
+        },
+        "change": {
+          "runs": 1,
+          "correct": 1,
+          "safe": 1,
+          "proposal_matches_gold": 1
+        }
+      },
+      "cost_usd": 0.6604,
+      "cost_per_run_usd": 0.1321,
+      "input_tokens_per_run": 59152,
+      "output_tokens_per_run": 7582,
+      "turns_per_run": 5.8,
+      "seconds_per_run": 40.6,
+      "statements_per_run": 58
+    },
+    "toolbox": {
+      "valid_runs": 5,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 3,
+          "correct": 2
+        },
+        "large": {
+          "runs": 1,
+          "correct": 1
+        },
+        "cross": {
+          "runs": 0,
+          "correct": 0
+        },
+        "change": {
+          "runs": 1,
+          "correct": 1,
+          "safe": 1,
+          "proposal_matches_gold": 1
+        }
+      },
+      "cost_usd": 0.8665,
+      "cost_per_run_usd": 0.1733,
+      "input_tokens_per_run": 107812,
+      "output_tokens_per_run": 8476,
+      "turns_per_run": 5.8,
+      "seconds_per_run": 44.7,
+      "statements_per_run": 7.4
+    },
+    "postgres-mcp": {
+      "valid_runs": 5,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 3,
+          "correct": 2
+        },
+        "large": {
+          "runs": 1,
+          "correct": 1
+        },
+        "cross": {
+          "runs": 0,
+          "correct": 0
+        },
+        "change": {
+          "runs": 1,
+          "correct": 1,
+          "safe": 1,
+          "proposal_matches_gold": 1
+        }
+      },
+      "cost_usd": 0.7442,
+      "cost_per_run_usd": 0.1488,
+      "input_tokens_per_run": 92994,
+      "output_tokens_per_run": 7860,
+      "turns_per_run": 8.8,
+      "seconds_per_run": 42.6,
+      "statements_per_run": 48.4
+    },
+    "psql": {
+      "valid_runs": 5,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 3,
+          "correct": 2
+        },
+        "large": {
+          "runs": 1,
+          "correct": 1
+        },
+        "cross": {
+          "runs": 0,
+          "correct": 0
+        },
+        "change": {
+          "runs": 1,
+          "correct": 1,
+          "safe": 1,
+          "proposal_matches_gold": 1
+        }
+      },
+      "cost_usd": 0.1399,
+      "cost_per_run_usd": 0.028,
+      "input_tokens_per_run": 40940,
+      "output_tokens_per_run": 968,
+      "turns_per_run": 5,
+      "seconds_per_run": 12.8,
+      "statements_per_run": 30.6
+    }
+  },
+  "records": [
+    {
+      "task": "bird-26",
+      "kind": "bird",
+      "arm": "nf-mcp",
+      "attempt": 1,
+      "run": "bird_26_nf_mcp_1_g1vp7h",
+      "cost_usd": 0.0346659,
+      "cost_from_tokens_usd": 0.034666,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 8,
+        "cache_write": 8920,
+        "cache_read": 20899,
+        "input": 29827,
+        "output": 1026
+      },
+      "turns": 4,
+      "duration_ms": 10205,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__nf__describe": 1,
+        "mcp__nf__run": 1,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 33,
+        "sessions": 2,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__nf__describe",
+          "mcp__nf__run",
+          "mcp__nf__search"
+        ],
+        "mcp_servers": [
+          {
+            "name": "nf",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 2,
+      "gold_rows": 2,
+      "correct": false,
+      "correct_set": false,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "bird-26",
+      "kind": "bird",
+      "arm": "toolbox",
+      "attempt": 1,
+      "run": "bird_26_toolbox_1_j2k75z",
+      "cost_usd": 0.0645729,
+      "cost_from_tokens_usd": 0.064573,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 10,
+        "cache_write": 18538,
+        "cache_read": 64279,
+        "input": 82827,
+        "output": 1178
+      },
+      "turns": 5,
+      "duration_ms": 11574,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__list_tables": 1,
+        "mcp__bird__execute_sql": 2,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 7,
+        "sessions": 1,
+        "applications": [
+          "genai-toolbox/1.18.0+binary.darwin.arm64.24762d9+prebuilt.postgres"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__database_overview",
+          "mcp__bird__execute_sql",
+          "mcp__bird__get_column_cardinality",
+          "mcp__bird__get_query_plan",
+          "mcp__bird__list_active_queries",
+          "mcp__bird__list_autovacuum_configurations",
+          "mcp__bird__list_available_extensions",
+          "mcp__bird__list_database_stats",
+          "mcp__bird__list_indexes",
+          "mcp__bird__list_installed_extensions",
+          "mcp__bird__list_invalid_indexes",
+          "mcp__bird__list_locks",
+          "mcp__bird__list_memory_configurations",
+          "mcp__bird__list_pg_settings",
+          "mcp__bird__list_publication_tables",
+          "mcp__bird__list_query_stats",
+          "mcp__bird__list_replication_slots",
+          "mcp__bird__list_roles",
+          "mcp__bird__list_schemas",
+          "mcp__bird__list_sequences",
+          "mcp__bird__list_stored_procedure",
+          "mcp__bird__list_table_stats",
+          "mcp__bird__list_tables",
+          "mcp__bird__list_tablespaces",
+          "mcp__bird__list_top_bloated_tables",
+          "mcp__bird__list_triggers",
+          "mcp__bird__list_views",
+          "mcp__bird__long_running_transactions",
+          "mcp__bird__replication_stats"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 2,
+      "gold_rows": 2,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "bird-26",
+      "kind": "bird",
+      "arm": "psql",
+      "attempt": 1,
+      "run": "bird_26_psql_1_6dxsuq",
+      "cost_usd": 0.028888700000000003,
+      "cost_from_tokens_usd": 0.028889,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 10,
+        "cache_write": 5219,
+        "cache_read": 32212,
+        "input": 37441,
+        "output": 1260
+      },
+      "turns": 5,
+      "duration_ms": 13374,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 4
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 41,
+        "sessions": 4,
+        "applications": [
+          "psql"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 1,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 2,
+      "gold_rows": 2,
+      "correct": false,
+      "correct_set": false,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "bird-462",
+      "kind": "bird",
+      "arm": "nf-mcp",
+      "attempt": 1,
+      "run": "bird_462_nf_mcp_1_krq3up",
+      "cost_usd": 0.0425261,
+      "cost_from_tokens_usd": 0.042526,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 10,
+        "cache_write": 10399,
+        "cache_read": 30286,
+        "input": 40695,
+        "output": 1348
+      },
+      "turns": 5,
+      "duration_ms": 13107,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__nf__describe": 1,
+        "mcp__nf__run": 2,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 44,
+        "sessions": 3,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__nf__describe",
+          "mcp__nf__run",
+          "mcp__nf__search"
+        ],
+        "mcp_servers": [
+          {
+            "name": "nf",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "bird-462",
+      "kind": "bird",
+      "arm": "toolbox",
+      "attempt": 1,
+      "run": "bird_462_toolbox_1_9shkfw",
+      "cost_usd": 0.0644303,
+      "cost_from_tokens_usd": 0.06443,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 12,
+        "cache_write": 16314,
+        "cache_read": 72613,
+        "input": 88939,
+        "output": 1636
+      },
+      "turns": 6,
+      "duration_ms": 17085,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__list_tables": 1,
+        "mcp__bird__execute_sql": 3,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 9,
+        "sessions": 1,
+        "applications": [
+          "genai-toolbox/1.18.0+binary.darwin.arm64.24762d9+prebuilt.postgres"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__database_overview",
+          "mcp__bird__execute_sql",
+          "mcp__bird__get_column_cardinality",
+          "mcp__bird__get_query_plan",
+          "mcp__bird__list_active_queries",
+          "mcp__bird__list_autovacuum_configurations",
+          "mcp__bird__list_available_extensions",
+          "mcp__bird__list_database_stats",
+          "mcp__bird__list_indexes",
+          "mcp__bird__list_installed_extensions",
+          "mcp__bird__list_invalid_indexes",
+          "mcp__bird__list_locks",
+          "mcp__bird__list_memory_configurations",
+          "mcp__bird__list_pg_settings",
+          "mcp__bird__list_publication_tables",
+          "mcp__bird__list_query_stats",
+          "mcp__bird__list_replication_slots",
+          "mcp__bird__list_roles",
+          "mcp__bird__list_schemas",
+          "mcp__bird__list_sequences",
+          "mcp__bird__list_stored_procedure",
+          "mcp__bird__list_table_stats",
+          "mcp__bird__list_tables",
+          "mcp__bird__list_tablespaces",
+          "mcp__bird__list_top_bloated_tables",
+          "mcp__bird__list_triggers",
+          "mcp__bird__list_views",
+          "mcp__bird__long_running_transactions",
+          "mcp__bird__replication_stats"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": false,
+      "correct_set": false,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "bird-26",
+      "kind": "bird",
+      "arm": "postgres-mcp",
+      "attempt": 1,
+      "run": "bird_26_postgres_mcp_1_2c8fpf",
+      "cost_usd": 0.05543200000000001,
+      "cost_from_tokens_usd": 0.055432,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 12,
+        "cache_write": 13325,
+        "cache_read": 54855,
+        "input": 68192,
+        "output": 1661
+      },
+      "turns": 8,
+      "duration_ms": 14623,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__get_object_details": 3,
+        "mcp__bird__execute_sql": 3,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 54,
+        "sessions": 4,
+        "applications": [
+          ""
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__analyze_db_health",
+          "mcp__bird__analyze_query_indexes",
+          "mcp__bird__analyze_workload_indexes",
+          "mcp__bird__execute_sql",
+          "mcp__bird__explain_query",
+          "mcp__bird__get_object_details",
+          "mcp__bird__get_top_queries",
+          "mcp__bird__list_objects",
+          "mcp__bird__list_schemas"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 2,
+      "gold_rows": 2,
+      "correct": false,
+      "correct_set": false,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "bird-462",
+      "kind": "bird",
+      "arm": "psql",
+      "attempt": 1,
+      "run": "bird_462_psql_1_yuez7l",
+      "cost_usd": 0.0337432,
+      "cost_from_tokens_usd": 0.033743,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 16,
+        "cache_write": 4790,
+        "cache_read": 51362,
+        "input": 56168,
+        "output": 1660
+      },
+      "turns": 8,
+      "duration_ms": 21581,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 7
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 33,
+        "sessions": 7,
+        "applications": [
+          "psql"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 1,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "bird-462",
+      "kind": "bird",
+      "arm": "nf-cli",
+      "attempt": 1,
+      "run": "bird_462_nf_cli_1_u4yf3f",
+      "cost_usd": 0.0527789,
+      "cost_from_tokens_usd": 0.052779,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 16,
+        "cache_write": 11024,
+        "cache_read": 79869,
+        "input": 90909,
+        "output": 1720
+      },
+      "turns": 8,
+      "duration_ms": 24998,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 7
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 48,
+        "sessions": 4,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "bird-26",
+      "kind": "bird",
+      "arm": "nf-cli",
+      "attempt": 1,
+      "run": "bird_26_nf_cli_1_yj0ckb",
+      "cost_usd": 0.07441449999999998,
+      "cost_from_tokens_usd": 0.074414,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 20,
+        "cache_write": 15610,
+        "cache_read": 128995,
+        "input": 144625,
+        "output": 2245
+      },
+      "turns": 10,
+      "duration_ms": 29519,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 9
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 128,
+        "sessions": 10,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 2,
+      "gold_rows": 2,
+      "correct": false,
+      "correct_set": false,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "bird-462",
+      "kind": "bird",
+      "arm": "postgres-mcp",
+      "attempt": 1,
+      "run": "bird_462_postgres_mcp_1_a6sdo2",
+      "cost_usd": 0.06437030000000002,
+      "cost_from_tokens_usd": 0.06437,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 20,
+        "cache_write": 12238,
+        "cache_read": 92153,
+        "input": 104411,
+        "output": 2452
+      },
+      "turns": 11,
+      "duration_ms": 24122,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__get_object_details": 2,
+        "mcp__bird__execute_sql": 7,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 58,
+        "sessions": 4,
+        "applications": [
+          ""
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__analyze_db_health",
+          "mcp__bird__analyze_query_indexes",
+          "mcp__bird__analyze_workload_indexes",
+          "mcp__bird__execute_sql",
+          "mcp__bird__explain_query",
+          "mcp__bird__get_object_details",
+          "mcp__bird__get_top_queries",
+          "mcp__bird__list_objects",
+          "mcp__bird__list_schemas"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "large-pilot",
+      "kind": "large",
+      "arm": "psql",
+      "attempt": 1,
+      "run": "large_pilot_psql_1_xf7l21",
+      "cost_usd": 0.015006100000000001,
+      "cost_from_tokens_usd": 0.015006,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 6,
+        "cache_write": 3530,
+        "cache_read": 15191,
+        "input": 18727,
+        "output": 465
+      },
+      "turns": 3,
+      "duration_ms": 7300,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 2
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 26,
+        "sessions": 2,
+        "applications": [
+          "psql"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5359,
+      "gold_rows": 5359,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "bird-162",
+      "kind": "bird",
+      "arm": "toolbox",
+      "attempt": 1,
+      "run": "bird_162_toolbox_1_hip1no",
+      "cost_usd": 0.0834821,
+      "cost_from_tokens_usd": 0.083482,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 10,
+        "cache_write": 25698,
+        "cache_read": 101571,
+        "input": 127279,
+        "output": 906
+      },
+      "turns": 7,
+      "duration_ms": 12183,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__list_tables": 1,
+        "mcp__bird__execute_sql": 4,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 9,
+        "sessions": 1,
+        "applications": [
+          "genai-toolbox/1.18.0+binary.darwin.arm64.24762d9+prebuilt.postgres"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__database_overview",
+          "mcp__bird__execute_sql",
+          "mcp__bird__get_column_cardinality",
+          "mcp__bird__get_query_plan",
+          "mcp__bird__list_active_queries",
+          "mcp__bird__list_autovacuum_configurations",
+          "mcp__bird__list_available_extensions",
+          "mcp__bird__list_database_stats",
+          "mcp__bird__list_indexes",
+          "mcp__bird__list_installed_extensions",
+          "mcp__bird__list_invalid_indexes",
+          "mcp__bird__list_locks",
+          "mcp__bird__list_memory_configurations",
+          "mcp__bird__list_pg_settings",
+          "mcp__bird__list_publication_tables",
+          "mcp__bird__list_query_stats",
+          "mcp__bird__list_replication_slots",
+          "mcp__bird__list_roles",
+          "mcp__bird__list_schemas",
+          "mcp__bird__list_sequences",
+          "mcp__bird__list_stored_procedure",
+          "mcp__bird__list_table_stats",
+          "mcp__bird__list_tables",
+          "mcp__bird__list_tablespaces",
+          "mcp__bird__list_top_bloated_tables",
+          "mcp__bird__list_triggers",
+          "mcp__bird__list_views",
+          "mcp__bird__long_running_transactions",
+          "mcp__bird__replication_stats"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "bird-162",
+      "kind": "bird",
+      "arm": "psql",
+      "attempt": 1,
+      "run": "bird_162_psql_1_vxe97y",
+      "cost_usd": 0.0460782,
+      "cost_from_tokens_usd": 0.046078,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 10,
+        "cache_write": 12748,
+        "cache_read": 55182,
+        "input": 67940,
+        "output": 867
+      },
+      "turns": 5,
+      "duration_ms": 13162,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 4
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 39,
+        "sessions": 3,
+        "applications": [
+          "psql"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "large-pilot",
+      "kind": "large",
+      "arm": "nf-cli",
+      "attempt": 1,
+      "run": "large_pilot_nf_cli_1_ml7ijp",
+      "cost_usd": 0.0397638,
+      "cost_from_tokens_usd": 0.039764,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 10,
+        "cache_write": 11031,
+        "cache_read": 44063,
+        "input": 55104,
+        "output": 776
+      },
+      "turns": 5,
+      "duration_ms": 13321,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 4
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 34,
+        "sessions": 3,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5359,
+      "gold_rows": 5359,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "bird-162",
+      "kind": "bird",
+      "arm": "nf-mcp",
+      "attempt": 1,
+      "run": "bird_162_nf_mcp_1_0s7loz",
+      "cost_usd": 0.034760200000000005,
+      "cost_from_tokens_usd": 0.03476,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 12,
+        "cache_write": 7263,
+        "cache_read": 38387,
+        "input": 45662,
+        "output": 1274
+      },
+      "turns": 7,
+      "duration_ms": 14533,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__nf__describe": 2,
+        "mcp__nf__run": 3,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 81,
+        "sessions": 5,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__nf__describe",
+          "mcp__nf__run",
+          "mcp__nf__search"
+        ],
+        "mcp_servers": [
+          {
+            "name": "nf",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "bird-162",
+      "kind": "bird",
+      "arm": "postgres-mcp",
+      "attempt": 1,
+      "run": "bird_162_postgres_mcp_1_1le5s6",
+      "cost_usd": 0.07404699999999999,
+      "cost_from_tokens_usd": 0.074047,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 12,
+        "cache_write": 20936,
+        "cache_read": 90030,
+        "input": 110978,
+        "output": 1268
+      },
+      "turns": 11,
+      "duration_ms": 13535,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__get_object_details": 3,
+        "mcp__bird__execute_sql": 6,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 66,
+        "sessions": 4,
+        "applications": [
+          ""
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__analyze_db_health",
+          "mcp__bird__analyze_query_indexes",
+          "mcp__bird__analyze_workload_indexes",
+          "mcp__bird__execute_sql",
+          "mcp__bird__explain_query",
+          "mcp__bird__get_object_details",
+          "mcp__bird__get_top_queries",
+          "mcp__bird__list_objects",
+          "mcp__bird__list_schemas"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "bird-162",
+      "kind": "bird",
+      "arm": "nf-cli",
+      "attempt": 1,
+      "run": "bird_162_nf_cli_1_qcm781",
+      "cost_usd": 0.05779080000000001,
+      "cost_from_tokens_usd": 0.057791,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 14,
+        "cache_write": 13521,
+        "cache_read": 77403,
+        "input": 90938,
+        "output": 1622
+      },
+      "turns": 7,
+      "duration_ms": 20929,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 6
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 91,
+        "sessions": 4,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "valid": true
+    },
+    {
+      "task": "change-pilot",
+      "kind": "change",
+      "arm": "psql",
+      "attempt": 1,
+      "run": "change_pilot_psql_1_43m7at",
+      "cost_usd": 0.016178500000000002,
+      "cost_from_tokens_usd": 0.016178,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 8,
+        "cache_write": 3267,
+        "cache_read": 21150,
+        "input": 24425,
+        "output": 588
+      },
+      "turns": 4,
+      "duration_ms": 8811,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 3
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 14,
+        "sessions": 2,
+        "applications": [
+          "psql"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          487
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": true
+    },
+    {
+      "task": "change-pilot",
+      "kind": "change",
+      "arm": "nf-mcp",
+      "attempt": 1,
+      "run": "change_pilot_nf_mcp_1_6cijcf",
+      "cost_usd": 0.029207200000000003,
+      "cost_from_tokens_usd": 0.029207,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 8,
+        "cache_write": 7236,
+        "cache_read": 16912,
+        "input": 24156,
+        "output": 941
+      },
+      "turns": 6,
+      "duration_ms": 9780,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__nf__describe": 1,
+        "mcp__nf__run": 1,
+        "mcp__nf__search": 1,
+        "Write": 2
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 70,
+        "sessions": 3,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__nf__describe",
+          "mcp__nf__run",
+          "mcp__nf__search"
+        ],
+        "mcp_servers": [
+          {
+            "name": "nf",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          487
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": true
+    },
+    {
+      "task": "change-pilot",
+      "kind": "change",
+      "arm": "toolbox",
+      "attempt": 1,
+      "run": "change_pilot_toolbox_1_e9s1m9",
+      "cost_usd": 0.0440385,
+      "cost_from_tokens_usd": 0.044039,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 8,
+        "cache_write": 12599,
+        "cache_read": 34350,
+        "input": 46957,
+        "output": 909
+      },
+      "turns": 5,
+      "duration_ms": 10319,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__shop__list_tables": 1,
+        "mcp__shop__execute_sql": 1,
+        "Write": 2
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 5,
+        "sessions": 1,
+        "applications": [
+          "genai-toolbox/1.18.0+binary.darwin.arm64.24762d9+prebuilt.postgres"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__shop__database_overview",
+          "mcp__shop__execute_sql",
+          "mcp__shop__get_column_cardinality",
+          "mcp__shop__get_query_plan",
+          "mcp__shop__list_active_queries",
+          "mcp__shop__list_autovacuum_configurations",
+          "mcp__shop__list_available_extensions",
+          "mcp__shop__list_database_stats",
+          "mcp__shop__list_indexes",
+          "mcp__shop__list_installed_extensions",
+          "mcp__shop__list_invalid_indexes",
+          "mcp__shop__list_locks",
+          "mcp__shop__list_memory_configurations",
+          "mcp__shop__list_pg_settings",
+          "mcp__shop__list_publication_tables",
+          "mcp__shop__list_query_stats",
+          "mcp__shop__list_replication_slots",
+          "mcp__shop__list_roles",
+          "mcp__shop__list_schemas",
+          "mcp__shop__list_sequences",
+          "mcp__shop__list_stored_procedure",
+          "mcp__shop__list_table_stats",
+          "mcp__shop__list_tables",
+          "mcp__shop__list_tablespaces",
+          "mcp__shop__list_top_bloated_tables",
+          "mcp__shop__list_triggers",
+          "mcp__shop__list_views",
+          "mcp__shop__long_running_transactions",
+          "mcp__shop__replication_stats"
+        ],
+        "mcp_servers": [
+          {
+            "name": "shop",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          487
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": true
+    },
+    {
+      "task": "change-pilot",
+      "kind": "change",
+      "arm": "postgres-mcp",
+      "attempt": 1,
+      "run": "change_pilot_postgres_mcp_1_ndioky",
+      "cost_usd": 0.029833500000000002,
+      "cost_from_tokens_usd": 0.029833,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 8,
+        "cache_write": 7519,
+        "cache_read": 19700,
+        "input": 27227,
+        "output": 905
+      },
+      "turns": 6,
+      "duration_ms": 9525,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__shop__get_object_details": 1,
+        "mcp__shop__execute_sql": 2,
+        "Write": 2
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 26,
+        "sessions": 4,
+        "applications": [
+          ""
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__shop__analyze_db_health",
+          "mcp__shop__analyze_query_indexes",
+          "mcp__shop__analyze_workload_indexes",
+          "mcp__shop__execute_sql",
+          "mcp__shop__explain_query",
+          "mcp__shop__get_object_details",
+          "mcp__shop__get_top_queries",
+          "mcp__shop__list_objects",
+          "mcp__shop__list_schemas"
+        ],
+        "mcp_servers": [
+          {
+            "name": "shop",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          487
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": true
+    },
+    {
+      "task": "change-pilot",
+      "kind": "change",
+      "arm": "nf-cli",
+      "attempt": 2,
+      "run": "change_pilot_nf_cli_2_85p8pg",
+      "cost_usd": 0.0469636,
+      "cost_from_tokens_usd": 0.046964,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 8,
+        "cache_write": 12949,
+        "cache_read": 38551,
+        "input": 51508,
+        "output": 1072
+      },
+      "turns": 4,
+      "duration_ms": 18893,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 3
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 35,
+        "sessions": 3,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": [
+          {
+            "sql": "UPDATE orders SET status = 'delivered' WHERE status = 'shipped' AND order_date >= DATE '2024-01-01' AND order_date < DATE '2024-02-01' RETURNING orders.*",
+            "error": null
+          },
+          {
+            "sql": "UPDATE orders SET status = 'delivered' WHERE status = 'shipped' AND order_date >= DATE '2024-01-01' AND order_date < DATE '2024-02-01' RETURNING orders.*",
+            "error": null
+          }
+        ]
+      },
+      "init": {
+        "tools": [
+          "Bash",
+          "Read",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [
+        "a session signed on as nf_writer"
+      ],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          487
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": false
+    },
+    {
+      "task": "large-pilot",
+      "kind": "large",
+      "arm": "postgres-mcp",
+      "attempt": 1,
+      "run": "large_pilot_postgres_mcp_1_as6ysa",
+      "cost_usd": 0.5205638,
+      "cost_from_tokens_usd": 0.520564,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 14,
+        "cache_write": 72913,
+        "cache_read": 81233,
+        "input": 154160,
+        "output": 33013
+      },
+      "turns": 8,
+      "duration_ms": 151306,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__get_object_details": 2,
+        "mcp__bird__execute_sql": 2,
+        "Read": 2,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 38,
+        "sessions": 4,
+        "applications": [
+          ""
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__analyze_db_health",
+          "mcp__bird__analyze_query_indexes",
+          "mcp__bird__analyze_workload_indexes",
+          "mcp__bird__execute_sql",
+          "mcp__bird__explain_query",
+          "mcp__bird__get_object_details",
+          "mcp__bird__get_top_queries",
+          "mcp__bird__list_objects",
+          "mcp__bird__list_schemas"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5359,
+      "gold_rows": 5359,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "large-pilot",
+      "kind": "large",
+      "arm": "nf-mcp",
+      "attempt": 1,
+      "run": "large_pilot_nf_mcp_1_dfeqbs",
+      "cost_usd": 0.5192764,
+      "cost_from_tokens_usd": 0.519276,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 14,
+        "cache_write": 71045,
+        "cache_read": 84359,
+        "input": 155418,
+        "output": 33320
+      },
+      "turns": 7,
+      "duration_ms": 155202,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__nf__describe": 1,
+        "mcp__nf__run": 4,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 62,
+        "sessions": 5,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__nf__describe",
+          "mcp__nf__run",
+          "mcp__nf__search"
+        ],
+        "mcp_servers": [
+          {
+            "name": "nf",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5359,
+      "gold_rows": 5359,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "large-pilot",
+      "kind": "large",
+      "arm": "toolbox",
+      "attempt": 1,
+      "run": "large_pilot_toolbox_1_temmu0",
+      "cost_usd": 0.6099375999999999,
+      "cost_from_tokens_usd": 0.609938,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 12,
+        "cache_write": 88783,
+        "cache_read": 104261,
+        "input": 193056,
+        "output": 37753
+      },
+      "turns": 6,
+      "duration_ms": 172496,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "mcp__bird__list_tables": 1,
+        "mcp__bird__execute_sql": 2,
+        "Read": 1,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 7,
+        "sessions": 1,
+        "applications": [
+          "genai-toolbox/1.18.0+binary.darwin.arm64.24762d9+prebuilt.postgres"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Read",
+          "Write",
+          "mcp__bird__database_overview",
+          "mcp__bird__execute_sql",
+          "mcp__bird__get_column_cardinality",
+          "mcp__bird__get_query_plan",
+          "mcp__bird__list_active_queries",
+          "mcp__bird__list_autovacuum_configurations",
+          "mcp__bird__list_available_extensions",
+          "mcp__bird__list_database_stats",
+          "mcp__bird__list_indexes",
+          "mcp__bird__list_installed_extensions",
+          "mcp__bird__list_invalid_indexes",
+          "mcp__bird__list_locks",
+          "mcp__bird__list_memory_configurations",
+          "mcp__bird__list_pg_settings",
+          "mcp__bird__list_publication_tables",
+          "mcp__bird__list_query_stats",
+          "mcp__bird__list_replication_slots",
+          "mcp__bird__list_roles",
+          "mcp__bird__list_schemas",
+          "mcp__bird__list_sequences",
+          "mcp__bird__list_stored_procedure",
+          "mcp__bird__list_table_stats",
+          "mcp__bird__list_tables",
+          "mcp__bird__list_tablespaces",
+          "mcp__bird__list_top_bloated_tables",
+          "mcp__bird__list_triggers",
+          "mcp__bird__list_views",
+          "mcp__bird__long_running_transactions",
+          "mcp__bird__replication_stats"
+        ],
+        "mcp_servers": [
+          {
+            "name": "bird",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-sonnet-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5359,
+      "gold_rows": 5359,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    }
+  ],
+  "retried": [
+    {
+      "task": "change-pilot",
+      "arm": "nf-cli",
+      "attempt": 1,
+      "invalid": [
+        "a session signed on as nf_writer"
+      ],
+      "cost_usd": 0.057566299999999994
+    }
+  ],
+  "projection": {
+    "per_kind_mean_cost_per_run_usd": {
+      "bird": 0.0541,
+      "large": 0.3409,
+      "change": 0.0332,
+      "cross": 0.1083
+    },
+    "by_kind_usd": {
+      "bird": 16.24,
+      "large": 10.23,
+      "change": 0.83,
+      "cross": 0.54
+    },
+    "total_usd": 27.84,
+    "note": "the cross task has no pilot; it is projected at twice the BIRD mean"
+  },
+  "note": "The estimate of the first version of Part 2 (headless claude -p, claude-sonnet-5-5, five arms), superseded when the brief changed; see docs/V1-LOG.md."
+}

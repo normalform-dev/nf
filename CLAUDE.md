@@ -15,6 +15,8 @@ An agent writes one TypeScript script per question; `nf` runs it in a QuickJS sa
 | `bench/` | The benchmark harness; its README says how to load the data and run it |
 | `test/unit/` | Tests that need nothing running; `fake.ts` is a scriptable adapter |
 | `test/pg/` | Integration tests against a real PostgreSQL |
+| `docs/guides/` | The task guides of the user docs, each taking one task on the sample shop; `docs/README.md` indexes every user-facing page |
+| `skills/` | The agent skill `skills/normalform/`, which a coding agent installs to learn how to use `nf` |
 
 Untracked `.mjs` files under `src/`, `bin/`, `test/conformance.test.mjs` and `test/fixtures/` are an older prototype from another session. Read them for ideas; never commit them.
 
@@ -36,5 +38,6 @@ node scripts/test-db.mjs shop_<you> && NF_PGDATABASE=shop_<you> npm run test:pg
 
 - Never read, print or commit `.env`. Stage files by explicit path, never `git add -A`.
 - Every change reaches `main` through a pull request whose CI is green. No attribution lines in commits.
+- Land a pull request with `scripts/land.sh <number>`, not `gh pr merge`. Several sessions merge into `main` at once; the script lands one pull request at a time, merges the current `main` into it, merges only the head commit whose CI passed, and waits for `main`'s CI before the next one lands. If it stops on a conflict (exit 10), resolve the conflict in the worktree it names, commit, push, and run it again. Appended entries in `docs/V1-LOG.md` never conflict, because `.gitattributes` merges that file by keeping both sides.
 - Change the contracts in `spec/` only when the task says so; every adapter and the runtime depend on them.
-- User-facing docs (`README.md`, `docs/reference.md`, `docs/security.md`) change with the behaviour they describe.
+- User-facing docs change with the behaviour they describe: `README.md`, `CONTRIBUTING.md`, `docs/README.md`, `docs/quickstart.md`, every page in `docs/guides/`, `docs/reference.md`, `docs/security.md`, `docs/mcp.md`, `docs/toolbox.md`, `docs/connectors.md`, `docs/db2i.md`, `docs/troubleshooting.md`, and the skill in `skills/normalform/`.

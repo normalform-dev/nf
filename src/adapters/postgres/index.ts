@@ -13,6 +13,9 @@ import type {
   Adapter, CatalogColumn, CatalogKey, CatalogSchema, CatalogTable, Column, DialectCard, ExecuteResult, Identity, PortableType, Transaction,
 } from "../../../spec/adapter.js";
 import { DbError, SignOnError } from "../../runtime/errors.js";
+import { leadingKeywords, lex } from "../../runtime/lexer.js";
+import { cutName } from "../../runtime/guard.js";
+import { classifyEffects, EFFECTS_FUNCTIONS_SQL, EFFECTS_VIEWS_SQL, statementActsOutside, type Effects, type FunctionRow, type ViewRow } from "./effects.js";
 
 export interface PostgresConfig {
   /** The source name a script uses. */
@@ -237,6 +240,19 @@ function columnsOf(fields: Field[]): Column[] {
 /** Drop the settings that are absent: undefined, null, or the empty string pg-connection-string gives for a missing part. */
 const present = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined && v !== null && v !== ""));
 
+/** How many marked functions and views the card's notes name one by one; the rest are counted. */
+const EFFECT_NOTES = 20;
+
+/** The card's notes on the functions and views found at sign-on (effects.ts), at most EFFECT_NOTES of them named. */
+function effectNotes(effects: Effects): string[] {
+  const all = [
+    ...effects.views.map((v) => `The view ${v.schema}.${v.name} is refused: ${v.why}.`),
+    ...effects.functions.map((f) => `The function ${f.schema}.${f.name} is refused: ${f.why}.`),
+  ];
+  if (all.length <= EFFECT_NOTES) return all;
+  return [...all.slice(0, EFFECT_NOTES), `${all.length - EFFECT_NOTES} more functions and views are refused for the same reasons; a refusal names the object and why.`];
+}
+
 export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   const cap = cfg.statementTimeoutMs ?? 30_000;
   // The URL is parsed here rather than handed to node-postgres as connectionString, because node-postgres
@@ -397,14 +413,36 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     }
   }
 
+  /**
+   * Refuse, before it is sent, a statement that the adapter cannot carry or that acts outside the transaction: a
+   * COPY to STDOUT or from STDIN, whose data stream the cursor cannot read (a COPY ... TO STDOUT once crashed the
+   * whole process inside the pg driver), and a statement that names a view or calls a function found at sign-on to
+   * act outside the transaction (effects.ts). Other forms of COPY, such as TO PROGRAM, reach the server, which
+   * refuses them to the reading identity. The check runs in every mode and on both identities, because a read in
+   * propose or apply mode and a proposed write also run in a transaction that is rolled back.
+   */
+  function refuseOutside(text: string): void {
+    const tokens = lex(text, { quote: '"', dollarQuotes: true });
+    if (leadingKeywords(tokens).some((k) => k[0] === "COPY") && tokens.some((t) => t.kind === "word" && !t.quoted && /^(stdout|stdin)$/i.test(t.text)))
+      throw new DbError({ code: "OTHER", message: "COPY to STDOUT or from STDIN is not supported: its data does not arrive as rows. Read the rows with SELECT instead" });
+    const hit = statementActsOutside(tokens, effects, (name) => cutName({ identifiers: { maxBytes: identifierBytes } } as DialectCard, name));
+    if (hit)
+      throw new DbError({
+        code: "READ_ONLY",
+        message: `${hit.schema}.${hit.name} is a ${hit.kind} whose effect can outlive the transaction (${hit.why}), so nf refuses a statement that ${hit.kind === "view" ? "names" : "calls"} it`,
+      });
+  }
+
   /** A read on the read path. With `origins`, each column's origin is filled after the cursor is closed, on the same client. */
-  const read = (text: string, params: unknown[], maxRows: number, timeoutMs: number, callId?: string, origins = false): Promise<ExecuteResult> =>
-    onReader(timeoutMs, async (client) => {
+  const read = async (text: string, params: unknown[], maxRows: number, timeoutMs: number, callId?: string, origins = false): Promise<ExecuteResult> => {
+    refuseOutside(text);
+    return onReader(timeoutMs, async (client) => {
       const cursor = client.query(new Cursor(text, params as unknown[], { types: TYPES, rowMode: "array" } as never));
       let got: { rows: unknown[][]; fields: Field[] };
       try {
         got = await new Promise<{ rows: unknown[][]; fields: Field[] }>((ok, no) =>
-          cursor.read(Number.isFinite(maxRows) ? maxRows + 1 : 1_000_000_000, (err, rows, result) => (err ? no(err) : ok({ rows: rows as unknown as unknown[][], fields: (result as unknown as { fields: Field[] })?.fields ?? [] }))),
+          // pg-cursor takes a count that fits in 32 bits, so a larger limit, or none, reads at most a billion rows.
+          cursor.read(Number.isFinite(maxRows) ? Math.min(maxRows + 1, 1_000_000_000) : 1_000_000_000, (err, rows, result) => (err ? no(err) : ok({ rows: rows as unknown as unknown[][], fields: (result as unknown as { fields: Field[] })?.fields ?? [] }))),
         );
       } finally {
         await cursor.close().catch(() => {});
@@ -414,13 +452,19 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       if (origins) await addOrigins(client, got.fields, shaped.columns);
       return { ...shaped, truncated };
     }, callId);
+  };
   const all = async (text: string, params: unknown[] = []) => (await read(text, params, Infinity, cap)).rows;
 
   // Sign on, and find out who we are and what that identity may do.
   let who: Record<string, unknown>;
+  /** The functions and views of this database that act outside the transaction (effects.ts), read at sign-on. */
+  let effects: Effects = { functions: [], views: [] };
+  /** The server's identifier length in bytes, read at sign-on; PostgreSQL cuts a longer name to it. */
+  let identifierBytes = 63;
   try {
     [who] = (await reader.query(`
       SELECT current_user AS "user", r.rolsuper AS superuser, current_setting('server_version') AS version,
+        current_setting('max_identifier_length')::int AS max_identifier_length,
         pg_has_role(current_user, 'pg_execute_server_program', 'MEMBER') AS server_program,
         pg_has_role(current_user, 'pg_write_server_files', 'MEMBER') AS write_files,
         pg_has_role(current_user, 'pg_read_server_files', 'MEMBER') AS read_files,
@@ -432,6 +476,12 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
                        OR has_table_privilege(c.oid, 'DELETE') OR has_table_privilege(c.oid, 'TRUNCATE'))) AS write_table
       FROM pg_roles r WHERE r.rolname = current_user`)).rows as Record<string, unknown>[] as [Record<string, unknown>];
     for (const r of (await reader.query("SELECT typarray, oid FROM pg_type WHERE typarray <> 0 AND typdelim = ','")).rows) elementOf.set(Number(r.typarray), Number(r.oid));
+    identifierBytes = Number(who.max_identifier_length) || 63;
+    effects = classifyEffects(
+      (await reader.query(EFFECTS_FUNCTIONS_SQL)).rows as FunctionRow[],
+      (await reader.query(EFFECTS_VIEWS_SQL)).rows as ViewRow[],
+      SIDE_EFFECT_ROUTINES,
+    );
   } catch (e) {
     await reader.end().catch(() => {});
     await writer?.end().catch(() => {});
@@ -457,7 +507,8 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     version,
     level: writer ? 3 : 2,
     parameters: { style: "numbered" },
-    identifiers: { quote: '"', unquotedFold: "lower" },
+    // PostgreSQL cuts a longer name to max_identifier_length bytes (63 unless the server was built otherwise).
+    identifiers: { quote: '"', unquotedFold: "lower", maxBytes: Number(who.max_identifier_length) },
     limit: "limit",
     catalog: "pg_catalog and information_schema",
     features: {
@@ -473,7 +524,9 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       "Unquoted names fold to lower case; a quoted name must match the stored case.",
       "A WITH clause can hold INSERT, UPDATE or DELETE. Only the read-only transaction refuses it.",
       "One statement per call: the extended protocol refuses text with several statements.",
-      "In observe mode the bridge refuses a statement that calls a routine on guard.sideEffectRoutines, such as dblink or pg_advisory_lock, and a DO block. A call made inside a view or a function is not checked; the identity's privileges guard those.",
+      "In observe mode the bridge refuses a statement that calls a routine on guard.sideEffectRoutines, such as dblink or pg_advisory_lock, and a DO block. At sign-on the adapter also finds the functions the reading identity may execute that call a listed routine, read a view that does, run dynamic SQL, or are written in an untrusted language or in C outside an extension, and the views it may select whose definition calls or reads one; it refuses a statement that calls such a function or names such a view, in every mode. A routine reached in any other way, such as through a trigger or an operator, is not checked; the identity's privileges guard those.",
+      ...effectNotes(effects),
+      "COPY to STDOUT or from STDIN is refused on the read path, because its data does not arrive as rows.",
       "numeric arrives as a string; bigint arrives as a string when it does not fit a JavaScript number.",
       "timestamptz arrives in UTC with a Z; timestamp without time zone arrives with no zone. Both keep PostgreSQL's fractional digits.",
       "A date or timestamp that PostgreSQL writes as infinity, -infinity or with BC arrives as PostgreSQL's own text, such as \"0044-03-15 BC\".",
@@ -580,8 +633,19 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
               await client.query(`BEGIN; SET LOCAL statement_timeout = ${ms}`);
               const tx: Transaction = {
                 async execute(text, params) {
+                  refuseOutside(text);
                   const r = await client.query({ text, values: params, types: TYPES, rowMode: "array", queryMode: "extended" } as pg.QueryArrayConfig).catch(rethrow);
-                  return { ...shape(r.fields as Field[], r.rows), truncated: false, affectedRows: r.rowCount ?? undefined };
+                  const shaped = shape(r.fields as Field[], r.rows);
+                  // The runtime tokenizes a proposed change's samples by these origins, as it does a read's result.
+                  await addOrigins(client, r.fields as Field[], shaped.columns).catch(rethrow);
+                  // A rule on the table a write names can replace the write, and its RETURNING with it, while the
+                  // row description still names that table's columns: the values may come from another table. So
+                  // a result from a table with rules has no origins, and the runtime withholds it. The check is
+                  // made on every write, because a rule can be created after the adapter connected.
+                  const ids = [...new Set((r.fields as Field[]).map((f) => f.tableID ?? 0).filter((id) => id > 0))];
+                  if (ids.length && (await client.query("SELECT 1 FROM pg_class WHERE oid = ANY($1::oid[]) AND relhasrules", [ids]).catch(rethrow)).rowCount)
+                    for (const c of shaped.columns) delete c.origin;
+                  return { ...shaped, truncated: false, affectedRows: r.rowCount ?? undefined };
                 },
               };
               const out = await fn(tx);

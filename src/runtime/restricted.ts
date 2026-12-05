@@ -12,8 +12,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { Adapter, Column, DialectCard, ExecuteResult } from "../../spec/adapter.js";
 import { RestrictedError, UsageError } from "./errors.js";
-import { lexOptions, listedCall, sameName } from "./guard.js";
+import { cutName, lexOptions, listedCall, sameName } from "./guard.js";
 import { leadingKeywords, lex } from "./lexer.js";
+import { writeNfGitignore } from "./nf-dir.js";
 
 /** A column as the catalog stores its names. */
 export interface ColumnRef { schema: string; table: string; column: string }
@@ -62,8 +63,16 @@ export function tokenOf(key: Buffer, value: unknown): string {
 /**
  * The project's token key, read from `file`, or created there with mode 600 the first time it is needed.
  * The file holds 32 random bytes as 64 hexadecimal digits. Its content is never logged or put in a message.
+ * When the key's folder is named .nf, as nf's own .nf/token.key beside nf.yaml is, the folder gets its .gitignore
+ * whenever the key is loaded, so that a project whose key predates the file gets it too.
  */
 export function loadTokenKey(file: string): Buffer {
+  const key = readOrCreateKey(file);
+  writeNfGitignore(dirname(file));
+  return key;
+}
+
+function readOrCreateKey(file: string): Buffer {
   const read = () => {
     const text = readFileSync(file, "utf8").trim();
     if (!/^[0-9a-f]{64}$/i.test(text)) throw new UsageError(`the token key ${file} is not 64 hexadecimal digits: restore it, or delete it to start a new key, which changes every token`, "BAD_CONFIG");
@@ -106,12 +115,14 @@ export class Restricted {
   /**
    * Why a statement is exposed, or null when it is not. A table or view counts wherever its name appears
    * outside string literals and comments, qualified or not and in any letter case, which refuses more
-   * rather than less: a column that shares a restricted table's name also exposes the statement.
+   * rather than less: a column that shares a restricted table's name also exposes the statement. Each name is
+   * cut first as the engine cuts a long one (the card's identifiers.maxBytes), so that a 63-byte table's name
+   * with a suffix, which PostgreSQL resolves to that table, counts as its name.
    */
   exposure(text: string): Exposure | null {
     const tokens = lex(text, lexOptions(this.card));
     const words = new Set<string>();
-    for (const t of tokens) if (t.kind === "word") words.add(t.text.toLowerCase());
+    for (const t of tokens) if (t.kind === "word") words.add(cutName(this.card, t.text).toLowerCase());
     const named = (list: string[]) => list.filter((n) => words.has(n.toLowerCase()));
     const relations = (this.card.exposing?.relations ?? []).filter((r) => tokens.some((t) => t.kind === "word" && sameName(this.card, t, r)));
     const routine = listedCall(this.card, tokens, this.card.exposing?.routines ?? []);
@@ -168,18 +179,25 @@ export class Restricted {
   }
 
   /**
-   * The before and after samples of a proposed change on `table`, as the runtime names it. A sample holds
-   * whole rows of the target table, so its restricted columns are tokenized by name. The after sample of an
-   * exposed statement is withheld, because the write may have copied a restricted value into another column,
-   * where no origin marks it.
+   * The before and after samples of a proposed change, each with the columns the engine returned them with. A
+   * column whose origin is restricted is tokenized, as in a read's result, whatever name the statement gave the
+   * table it wrote. A sample with a column that has no origin is withheld, because that column may show a
+   * restricted value under another name. Such a column is one of a view the change wrote through, or one of a
+   * table with rules, which may replace the write and what it returns, so the PostgreSQL writer reports no origins
+   * for it. The after sample of
+   * an exposed statement is withheld too, because the write may have copied a restricted value into another
+   * column, where no origin marks it.
    */
-  samples(text: string, table: string, before: Record<string, unknown>[], after: Record<string, unknown>[]) {
-    const parts = table.split(".");
-    const name = parts[parts.length - 1]!;
-    const schema = parts.length > 1 ? parts[parts.length - 2] : undefined;
-    const names = this.columns.filter((c) => c.table === name && (schema === undefined || c.schema === schema)).map((c) => c.column);
-    const withheld = !!(this.exposure(text) && after.length);
-    return { before: before.map((r) => this.tokenizeRow(r, names)), after: withheld ? [] : after.map((r) => this.tokenizeRow(r, names)), withheld };
+  samples(text: string, before: Pick<ExecuteResult, "rows" | "columns">, after: Pick<ExecuteResult, "rows" | "columns">) {
+    const one = (s: Pick<ExecuteResult, "rows" | "columns">, exposed: boolean) => {
+      if (!s.rows.length) return { rows: s.rows, withheld: false };
+      if (exposed || s.columns.some((c) => !c.origin)) return { rows: [], withheld: true };
+      const hidden = s.columns.filter((c) => this.isRestricted(c.origin)).map((c) => c.name);
+      return { rows: s.rows.map((r) => this.tokenizeRow(r, hidden)), withheld: false };
+    };
+    const b = one(before, false);
+    const a = one(after, !!this.exposure(text));
+    return { before: b.rows, after: a.rows, withheldBefore: b.withheld, withheldAfter: a.withheld };
   }
 
   /**

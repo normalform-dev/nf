@@ -1,0 +1,6 @@
+{
+  "cause": "The script reads the clock with new Date(), and a script has none.",
+  "args": {
+    "day": "2025-12-31"
+  }
+}

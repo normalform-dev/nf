@@ -125,6 +125,20 @@ describe("an exposed statement", () => {
   it("is not a statement that names none of these", () => {
     expect(why("SELECT region, sum(amount) FROM orders GROUP BY region")).toBeNull();
   });
+
+  it("names a table by a longer name that the engine cuts to the table's name", () => {
+    // PostgreSQL cuts a name to its first 63 bytes, at a character boundary, and resolves the cut name.
+    const long = "t".repeat(63);
+    const wide = "w".repeat(62); // as PostgreSQL stores "w" x 62 + "é", whose 64 bytes do not fit
+    const cutting = new Restricted({ ...card, identifiers: { ...card.identifiers, maxBytes: 63 } }, [{ ...email, table: long }, { ...email, table: wide }], ["v".repeat(63)], key);
+    expect(cutting.exposure(`SELECT email || '' FROM ${long}_xyz`)?.tables).toEqual([long]);
+    expect(cutting.exposure(`SELECT email || '' FROM "${long.toUpperCase()}_xyz"`)?.tables).toEqual([long]);
+    expect(cutting.exposure(`SELECT 1 FROM ${wide}éé`)?.tables).toEqual([wide]);
+    expect(cutting.exposure(`SELECT 1 FROM ${"v".repeat(70)}`)?.views).toEqual(["v".repeat(63)]);
+    expect(cutting.exposure(`SELECT 1 FROM ${long.slice(1)}_xyz`)).toBeNull();
+    // An engine whose card does not say it cuts names compares them whole.
+    expect(new Restricted(card, [{ ...email, table: long }], [], key).exposure(`SELECT 1 FROM ${long}_xyz`)).toBeNull();
+  });
 });
 
 describe("a result", () => {
@@ -155,12 +169,26 @@ describe("a result", () => {
 });
 
 describe("a change's samples", () => {
+  const idOf = (table: string) => col("id", { schema: "public", table, column: "id" });
   it("have the target's restricted column tokenized before the change, and the after sample of an exposed statement withheld", () => {
-    const before = [{ id: 1, email: "a@example.com" }];
-    const after = [{ id: 1, email: "b@example.com" }];
-    const s = r.samples("UPDATE customers SET email = 'b@example.com' WHERE id = 1", "customers", before, after);
-    expect(s).toEqual({ before: [{ id: 1, email: tokenOf(key, "a@example.com") }], after: [], withheld: true });
-    expect(r.samples("UPDATE orders SET status = 'x' WHERE id = 1", "orders", [{ id: 1 }], [{ id: 1 }])).toEqual({ before: [{ id: 1 }], after: [{ id: 1 }], withheld: false });
+    const columns = [idOf("customers"), col("email", email)];
+    const before = { rows: [{ id: 1, email: "a@example.com" }], columns };
+    const after = { rows: [{ id: 1, email: "b@example.com" }], columns };
+    const s = r.samples("UPDATE customers SET email = 'b@example.com' WHERE id = 1", before, after);
+    expect(s).toEqual({ before: [{ id: 1, email: tokenOf(key, "a@example.com") }], after: [], withheldBefore: false, withheldAfter: true });
+    const plain = { rows: [{ id: 1 }], columns: [idOf("orders")] };
+    expect(r.samples("UPDATE orders SET status = 'x' WHERE id = 1", plain, plain)).toEqual({ before: [{ id: 1 }], after: [{ id: 1 }], withheldBefore: false, withheldAfter: false });
+  });
+
+  it("tokenize a restricted column by its origin, whatever name the statement gives the table", () => {
+    const before = { rows: [{ id: 1, email: "a@example.com" }], columns: [idOf("customers"), col("email", email)] };
+    const s = r.samples('DELETE FROM U&"customers" AS u WHERE id = 1', before, { rows: [], columns: [] });
+    expect(s.before).toEqual([{ id: 1, email: tokenOf(key, "a@example.com") }]);
+  });
+
+  it("withhold a sample with a column that has no origin, such as a column of a view the change wrote through", () => {
+    const before = { rows: [{ id: 1, email: "a@example.com" }], columns: [col("id"), col("email")] };
+    expect(r.samples("DELETE FROM some_view WHERE id = 1", before, { rows: [], columns: [] })).toEqual({ before: [], after: [], withheldBefore: true, withheldAfter: false });
   });
 });
 

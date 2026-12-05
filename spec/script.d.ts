@@ -11,19 +11,26 @@ type JsonSchema = { readonly [key: string]: unknown };
 type Bindable = string | number | boolean | null | readonly (string | number)[];
 type Row = Record<string, unknown>;
 
+/**
+ * What a script says about itself, read before it runs: `export const meta = {...} satisfies ScriptMeta`. A meta that
+ * breaks a rule below stops the run with BAD_META before anything is sent.
+ */
 interface ScriptMeta {
-  /** kebab-case */
+  /** The script's name, in kebab-case: lower-case words joined by hyphens, such as revenue-by-region. */
   name: string;
+  /** One sentence saying what the script answers. nf scripts and the MCP tool of a saved script show it. */
   description: string;
+  /** When to pick this script over another, for a saved script that an agent chooses from a list. */
   whenToUse?: string;
+  /** The steps of the script, in order. phase(title) marks where each starts, and the evidence records it per call. */
   phases?: readonly { title: string; detail?: string }[];
-  /** A JSON Schema the run's args are checked against before the script starts. */
+  /** A JSON Schema the run's args are checked against before the script starts. A mismatch is BAD_ARGS. */
   args?: JsonSchema;
-  /** A JSON Schema the return value is checked against. */
+  /** A JSON Schema the return value is checked against. A mismatch is RESULT_INVALID. */
   returns?: JsonSchema;
-  /** "many" lets the run configure several sources. Default "one". */
+  /** "many" lets the run configure several sources. Default "one", and a run of several sources is then TOO_MANY_SOURCES. */
   sources?: "one" | "many";
-  /** Lowers the run's limits. It can never raise them. */
+  /** Lowers the run's limits. It can never raise them. A spent limit ends the run with BUDGET_EXCEEDED. */
   budget?: { statements?: number; rows?: number; seconds?: number; estimatedRows?: number; resultBytes?: number; artifactBytes?: number };
 }
 
@@ -46,9 +53,11 @@ interface Column { name: string; type: PortableType; nativeType: string | null; 
 interface Provenance {
   /** The evidence entry of the statement that produced these rows: "q1", "q2", ... */
   readonly ref: string;
+  /** The columns the statement returned, in order, with their portable and native types. */
   readonly columns: readonly Column[];
   /** True when the statement had more rows than the call's limit. */
   readonly truncated: boolean;
+  /** The source the statement ran on, or "local" for the workspace. */
   readonly source: string;
   /** The time the statement took. A call answered from the journal gives the time it took in the run that journaled it. */
   readonly elapsedMs: number;
@@ -76,6 +85,7 @@ interface Fragment { readonly __frag: unknown }
 
 /** A statement that has not been sent. Await it to run it. Put it inside another sql`...` to splice it, parameters included. */
 interface Query<R = Row> extends PromiseLike<Rows<R>> {
+  /** The same query with a label, a phase or a row limit. A limit that is not a whole number is SCRIPT_BAD_STATEMENT. */
   opts(options: CallOptions): Query<R>;
   /** Column names and types, from the engine's own parser. Nothing runs. */
   describe(): Promise<Column[]>;
@@ -92,11 +102,15 @@ interface SqlTag {
    * name is quoted exactly as given.
    */
   id(...names: string[]): Fragment;
-  /** The engine's row-limit clause. */
+  /** The engine's row-limit clause, such as LIMIT 5 or FETCH FIRST 5 ROWS ONLY, at the end of a statement. */
   limit(n: number): Fragment;
-  /** A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'. */
+  /** A date as text: 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'. Group by it to count per year, month or day on any engine. */
   bucket(unit: "year" | "month" | "day", expr: Fragment | Query<any>): Fragment;
-  /** An exact decimal that arrives as a fixed-scale string on every engine. */
+  /**
+   * An exact decimal that arrives as a fixed-scale string on every engine.
+   * Use when the value is money or any other exact amount, such as sql.decimal(sql`SUM(amount)`, 2): a float would
+   * round it, and engines differ in the scale a SUM or AVG returns.
+   */
   decimal(expr: Fragment | Query<any>, scale: number): Fragment;
 }
 
@@ -147,9 +161,13 @@ interface ProfileRow {
 }
 /** The same row shape on every engine. Each call is a statement in the evidence. */
 interface Catalog {
+  /** The schemas the reading identity can see; `default` marks the one an unqualified name resolves in. */
   schemas(): Query<CatalogSchema>;
+  /** The tables and views of a schema (the default schema when left out), with the optimizer's row estimate. */
   tables(schema?: string): Query<CatalogTable>;
+  /** The columns of a table, named "table" or "schema.table", with their types, nullability and primary key. */
   columns(table: string): Query<CatalogColumn>;
+  /** The primary, foreign and unique keys of a table; a foreign key names the columns it references. */
   keys(table: string): Query<CatalogKey>;
   /**
    * The accepted field notes about a table and its columns, the table's own first. A note that is proposed,
@@ -224,17 +242,23 @@ interface DialectCard {
   notes: string[];
 }
 
+/** One configured source of the run, as source(name) and sources give it. */
 interface Source {
+  /** The source's name in nf.yaml. */
   readonly name: string;
+  /** What the source's database says about itself: engine, version, conformance level, dialect and features. */
   readonly card: DialectCard;
+  /** The sql tag of this source: its statements run here, with the same checks, budgets and evidence. */
   readonly sql: SqlTag;
+  /** The catalog of this source. */
   readonly catalog: Catalog;
+  /** The field notes of this source. A note's evidence must be calls on this source. */
   readonly notes: Notes;
 }
 
 /** A write that ran in a transaction and was rolled back. */
 interface Change {
-  /** Approve this token to let a later run in apply mode commit the change. */
+  /** The token that a person approves, with --approve, so that a later run in apply mode may commit the change. */
   token: string;
   source: string;
   verb: "INSERT" | "UPDATE" | "DELETE";
@@ -284,23 +308,98 @@ interface Workspace {
   table(name: string, from: Query<any> | readonly object[]): Promise<LoadedTable>;
 }
 
-interface Meter { readonly total: number; spent(): number; remaining(): number }
+/** One limit of the run: statements sent, or rows read. */
+interface Meter {
+  /** The limit in effect: the configured one, lowered by meta.budget or --budget. */
+  readonly total: number;
+  /** How much of it the run has used so far. */
+  spent(): number;
+  /** How much is left. A call that would need more than this ends the run with BUDGET_EXCEEDED. */
+  remaining(): number;
+}
 /**
  * The time budget. A script has no clock, so it can read the total only: spent() and remaining() throw,
  * as Date.now() does. The envelope still reports the seconds the run spent.
  */
-interface SecondsMeter { readonly total: number; spent(): never; remaining(): never }
+interface SecondsMeter {
+  /** The seconds the run may take. When they are spent, the run ends with TIME_EXCEEDED. */
+  readonly total: number;
+  /** Throws, because a script has no clock. */
+  spent(): never;
+  /** Throws, because a script has no clock. */
+  remaining(): never;
+}
 interface Artifact { artifact: string; path: string; rows: number; columns: string[] }
 type Stage<Prev, Item, Out> = (prev: Prev, item: Item, index: number) => PromiseLike<Out> | Out;
 
 // The default source
+/**
+ * The sql tag of the run's default source: write a statement as sql`SELECT ...`, and await it to run it. Every
+ * ${value} is a bound parameter. A sql call only reads; a change goes through propose().
+ * Throws: an awaited call that fails on the database ends the run with UNKNOWN_COLUMN, UNKNOWN_TABLE, SYNTAX, TYPE,
+ * TIMEOUT or OTHER, unless it runs inside parallel or pipeline, where it becomes null. READ_ONLY (a write),
+ * RESTRICTED, BUDGET_EXCEEDED, ESTIMATE_EXCEEDED and TIME_EXCEEDED end the run wherever the call is.
+ * SCRIPT_BAD_STATEMENT for a bad option, and SCRIPT_UNKNOWN_COLUMN for reading a column the rows do not have.
+ * @example
+ * const rows = await sql`
+ *   SELECT ${sql.decimal(sql`SUM(l.amount)`, 2)} AS revenue
+ *   FROM order_lines l JOIN orders o ON o.id = l.order_id
+ *   WHERE o.order_date >= ${"2025-01-01"} AND o.order_date < ${"2026-01-01"}`;
+ */
 declare const sql: SqlTag;
+/**
+ * The catalog of the run's default source: its schemas, tables, columns, keys and accepted field notes, and search,
+ * sample and profile to find and look at tables. Each call is an evidence entry.
+ * Throws: BAD_ARGS for blank search text, or for a table the catalog does not know in sample or profile;
+ * BUDGET_EXCEEDED when its rows pass the rows budget.
+ * @example
+ * const hits = await catalog.search("order");
+ * const sample = await catalog.sample("order_lines", 3);
+ * const profile = await catalog.profile("order_lines");
+ */
 declare const catalog: Catalog;
+/**
+ * The field notes of the run's default source. notes.propose leaves a note for the next agent, with this run's
+ * evidence refs; a person accepts it before any run sees it.
+ * Throws: BAD_ARGS for a bad table, column, text or evidence ref; REFUSED when the run has no notes folder.
+ * @example
+ * const text = `orders.status holds ${status.distinct} values: ${values}.`;
+ * // The note is proposed, not accepted: a person accepts it with nf notes accept before any run sees it.
+ * const { id } = await notes.propose({ table: "orders", column: "status", text, evidence: [status.ref] });
+ */
 declare const notes: Notes;
 // Other sources
+/**
+ * A configured source by its name in nf.yaml, with its own sql tag, catalog and notes. A script that reads more than
+ * one source sets meta.sources to "many".
+ * Throws: SCRIPT_ERROR for a name the run does not configure; the error lists the configured sources.
+ * @example
+ * const archive = source("archive");
+ * const span = await archive.sql`SELECT MIN(order_date) AS first_day, MAX(order_date) AS last_day FROM orders`;
+ */
 declare function source(name: string): Source;
+/**
+ * Every source of the run, the default first.
+ * @example
+ * for (const s of sources) {
+ *   const tables = await s.catalog.tables();
+ */
 declare const sources: readonly Source[];
 // The workspace, where rows from several sources are joined without entering the script
+/**
+ * The run's workspace, an in-memory SQL engine. local.table loads rows from a query on any source, or rows the script
+ * holds, and local.sql queries the loaded tables with one SELECT.
+ * Use when rows from several sources must be joined, or when a result is larger than a call's row limit and the
+ * script should not hold it: a load is not cut at a limit, and its rows never enter the script. Every loaded row
+ * still counts against the rows budget.
+ * Throws: READ_ONLY for a local.sql statement that is not a single SELECT; REFUSED for propose() on local; BAD_ARGS
+ * for a bad table name or bad rows; BUDGET_EXCEEDED when a load passes the rows budget.
+ * @example
+ * await local.table("orders_by_name", sql`SELECT o.id, c.name FROM orders o JOIN customers c ON c.id = o.customer_id`);
+ * const top = await local.sql`
+ *   SELECT name, COUNT(*) AS orders FROM orders_by_name
+ *   GROUP BY name ORDER BY COUNT(*) DESC, name ${local.sql.limit(3)}`;
+ */
 declare const local: Workspace;
 // Writes: a change is proposed (run, reported, rolled back) and committed only in a run that holds its approved token
 /**
@@ -309,28 +408,94 @@ declare const local: Workspace;
  * change reports only the target table's rows, even for an UPDATE ... FROM or a DELETE ... USING. One
  * trailing semicolon is allowed; anything after it is refused. The token of an UPDATE or DELETE is bound
  * to its rows, so it stops matching once they change.
+ * In propose mode the statement runs in a transaction that is rolled back, and the change reports its count, a
+ * sample of rows before and after, and a token. A person approves the token; never run apply mode yourself.
+ * Throws: REFUSED in observe mode, on a source with no writer, on local, for more than one statement, or for a
+ * RETURNING clause; and the database's own code when the statement fails.
+ * @example
+ * const change = await propose(sql`
+ *   UPDATE orders SET status = 'shipped'
+ *   WHERE customer_id = ${args.customer} AND status = 'open' AND order_date < ${"2025-01-01"}`);
  */
 declare function propose(statement: Query<any>): Promise<Change>;
 /**
  * Commit a proposed change in a run that holds its approved token. An approval applies a change once per
  * run: a second apply() of the same change is refused, even while the first is still running or after it failed.
+ * Throws: REFUSED outside apply mode; APPROVAL_REQUIRED when the run does not hold the change's approved token;
+ * CHANGE_DRIFTED when the rows changed since the token was made.
+ * @example
+ * if (!change.approved) return { token: change.token, affected: change.affected, sample: change.sample.after };
+ * const done = await apply(change);
  */
 declare function apply(change: Change): Promise<Applied>;
 // Control flow. Inside parallel and pipeline, a call that fails on the database becomes null.
 // A refusal, a spent budget and a bug in the script still end the run.
+/**
+ * Run independent calls at once and wait for all of them. Each item is a function that makes its call, and each
+ * result is the call's rows, or null when the call failed on the database; its error is in the evidence.
+ * Use when the calls do not depend on each other. Use pipeline when each item needs several steps that depend on the
+ * step before.
+ * Throws: the codes that end a run wherever the call is (READ_ONLY, RESTRICTED, REFUSED and the budget codes), and
+ * any error of the script's own.
+ * @example
+ * const [schemas, tables] = await parallel([() => catalog.schemas(), () => catalog.tables()]);
+ * if (!schemas || !tables) throw new Error("a catalog call failed");
+ */
 declare function parallel<T extends readonly (() => unknown)[] | []>(
   thunks: T,
 ): Promise<{ -readonly [K in keyof T]: T[K] extends () => infer R ? Awaited<R> | null : never }>;
+/**
+ * Send each item through up to three stages, each stage getting the previous stage's result and the item. Items run
+ * at once, and an item moves to its next stage as soon as its current stage is done. An item whose call failed on the
+ * database gives null and goes no further.
+ * Use when each item needs dependent steps, such as finding a customer and then that customer's orders. Use parallel
+ * for a fixed set of independent calls.
+ * Throws: as parallel does.
+ * @example
+ * // Each region goes through both stages as soon as its first stage is done; a failed call becomes null.
+ * return await pipeline(regions, topCustomer, topProduct);
+ */
 declare function pipeline<I, A>(items: readonly I[], s1: Stage<I, I, A>): Promise<(A | null)[]>;
 declare function pipeline<I, A, B>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>): Promise<(B | null)[]>;
 declare function pipeline<I, A, B, C>(items: readonly I[], s1: Stage<I, I, A>, s2: Stage<A, I, B>, s3: Stage<B, I, C>): Promise<(C | null)[]>;
+/**
+ * Start a phase: the calls that follow carry its title in the evidence and in progress, until the next phase.
+ * Name the phases of meta.phases.
+ * @example
+ * phase("Regions");
+ * const regions = await sql`SELECT id, name FROM regions ORDER BY id`;
+ */
 declare function phase(title: string): void;
+/**
+ * Write a line to the progress a person sees on stderr. It does not reach the envelope.
+ * @example
+ * const { region, month: worstMonth } = worst as { region: string; month: string };
+ * log(`highest return share: ${region} in ${worstMonth}`);
+ */
 declare function log(message: string): void;
 // Limits and outputs
-declare const budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter };
+/**
+ * The run's limits and what is left of them: statements sent, rows read, and the seconds the run may take. A script
+ * that does a known amount of work in steps can stop cleanly before a limit ends the run.
+ * Throws: SCRIPT_ERROR for budget.seconds.spent() and budget.seconds.remaining(), because a script has no clock.
+ * @example
+ * if (budget.statements.remaining() === 0) {
+ *   log(`stopping after ${months.length} months: the statement budget is spent`);
+ *   break;
+ * }
+ */
+declare const budget: {
+  /** Statements sent to sources and the workspace. */
+  readonly statements: Meter;
+  /** Rows read by calls and loaded into the workspace. */
+  readonly rows: Meter;
+  /** The seconds the run may take; only the total can be read. */
+  readonly seconds: SecondsMeter;
+};
 // Named tools, from the MCP Toolbox files of nf.yaml or --tools-file
 /** A tool call that has not been sent. Await it to run it. */
 interface ToolCall<R = Row> extends PromiseLike<Rows<R>> {
+  /** The same tool call with a label, a phase or a row limit. */
   opts(options: CallOptions): ToolCall<R>;
 }
 /**
@@ -338,16 +503,32 @@ interface ToolCall<R = Row> extends PromiseLike<Rows<R>> {
  * tools["my-tool"]({ ... }) for a name with a hyphen. A tool takes its parameters as one object and returns rows
  * like a sql call. A parameter that the run's identity fills cannot be passed. Reading a tool the run does not
  * offer throws, and the error lists the tools it does.
+ * Throws: SCRIPT_ERROR for a tool the run does not offer; BAD_ARGS for a missing or wrong parameter, before anything
+ * is sent; AUTH_REQUIRED for a tool that needs a token the run does not hold; and the codes of a sql call.
+ * @example
+ * // A name with a hyphen needs brackets: tools["revenue-by-region"].
+ * const rows = await tools["revenue-by-region"]({ region: "Central", year: 2025 });
  */
 declare const tools: { readonly [name: string]: (args?: Record<string, Bindable | readonly boolean[]>) => ToolCall };
 /**
  * Write rows to a file in the run folder in place of returning them. A plain file name only. A refused
  * save (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.
+ * Use when the answer is larger than the result budget (resultBytes, 1,000,000 bytes by default): return where the
+ * file is and how many rows it holds, and keep the answer itself small.
+ * Throws: BAD_ARTIFACT_NAME for a name that is not letters, digits, _ and -; REFUSED in a run with no journal;
+ * BUDGET_EXCEEDED when the artifact budget is spent.
+ * @example
+ * // The rows are far larger than the result budget of 10,000 bytes, so they go to a file.
+ * const file = await save("central-2025-lines", lines);
+ * return { file: file.path, rows: file.rows, columns: file.columns };
  */
 declare function save(name: string, rows: readonly object[]): Promise<Artifact>;
 // Arguments
 /**
  * The run's arguments, after they were checked against meta.args and, for a saved script, against its @param lines.
  * The default function receives the same value. A saved script reads its values here.
+ * @example
+ * // The global args holds the checked arguments, as the default function's parameter does.
+ * const { table, column } = args as { table: string; column: string };
  */
 declare const args: { readonly [name: string]: any };

@@ -1,0 +1,6 @@
+{
+  "cause": "The script builds the statement as a string and calls sql with it, but sql is a tagged template.",
+  "args": {
+    "column": "region_id"
+  }
+}

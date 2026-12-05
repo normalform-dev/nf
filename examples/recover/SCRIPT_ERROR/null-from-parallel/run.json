@@ -1,0 +1,3 @@
+{
+  "cause": "A call inside parallel fails and becomes null, and the script reads rows from the null."
+}

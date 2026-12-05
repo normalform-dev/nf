@@ -1,12 +1,14 @@
 // The runtime: strip the script's types, read its meta with every call refused, connect the sources,
 // run the script in the sandbox, and answer each call at the bridge. The bridge is the one checkpoint:
 // the mode of the run, the budgets, the evidence and the journal all live here, the same for every engine.
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import type { Adapter, CatalogColumn, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
 import { type CachedCatalog, cachedCatalog, measuresOf, PROFILE_COLUMNS, PROFILE_TOP, profileParts, profileRow, SAMPLE_DEFAULT, SAMPLE_MAX, sampleParts, SEARCH_COLUMNS, SEARCH_LIMIT, searchCatalog } from "./catalog-content.js";
 import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, RestrictedError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
-import { guardRefusal, refusalMessage } from "./guard.js";
+import { cutName, guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
+import { hintOf, MORE_BUDGET, SCRIPT_GLOBALS } from "./hints.js";
 import { Ledger, type LedgerLine } from "./ledger.js";
 import { buildNote, checkProposal, type Note, type NoteRequest, notesAbout, writeProposed } from "../notes/index.js";
 import { checkMeta, type Limits, type Meta, resolveLimits, schemaErrors } from "./meta.js";
@@ -121,6 +123,10 @@ export interface EnvelopeError {
   sqlstate?: string;
   position?: number;
   candidates?: string[];
+  /** What to do next. The host adds it when it builds the envelope, and never journals it. */
+  next?: string;
+  /** The command that explains the code in full, `nf guide <CODE>`. Added with next. */
+  see?: string;
 }
 
 export interface EvidenceEntry {
@@ -197,6 +203,37 @@ const sha = (x: unknown) => createHash("sha256").update(typeof x === "string" ? 
 /** A digest of a set of rows that does not depend on their order. */
 const rowsDigest = (rows: Record<string, unknown>[]) => sha(rows.map((row) => JSON.stringify(row)).sort());
 const KINDS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply", "tool"]);
+/** Advice for causes of a code whose entry in hints.ts would mislead. */
+const NEXT = {
+  statements: `Send fewer statements, for example by merging them or by reading once and reusing the rows. ${MORE_BUDGET}`,
+  rows: `Read fewer rows: aggregate or filter in SQL, or set a smaller .opts({ limit }). ${MORE_BUDGET}`,
+  load: `Load fewer rows: filter or aggregate the query in SQL before local.table loads it. ${MORE_BUDGET}`,
+  artifact: `Save fewer rows or columns. ${MORE_BUDGET}`,
+  propose: "Give propose() one INSERT, UPDATE or DELETE on one table, written as the message says.",
+  workspace: "The workspace runs one SELECT per call and reads no files or URLs: make a table with local.table from a query or from rows the script holds, and read it with local.sql.",
+  workspaceWrite: "The workspace is only for reading: compute the values with local.sql, or propose the change on a configured source with propose() in a run started with --mode propose.",
+  outside: "Stop and tell the person what the message says: nf refuses this view or function in every mode, propose included, because its effect can outlive the transaction. Never reach it through another statement, view or function.",
+  noNotes: "Leave notes.propose out of this run, and put what you learned in the result instead.",
+} as const;
+const NO_NOTES = "notes.propose: this run has no notes folder";
+/** The PostgreSQL adapter's refusal of a view or function whose effect can outlive the transaction (effects.ts). */
+const OUTSIDE = /whose effect can outlive the transaction/;
+/**
+ * Whether a database error is that refusal as the adapter raised it, before anything was sent. The engine's own
+ * errors carry a SQLSTATE, so an engine message that quotes a value holding the same words does not count.
+ */
+const isOutside = (e: DbError) => e.code === "READ_ONLY" && !e.sqlstate && OUTSIDE.test(e.message);
+/**
+ * The advice for a journaled cause whose code's entry in hints.ts would mislead, read from the error's code and
+ * message alone. The journal keeps only those, so a replay finds the same advice as the run it replays.
+ */
+function causeNext(code: string, message: string, source: string | undefined): string | undefined {
+  // On the workspace, READ_ONLY and DENIED come from DuckDB's own limits, not from a guard or an identity.
+  if (source === WORKSPACE && (code === "READ_ONLY" || code === "DENIED")) return NEXT.workspace;
+  if (code === "READ_ONLY" && OUTSIDE.test(message)) return NEXT.outside;
+  if (code === "REFUSED" && message === NO_NOTES) return NEXT.noNotes;
+  return undefined;
+}
 const CACHEABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
 const CATALOG_CALLS = new Set(["schemas", "tables", "columns", "keys", "notes", "search"]);
 const SAMPLE = 3;
@@ -274,8 +311,13 @@ type Verb = "INSERT" | "UPDATE" | "DELETE";
  */
 interface Write { source: string; text: string; params: unknown[]; verb: Verb; table: string; pk: string[] }
 
-/** Where the verb and the table of a proposed write are read from: the statement must start with its verb. */
-const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?((?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)(?:\.(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*))?)/i;
+/**
+ * Where the verb and the table of a proposed write are read from: the statement must start with its verb. The
+ * table's name must end where white space, a comment, a parenthesis or a semicolon starts, so that a name this
+ * cannot read whole, such as U&"..." with Unicode escapes, is refused rather than read as its first word. ONLY is a
+ * reserved word, never a table's name, so it is not read as one when the name after it cannot be read.
+ */
+const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?(?!ONLY(?![\w$]))((?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)(?:\.(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*))?)(?=$|[\s(;]|--|\/\*)/i;
 /**
  * The alias a write gives its table, read right after the table name: `[AS] alias`, past white space and
  * comments. A word that can follow the table name in its own right is not an alias, so `ALIAS_FOLLOWERS`
@@ -283,12 +325,17 @@ const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|
  */
 const ALIAS = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+(?:AS(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+)?("(?:[^"]|"")+"|[A-Za-z_][\w$]*)/i;
 const ALIAS_FOLLOWERS = new Set(["SET", "USING", "WHERE", "FROM", "VALUES", "DEFAULT", "SELECT", "OVERRIDING", "ON", "RETURNING", "WITH", "TABLE"]);
-/** A table name as the catalog stores it: a quoted part as written, an unquoted part folded the way the engine folds it. */
-const unquote = (name: string, fold: DialectCard["identifiers"]["unquotedFold"]) =>
-  name
+/**
+ * A table name as the catalog stores it: a quoted part as written, an unquoted part folded the way the engine
+ * folds it, and each part cut as the engine cuts a long name.
+ */
+const unquote = (name: string, card: DialectCard) => {
+  const fold = card.identifiers.unquotedFold;
+  return name
     .split(/\.(?=(?:[^"]*"[^"]*")*[^"]*$)/)
-    .map((p) => (p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold === "lower" ? p.toLowerCase() : fold === "upper" ? p.toUpperCase() : p))
+    .map((p) => cutName(card, p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold === "lower" ? p.toLowerCase() : fold === "upper" ? p.toUpperCase() : p))
     .join(".");
+};
 
 /**
  * Read a write statement the way the engine's lexer does, skipping string literals, quoted names and
@@ -391,7 +438,29 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const replayedNoteIds = new Set<string>();
   const noteIds: string[] = [];
   const warnings: string[] = [];
+  /**
+   * A raise site's own advice for a failed call, by its ref. It is kept here, on the host, because the evidence
+   * entry's error is also what the journal and the sandbox get; the envelope adds next and see only in finish.
+   */
+  const siteNext = new Map<string, string>();
+  /**
+   * The refs of the calls that succeeded and that --resume of this run would answer from its journal, by the rules of
+   * the cache below: not propose or apply, not a workspace statement, and not catalog.notes or catalog.search.
+   */
+  const resumable = new Set<string>();
   const spent = { statements: 0, rows: 0, resultBytes: 0, artifactBytes: 0 };
+  /**
+   * What the calls the journal answered cost the run that journaled them. Such a call spends nothing, but the script's
+   * meters count it as that run did, so that a script that reads its budget sees on --resume and --replay what the
+   * original saw. That holds only where no other call is in flight: the journal answers all the pending calls of a
+   * pipeline or of functions passed to parallel at once, while the original counted each call when its rows
+   * arrived, so a reading taken between those arrivals can differ. The run's own meters, which the budgets are
+   * checked against and the envelope reports, leave it out.
+   */
+  const credit = { statements: 0, rows: 0 };
+  /** What the journaled unit in progress (a call, a table lookup, a note) has spent, which its journal entry records as its cost. */
+  const costs = new AsyncLocalStorage<{ statements: number; rows: number }>();
+  const costed = <T>(f: () => Promise<T>) => costs.run({ statements: 0, rows: 0 }, f);
   /** Rows that calls in flight may still read: each holds the most its statement can return. */
   let reservedRows = 0;
   /** Calls waiting for rows that calls in flight hold. Each is woken when a reservation is given back. */
@@ -407,7 +476,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   /** Set once the script has settled: from then on no new call is sent. */
   let closed = false;
   const semaphores = new Map<string, Semaphore>();
-  let fatal: { code: string; message: string; ref?: string } | undefined;
+  /** The error that ended the run, with the raise site's own next when it gave one. The next never reaches the sandbox. */
+  let fatal: { code: string; message: string; ref?: string; next?: string } | undefined;
   let sandbox: Sandbox | undefined;
   let deadline = Infinity;
   const shown = new Set<string>();
@@ -424,7 +494,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
    */
   const scriptMeters = () => {
     const m = meters();
-    return { ...m, seconds: { total: m.seconds.total } };
+    return {
+      statements: { ...m.statements, spent: m.statements.spent + credit.statements },
+      rows: { ...m.rows, spent: m.rows.spent + credit.rows },
+      seconds: { total: m.seconds.total },
+    };
   };
   const group = (p: string | null) => {
     if (p && !shown.has(p)) {
@@ -433,14 +507,24 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     }
   };
 
+  /**
+   * The error as the envelope shows it, with next and see. They are added only here, to copies, so that the journal
+   * never holds them: a replay compares what it journaled, and shows today's advice for an old run's error.
+   */
+  const advised = (err: EnvelopeError, next?: string): EnvelopeError => ({ ...err, ...hintOf(err.code, next) });
   const finish = (body: { result?: unknown; error?: EnvelopeError }, exit: Exit): RunOutcome => {
+    let error = body.error && advised(body.error, body.error.next);
+    // A query failed after other calls succeeded: a resume answers those from this run's journal. A replay journals
+    // nothing of its own to resume from.
+    if (error && exit === EXIT.query && folder && !opts.replay && evidence.some((ev) => !ev.error && resumable.has(ev.ref)))
+      error = { ...error, next: `${error.next} Fix the statement and rerun with --resume ${runId}; the calls the journal can answer are not sent again.` };
     const envelope: Envelope = {
       ok: exit === EXIT.ok,
       script: { name: meta?.name ?? null, sha256, path: folder ? `${folder.dir}/script.ts` : null },
       run: { id: runId, mode, elapsed_ms: elapsed(), resumed_from: opts.resume ?? null, replay: !!opts.replay },
       sources: envSources,
-      ...(exit === EXIT.ok ? { result: body.result ?? null } : { error: body.error }),
-      evidence,
+      ...(exit === EXIT.ok ? { result: body.result ?? null } : { error }),
+      evidence: evidence.map((ev) => (ev.error ? { ...ev, error: advised(ev.error, siteNext.get(ev.ref)) } : ev)),
       changes,
       artifacts,
       ...(noteIds.length ? { notes: noteIds } : {}),
@@ -469,7 +553,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     if (opts.resume) earlier = readRun(opts.runsDir!, opts.resume);
     const sourceNames = opts.replay ? earlier!.sources.map((s) => s.name) : names;
     if (!sourceNames.length) throw new UsageError("no source is configured");
-    const defaultSource = opts.defaultSource ?? sourceNames[0]!;
+    // A replay keeps the earlier run's default source, which its sources.json marks; a run recorded before the mark
+    // was kept had its default source first.
+    const defaultSource = opts.defaultSource ?? (opts.replay ? earlier!.sources.find((s) => s.default)?.name : undefined) ?? sourceNames[0]!;
     if (!sourceNames.includes(defaultSource)) throw new UsageError(`default source ${defaultSource} is not configured`);
 
     // meta is read without the args, as nf check reads it, because meta.args is what the args are checked against.
@@ -531,12 +617,12 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         });
         semaphores.set(name, new Semaphore(concurrency));
       }
-      folder?.write("sources.json", JSON.stringify(envSources.map((e) => ({ name: e.name, card: cards.get(e.name), envelope: e })), null, 2));
+      folder?.write("sources.json", JSON.stringify(envSources.map((e) => ({ name: e.name, card: cards.get(e.name), envelope: e, ...(e.name === defaultSource ? { default: true } : {}) })), null, 2));
     }
 
     // ---------------------------------------------------------------- the bridge
-    const stop = (code: keyof typeof STOP_EXIT, message: string): never => {
-      throw new StopError(code, message);
+    const stop = (code: Code, message: string, next?: string): never => {
+      throw new StopError(code, message, next);
     };
     const keyOf = (parts: unknown[]) => {
       const base = sha(parts).slice(0, 24);
@@ -559,12 +645,33 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      * that calls running in parallel cannot all pass the check before any of them counts.
      */
     const takeStatements = (n: number) => {
-      if (spent.statements + n > limits.statements) stop("BUDGET_EXCEEDED", `the statement budget of ${limits.statements} is spent`);
+      if (spent.statements + n > limits.statements) stop("BUDGET_EXCEEDED", `the statement budget of ${limits.statements} is spent`, NEXT.statements);
       spent.statements += n;
+      const cost = costs.getStore();
+      if (cost) cost.statements += n;
     };
-    /** End the run with this error, even when the script catches the exception it gets. */
-    const halt = (err: EnvelopeError) => {
-      fatal ??= { code: err.code, message: err.message, ...(err.ref ? { ref: err.ref } : {}) };
+    /** Journal an entry with the cost of the unit in progress, unless it carries the cost of the run that first journaled it. */
+    const journal = (entry: JournalEntry) => {
+      const cost = costs.getStore();
+      folder?.append(cost && !("cost" in entry) ? { ...entry, cost: { ...cost } } : entry);
+    };
+    /**
+     * Count a call that the journal answered in the script's meters at what it cost the run that journaled it, less
+     * what this run has already spent on it. The rows of a load's query are left to the load, which counts them.
+     */
+    const creditFrom = (e: JournalEntry | undefined, rows = true) => {
+      const c = e?.cost as { statements?: number; rows?: number } | undefined;
+      if (!c) return;
+      const here = costs.getStore();
+      credit.statements += Math.max(0, (c.statements ?? 0) - (here?.statements ?? 0));
+      if (rows) credit.rows += Math.max(0, (c.rows ?? 0) - (here?.rows ?? 0));
+    };
+    /**
+     * End the run with this error, even when the script catches the exception it gets. `next` is the raise site's own
+     * advice: it is kept on the host for the envelope, and the sandbox gets the error without it.
+     */
+    const halt = (err: EnvelopeError, next?: string) => {
+      fatal ??= { code: err.code, message: err.message, ...(err.ref ? { ref: err.ref } : {}), ...(next ? { next } : {}) };
       sandbox?.abort({ name: "StopError", message: err.message, details: { ...err } });
     };
 
@@ -589,7 +696,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      */
     const catalogReader = (adapter: Adapter, sourceName: string, charge = true): CatalogReader => {
       const read = async <T>(f: () => Promise<T>): Promise<T> => {
-        if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+        if (fatal) stop(fatal.code as Code, fatal.message, fatal.next);
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
         if (charge) takeStatements(1);
         const sem = semaphores.get(sourceName)!;
@@ -640,8 +747,19 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      * is computed only when a load needs it.
      */
     const returned = new Map<string, { rows: unknown[]; columns: Column[]; truncated: boolean; digest?: string }>();
+    /**
+     * The refs of sql and named tool calls that set no .opts({ limit }), so that the default limit applies. A load, a
+     * catalog.sample and the statements of catalog.profile set their own limits, and catalog calls are not cut by it.
+     */
+    const defaultCut = new Set<string>();
     const reply = (ev: EvidenceEntry, res: ExecuteResult, cached: boolean, elapsedMs: number) => {
       returned.set(ev.ref, { rows: res.rows, columns: res.columns, truncated: res.truncated });
+      // A fresh result, one the journal answered on --resume and one a replay answered all pass here.
+      if (res.truncated && defaultCut.has(ev.ref))
+        warnings.push(
+          `${ev.ref} (${ev.label}) returned ${res.rows.length} rows and was cut at the default limit of ${defaultLimit}, so a result built from it may be incomplete. ` +
+            "Aggregate in SQL, set .opts({ limit }), or load the query with local.table, which is not cut.",
+        );
       // A column's origin stays on the host: the sandbox gets the column without it.
       return { ref: ev.ref, label: ev.label, columns: res.columns.map(({ origin: _, ...c }) => c), rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached };
     };
@@ -672,7 +790,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      * `internal.load`: the statement fills a workspace table, so it has no row limit but the rows budget left.
      * `internal.built`: catalog.profile built the statement from the catalog, and restrictBuilt checks its result.
      */
-    const call = async (c: Record<string, unknown>, internal: { load?: boolean; built?: boolean } = {}): Promise<unknown> => {
+    const call = (c: Record<string, unknown>, internal: { load?: boolean; built?: boolean } = {}): Promise<unknown> => costed(() => callUncosted(c, internal));
+    const callUncosted = async (c: Record<string, unknown>, internal: { load?: boolean; built?: boolean }): Promise<unknown> => {
       const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown; limit?: number };
       const kind = String(c.kind);
       /** A named tool runs like a sql call once the toolbox has made its statement. */
@@ -682,6 +801,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // Only a string reaches the evidence: a phase or label of another type is refused below.
       const ev: EvidenceEntry = { ref, phase: typeof options.phase === "string" ? options.phase : null, label: typeof options.label === "string" ? options.label : "", kind: KINDS.has(kind) ? kind : "sql", source: sourceName };
       evidence.push(ev);
+      if (isSql && !internal.load && options.limit == null) defaultCut.add(ref);
       let adapter: Adapter | undefined;
       let r: Rendered | undefined;
       let key = "";
@@ -694,16 +814,16 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (!KINDS.has(kind)) throw new UsageError(`unknown call ${JSON.stringify(kind)}`, "SCRIPT_BAD_STATEMENT");
         if (sourceName === WORKSPACE) {
           // The workspace has no writer, and a replay sends nothing, so it never opens there.
-          if (kind === "propose" || kind === "apply") stop("REFUSED", "the workspace has no writer: propose and apply work on a source, not on local");
+          if (kind === "propose" || kind === "apply") stop("REFUSED", "the workspace has no writer: propose and apply work on a source, not on local", NEXT.workspaceWrite);
           if (!opts.replay) await openWorkspace();
         } else if (!cards.has(sourceName)) throw new UsageError(`source ${sourceName} is not configured`, "SCRIPT_BAD_STATEMENT");
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
         // The guard: the mode of the run decides which actions exist at all.
-        if (kind === "propose" && mode === "observe") stop("REFUSED", "this run is in observe mode: propose needs a run started in propose or apply mode");
-        if (kind === "apply" && mode !== "apply") stop("REFUSED", `this run is in ${mode} mode: apply needs a run started in apply mode with the change's token approved`);
+        if (kind === "propose" && mode === "observe") stop("REFUSED", "this run is in observe mode: propose needs a run started in propose or apply mode", "Run the script again with --mode propose to see what the change would do; a proposal writes nothing.");
+        if (kind === "apply" && mode !== "apply") stop("REFUSED", `this run is in ${mode} mode: apply needs a run started in apply mode with the change's token approved`, "Stop and tell the person what the message says: only the person decides whether to apply a change, by approving its token.");
         adapter = adapters.get(sourceName);
         if ((kind === "propose" || kind === "apply") && !opts.replay && !adapter?.transaction)
-          stop("REFUSED", `source ${sourceName} has no writer identity: propose and apply need one (conformance level 3)`);
+          stop("REFUSED", `source ${sourceName} has no writer identity: propose and apply need one (conformance level 3)`, "Stop and tell the person what the message says: the source needs a writer identity in nf.yaml before a change can be proposed on it.");
 
         let keyParts: unknown[];
         if (kind === "catalog") {
@@ -721,7 +841,21 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         } else if (kind === "tool") {
           if (!tools) throw new UsageError("this run has no named tools", "SCRIPT_BAD_STATEMENT");
           ev.tool = String(c.tool);
-          const prepared = await tools.prepare(ev.tool, sourceName, c.args, cards.get(sourceName)!, adapter ? catalogReader(adapter, sourceName) : undefined);
+          // A replay reads no catalog, so it cannot repeat the check of a template parameter against the catalog. The
+          // original run journals the refusal of the tool's arguments under this key, and a replay ends with it too.
+          const argsKey = keyOf([sourceName, "tool arguments", ev.tool, c.args ?? null]);
+          const refused = opts.replay ? (replayed.get(argsKey)?.error as { code: Code; message: string } | undefined) : undefined;
+          if (refused) {
+            creditFrom(replayed.get(argsKey));
+            throw new UsageError(refused.message, refused.code);
+          }
+          let prepared: Awaited<ReturnType<typeof tools.prepare>>;
+          try {
+            prepared = await tools.prepare(ev.tool, sourceName, c.args, cards.get(sourceName)!, adapter ? catalogReader(adapter, sourceName) : undefined);
+          } catch (e) {
+            if (e instanceof UsageError && !opts.replay) journal({ key: argsKey, ref, kind, source: sourceName, error: { code: e.code, message: e.message } });
+            throw e;
+          }
           r = { text: prepared.text, canonical: prepared.text, params: prepared.params };
           Object.assign(ev, { statement: r.text, params: r.params });
           ev.label ||= `tools.${ev.tool}`;
@@ -737,6 +871,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         }
         ev.label ||= kind === "catalog" ? ev.statement! : kind === "apply" ? `apply ${ev.token}` : (r?.canonical ?? "").replace(/\s+/g, " ").slice(0, 60);
         key = keyOf(keyParts);
+        // Whether a resume of this run answers the call from its journal once it succeeds, as the cache's rules decide.
+        const answerable = CACHEABLE.has(kind) && sourceName !== WORKSPACE && !(kind === "catalog" && (c.name === "notes" || c.name === "search"));
 
         // The guard of observe mode: a statement that calls a routine with side effects, or that is a
         // session statement, from the card's lists is refused before it is sent. A replay sends nothing and
@@ -751,13 +887,16 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (opts.replay) {
           const e = replayed.get(key);
           if (!e) stop("REPLAY_MISS", `${ref} (${ev.label}) is not in the journal of ${opts.replay}: a replay sends nothing`);
+          creditFrom(e, !internal.load);
           Object.assign(ev, { statement: e!.statement ?? ev.statement, cached: true, elapsed_ms: 0, ...(e!.ran_at ? { ran_at: e!.ran_at } : {}) });
           if (e!.error) {
             const err = e!.error as unknown as EnvelopeError;
             ev.error = err;
             const isStop = err.code in STOP_EXIT;
+            const next = causeNext(err.code, err.message, sourceName);
+            if (next) siteNext.set(ref, next);
             // A stop halted the original run, so it halts the replay too.
-            if (isStop) halt({ ...err, ref });
+            if (isStop) halt({ ...err, ref }, next);
             return { error: { ...err, ref, stop: isStop } };
           }
           return replayAnswer(e!, ev);
@@ -768,17 +907,21 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "describe") {
           const hit = cache.get(key);
           if (!hit) takeStatements(1);
+          creditFrom(hit);
           const columns = hit ? (hit.columns as Column[]) : await adapter!.describe(tagged(adapter!, r!.text, ref));
           Object.assign(ev, { columns: columns.length, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
-          folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, columns });
+          journal(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, columns });
+          if (answerable) resumable.add(ref);
           return { columns };
         }
         if (kind === "explain") {
           const hit = cache.get(key);
           if (!hit) takeStatements(1);
+          creditFrom(hit);
           const explain = hit ? (hit.explain as { estimatedRows: number | null; plan: string }) : await adapter!.explain(tagged(adapter!, r!.text, ref), r!.params);
           Object.assign(ev, { estimated_rows: explain.estimatedRows, elapsed_ms: hit ? 0 : Math.round(performance.now() - t), cached: !!hit });
-          folder?.append(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, explain });
+          journal(hit ? { ...hit, ref } : { key, ref, kind, source: sourceName, statement: r!.text, explain });
+          if (answerable) resumable.add(ref);
           return { explain };
         }
         if (kind === "propose") return await propose(adapter!, r!, ev, key, t);
@@ -801,13 +944,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         const journaled = cached as unknown as ExecuteResult & JournalEntry;
         const hit = cached && isSql ? (internal.built ? restrictBuilt(sourceName, r!.text, journaled) : restrictResult(restricted.get(sourceName), r!.text, journaled, true)) : cached;
         if (hit) {
+          creditFrom(cached, !internal.load);
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
-          folder?.append({ ...hit, ref });
+          journal({ ...hit, ref });
+          if (answerable) resumable.add(ref);
           return reply(ev, hit as unknown as ExecuteResult, true, hit.elapsed_ms ?? 0);
         }
         let reserved = 0;
         try {
-          if (spent.rows >= limits.rows) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
+          if (spent.rows >= limits.rows) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`, NEXT.rows);
           // A search reads the catalogs here, before it takes the source's slot, because each read takes the slot of
           // the source it reads. Each read the run has not made before spends a statement.
           const found = search
@@ -833,9 +978,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             // looks again, so that only the rows actually spent can leave it too few.
             let left: number;
             for (;;) {
-              if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+              if (fatal) stop(fatal.code as Code, fatal.message, fatal.next);
               const free = limits.rows - spent.rows;
-              if (free <= 0) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
+              if (free <= 0) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`, NEXT.rows);
               left = free - reservedRows;
               // A catalog call reads its rows whole, so they are counted when they arrive instead, and it
               // needs only one row free to start.
@@ -872,11 +1017,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           // check reads r.text, the statement without the trace comment that only the copy sent to the source carries.
           if (isSql) res = internal.built ? restrictBuilt(sourceName, r!.text, res) : restrictResult(restricted.get(sourceName), r!.text, res);
           spent.rows += res.rows.length;
+          costs.getStore()!.rows += res.rows.length;
           const ranAt = new Date().toISOString();
           const ms = Math.round(performance.now() - t);
           Object.assign(ev, { rows: res.rows.length, truncated: res.truncated, elapsed_ms: ms, cached: false, ran_at: ranAt });
-          if (res.truncated && maxRows < limit) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${ref} had more rows than the ${maxRows} left`);
-          folder?.append({ key, ref, kind, source: sourceName, statement: ev.statement, params: ev.params, columns: res.columns, rows: res.rows, truncated: res.truncated, elapsed_ms: ms, ran_at: ranAt });
+          if (res.truncated && maxRows < limit) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${ref} had more rows than the ${maxRows} left`, NEXT.rows);
+          journal({ key, ref, kind, source: sourceName, statement: ev.statement, params: ev.params, columns: res.columns, rows: res.rows, truncated: res.truncated, elapsed_ms: ms, ran_at: ranAt });
+          if (answerable) resumable.add(ref);
           group(ev.phase);
           progress(`  ${ref} · ${sourceName} · ${ev.label} · ${res.rows.length} rows${res.truncated ? " (cut)" : ""} · ${ms} ms`);
           return reply(ev, res, false, ms);
@@ -943,39 +1090,45 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      * are; apply paid for them up front, from the count it was proposed with (`expected`).
      */
     const touch = async (tx: Transaction, adapter: Adapter, w: Write, expected?: number) => {
+      // Each set of rows comes with the columns the engine returned it with, whose origins restricted columns read.
+      const none: Column[] = [];
       if (w.verb !== "UPDATE" || !w.pk.length) {
         const out = await tx.execute(w.text, w.params);
-        return { affected: out.affectedRows ?? out.rows.length, before: w.verb === "DELETE" ? out.rows : [], after: w.verb === "DELETE" ? [] : out.rows };
+        const del = w.verb === "DELETE";
+        return { affected: out.affectedRows ?? out.rows.length, before: del ? out.rows : [], beforeColumns: del ? out.columns : none, after: del ? [] : out.rows, afterColumns: del ? none : out.columns };
       }
       await tx.execute("SAVEPOINT nf_before", []);
       const first = await tx.execute(w.text, w.params);
       const affected = first.affectedRows ?? first.rows.length;
-      if (!first.rows.length || (expected !== undefined && affected !== expected)) return { affected, before: [], after: first.rows };
+      if (!first.rows.length || (expected !== undefined && affected !== expected)) return { affected, before: [], beforeColumns: none, after: first.rows, afterColumns: first.columns };
       await tx.execute("ROLLBACK TO SAVEPOINT nf_before", []);
       const chunks = Math.ceil(first.rows.length / KEY_CHUNK);
       if (expected === undefined) takeStatements(chunks + 1);
       const before: Record<string, unknown>[] = [];
+      let beforeColumns = none;
       for (let i = 0; i < first.rows.length; i += KEY_CHUNK) {
         const q = render(adapter, [`SELECT * FROM ${w.table} WHERE `, ...keysIn(adapter.card, w.pk, first.rows.slice(i, i + KEY_CHUNK)), expected !== undefined ? " FOR UPDATE" : ""]);
-        before.push(...(await tx.execute(q.text, q.params)).rows);
+        const got = await tx.execute(q.text, q.params);
+        before.push(...got.rows);
+        beforeColumns = got.columns;
       }
       const out = await tx.execute(w.text, w.params);
-      return { affected: out.affectedRows ?? out.rows.length, before, after: out.rows };
+      return { affected: out.affectedRows ?? out.rows.length, before, beforeColumns, after: out.rows, afterColumns: out.columns };
     };
 
     const propose = async (adapter: Adapter, r: Rendered, ev: EvidenceEntry, key: string, t: number) => {
       const m = WRITE.exec(r.text);
-      if (!m) stop("REFUSED", "propose takes one INSERT, UPDATE or DELETE statement that starts with its verb");
+      if (!m) stop("REFUSED", "propose takes one INSERT, UPDATE or DELETE statement that starts with its verb, followed by its table as a plain or double-quoted name, such as orders or public.\"Orders\"", NEXT.propose);
       const verb = m![1]!.split(/\s+/)[0]!.toUpperCase() as Verb;
       const table = m![2]!;
       // The name as the catalog knows it, for the change record: the same however the script quoted it.
-      const tableName = unquote(table, adapter.card.identifiers.unquotedFold);
-      if (!adapter.card.features.returning) stop("REFUSED", `propose: ${adapter.card.engine} has no RETURNING, so the rows a change touches cannot be reported`);
+      const tableName = unquote(table, adapter.card);
+      if (!adapter.card.features.returning) stop("REFUSED", `propose: ${adapter.card.engine} has no RETURNING, so the rows a change touches cannot be reported`, "Stop and tell the person what the message says: nf cannot propose a change on this engine.");
       const scan = scanWrite(r.text);
-      if (scan.more) stop("REFUSED", "propose takes one statement: nothing may follow its semicolon");
+      if (scan.more) stop("REFUSED", "propose takes one statement: nothing may follow its semicolon", NEXT.propose);
       // The token is bound to whole rows, so the runtime chooses what the write returns. A narrower
       // RETURNING of the script's own would leave the token blind to the columns it leaves out.
-      if (scan.returning) stop("REFUSED", "propose adds RETURNING itself, so that the change is bound to whole rows of its table: remove the statement's RETURNING clause");
+      if (scan.returning) stop("REFUSED", "propose adds RETURNING itself, so that the change is bound to whole rows of its table: remove the statement's RETURNING clause", NEXT.propose);
       // Only the target table's rows: RETURNING * of an UPDATE ... FROM or a DELETE ... USING would add
       // the joined tables' columns, which the token is not about and whose names may clash with the
       // target's. The target is named by its alias when the statement gives it one, since the table's own
@@ -985,7 +1138,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // On a line of its own, so that a trailing -- comment cannot swallow it.
       const text = `${scan.body}\nRETURNING ${target}.*`;
       takeStatements(1);
-      let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card.identifiers.unquotedFold))).find((k) => k.kind === "primary")?.columns ?? []) : [];
+      let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card))).find((k) => k.kind === "primary")?.columns ?? []) : [];
       // The write runs in a transaction on the writer identity, and the transaction is rolled back.
       const res = await writerTx(adapter, ev.source, (tx) => touch(tx, adapter, { source: ev.source, text: tagged(adapter, text, ev.ref), params: r.params, verb, table, pk }), false);
       const affected = res.affected;
@@ -1016,17 +1169,18 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       const token = "chg_" + (keyed ? keyed.digest(binding) : sha(binding)).slice(0, 16);
       let before = (verb === "UPDATE" && !pk.length ? [] : [...res.before].sort(order)).slice(0, SAMPLE);
       let after = [...res.after].sort(order).slice(0, SAMPLE);
-      const limited = restricted.get(ev.source)?.samples(r.text, tableName, before, after);
+      const limited = restricted.get(ev.source)?.samples(r.text, { rows: before, columns: res.beforeColumns }, { rows: after, columns: res.afterColumns });
       if (limited) {
         ({ before, after } = limited);
-        if (limited.withheld) warnings.push(`${ev.ref}: the change's after sample is withheld, because the statement is exposed to a restricted column and may have copied a value into another column`);
+        if (limited.withheldBefore) warnings.push(`${ev.ref}: the change's before sample is withheld, because a column it returned is not a plain column of a table, such as a column of a view or of a table with rules, and may show a restricted value`);
+        if (limited.withheldAfter) warnings.push(`${ev.ref}: the change's after sample is withheld, because the statement is exposed to a restricted column and may have copied a value into another column`);
       }
       const change = { token, source: ev.source, verb, table: tableName, statement: r.text, params: r.params, affected, sample: { before, after }, approved: approve.has(token) };
       pendingChanges.set(token, { source: ev.source, text, params: r.params, verb, table, pk, affected, pre, post });
       if (!changes.some((x) => x.token === token)) changes.push({ token, source: ev.source, verb, table: tableName, affected, applied: false });
       const ranAt = new Date().toISOString();
       Object.assign(ev, { affected, token, committed: false, elapsed_ms: Math.round(performance.now() - t), ran_at: ranAt });
-      folder?.append({ key, ref: ev.ref, kind: "propose", source: ev.source, statement: r.text, params: r.params, change, writer: adapter.writerUser, ran_at: ranAt });
+      journal({ key, ref: ev.ref, kind: "propose", source: ev.source, statement: r.text, params: r.params, change, writer: adapter.writerUser, ran_at: ranAt });
       group(ev.phase);
       progress(`  ${ev.ref} · propose ${verb} ${tableName} · ${affected} rows · rolled back · ${token}`);
       return { change };
@@ -1035,8 +1189,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const applyChange = async (adapter: Adapter, ev: EvidenceEntry, key: string, t: number) => {
       const token = ev.token!;
       const p = pendingChanges.get(token);
-      if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run. Propose it first; its token must be approved`);
-      if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: start the run in apply mode with this token approved`);
+      if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run, so this run cannot commit it`);
+      if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: only a run that a person starts in apply mode, with this token approved, commits it`);
       // The token is claimed in the same synchronous step as the check, before the first await, so that
       // two apply() calls started at once cannot both pass it. A claim is never given back: an apply that
       // failed may have failed after its commit, so its token is not tried again in this run.
@@ -1090,7 +1244,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       changes.find((x) => x.token === token)!.applied = true;
       const ranAt = new Date().toISOString();
       Object.assign(ev, { statement: p!.text, params: p!.params, affected, committed: true, elapsed_ms: Math.round(performance.now() - t), ran_at: ranAt });
-      folder?.append({ key, ref: ev.ref, kind: "apply", source: ev.source, statement: p!.text, params: p!.params, applied, writer: adapter.writerUser, ran_at: ranAt });
+      journal({ key, ref: ev.ref, kind: "apply", source: ev.source, statement: p!.text, params: p!.params, applied, writer: adapter.writerUser, ran_at: ranAt });
       group(ev.phase);
       progress(`  ${ev.ref} · apply ${token} · ${affected} rows · committed`);
       return { applied };
@@ -1101,8 +1255,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       let isStop: boolean;
       if (e instanceof DbError) {
         // The engine's message on an exposed statement may quote a restricted value, so only its code and SQLSTATE remain.
-        // The check reads the statement without its trace comment, as the evidence keeps it.
-        const scrub = ev.statement ? restricted.get(ev.source) : undefined;
+        // The check reads the statement without its trace comment, as the evidence keeps it. The adapter's own effects
+        // refusal is kept: nf builds it from catalog names before anything is sent, so it quotes no value, and the
+        // journal must hold it for a replay to give the same advice as the run.
+        const scrub = ev.statement && !isOutside(e) ? restricted.get(ev.source) : undefined;
         const message = scrub?.exposure(ev.statement!) ? scrub.withheldMessage(e.code, e.sqlstate) : e.message;
         err = { code: e.code, message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...(e.position !== undefined ? { position: e.position } : {}), ...(e.candidates ? { candidates: e.candidates } : {}) };
         // The engine's message and position may quote the statement as it was sent, trace comment and all.
@@ -1119,7 +1275,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // The guard refused the statement and sent nothing, or its result was refused for a restricted column.
         // The refusal is journaled so that a replay ends with it too.
         if ((e instanceof GuardError || e instanceof RestrictedError) && key && !opts.replay)
-          folder?.append({ key, ref: ev.ref, kind: ev.kind, source: ev.source, statement: ev.statement, params: ev.params, error: err as unknown as Record<string, unknown> });
+          journal({ key, ref: ev.ref, kind: ev.kind, source: ev.source, statement: ev.statement, params: ev.params, error: err as unknown as Record<string, unknown> });
       } else if (e instanceof UsageError || e instanceof SignOnError) {
         err = { code: e.code, message: e.message };
         isStop = true;
@@ -1128,23 +1284,29 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         isStop = true;
       }
       Object.assign(ev, { elapsed_ms: Math.round(performance.now() - t), error: err });
+      // The raise site's own advice stays on the host: the journal and the sandbox get the error without it. The
+      // cause is read from the error as it is journaled, so that a replay finds the same advice.
+      const next =
+        (e instanceof StopError || e instanceof UsageError || e instanceof SignOnError ? e.next : undefined) ??
+        causeNext(err.code, err.message, ev.source);
+      if (next) siteNext.set(ev.ref, next);
       // A failed call is journaled under its key, so that a replay gives the same failure. A resume runs it again.
       if (key && e instanceof DbError && !opts.replay)
-        folder?.append({ key, ref: ev.ref, kind: ev.kind, source: ev.source, statement: ev.statement, params: ev.params, error: err as unknown as Record<string, unknown> });
+        journal({ key, ref: ev.ref, kind: ev.kind, source: ev.source, statement: ev.statement, params: ev.params, error: err as unknown as Record<string, unknown> });
       group(ev.phase);
       progress(`  ${ev.ref} · ${ev.label} · ${isStop ? "refused" : "failed"} ${err.code}`);
-      if (isStop) halt({ ...err, ref: ev.ref });
-      else warnings.push(`${ev.ref} (${ev.label}) failed: ${err.code}`);
+      if (isStop) halt({ ...err, ref: ev.ref }, next);
+      else warnings.push(`${ev.ref} (${ev.label}) failed: ${err.code}. ${hintOf(err.code, next).next}`);
       return { error: { ...err, ref: ev.ref, stop: isStop } };
     };
 
     const save = (payload: { name: string; rows: unknown[] }) => {
       const { name, rows } = payload;
       try {
-        if (!folder) stop("REFUSED", "save: this run keeps no run folder (--no-journal)");
+        if (!folder) stop("REFUSED", "save: this run keeps no run folder (--no-journal)", "Run the script again without --no-journal, or return the rows instead of saving them.");
         const { path, bytes } = folder!.saveArtifact(name, rows, (bytes) => {
           if (spent.artifactBytes + bytes > limits.artifactBytes)
-            stop("BUDGET_EXCEEDED", `save: ${name} is ${bytes} bytes, and ${limits.artifactBytes - spent.artifactBytes} of the artifact budget of ${limits.artifactBytes} bytes are left`);
+            stop("BUDGET_EXCEEDED", `save: ${name} is ${bytes} bytes, and ${limits.artifactBytes - spent.artifactBytes} of the artifact budget of ${limits.artifactBytes} bytes are left`, NEXT.artifact);
         });
         spent.artifactBytes += bytes;
         const a = { artifact: name, path, rows: rows.length, columns: Object.keys((rows[0] as object) ?? {}) };
@@ -1154,7 +1316,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       } catch (e) {
         // A refused save ends the run like any other refusal, even when the script catches it.
         const err = { code: e instanceof StopError || e instanceof UsageError ? e.code : "INTERNAL", message: (e as Error).message };
-        halt(err);
+        halt(err, e instanceof StopError || e instanceof UsageError ? e.next : undefined);
         return { error: { ...err, stop: true } };
       }
     };
@@ -1178,30 +1340,45 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      * budget bounds both the reads and the notes a run can write. A replay sends nothing, so it takes the note's id
      * from the journal and spends nothing. A refusal ends the run, like a refused save.
      */
-    const proposeNote = async (req: NoteRequest) => {
+    const proposeNote = (req: NoteRequest) => costed(() => proposeNoteUncosted(req));
+    const proposeNoteUncosted = async (req: NoteRequest) => {
+      let key = "";
+      let source = "";
       try {
         const p = checkProposal(req, evidence);
         // A note outlives the run, so it is about a configured source. The workspace's tables last only for the run.
-        if (p.source === WORKSPACE || !Object.hasOwn(opts.sources, p.source))
+        if (p.source === WORKSPACE || !sourceNames.includes(p.source))
           throw new UsageError(`notes.propose: ${p.source} is not a configured source, and a note is about a table of one; the workspace's tables last only for the run`, "BAD_ARGS");
-        const key = keyOf(["note", p]);
+        key = keyOf(["note", p]);
+        source = p.source;
         if (opts.replay) {
           const e = replayed.get(key);
           if (!e) stop("REPLAY_MISS", `notes.propose (${p.table}) is not in the journal of ${opts.replay}: a replay sends nothing`);
+          creditFrom(e);
+          // A proposal the original run refused ends the replay with the same refusal.
+          if (e!.error) {
+            const err = e!.error as { code: string; message: string };
+            halt(err, causeNext(err.code, err.message, source));
+            return { error: { ...err, stop: true } };
+          }
           const id = (e!.note as Note).id;
           replayedNoteIds.add(id);
           return { id };
         }
-        if (!opts.notesDir) stop("REFUSED", "notes.propose: this run has no notes folder");
+        if (!opts.notesDir) stop("REFUSED", NO_NOTES, NEXT.noNotes);
         takeStatements(1);
         const note = await buildNote(p, runId, adapters.get(p.source)!.catalog);
         proposedNotes.set(note.id, note);
-        folder?.append({ key, ref: "", kind: "note", source: note.source, note: note as unknown as Record<string, unknown> });
+        journal({ key, ref: "", kind: "note", source: note.source, note: note as unknown as Record<string, unknown> });
         progress(`  note ${note.id} · ${note.subject.table}${note.subject.column ? `.${note.subject.column}` : ""} · proposed`);
         return { id: note.id };
       } catch (e) {
         const err = { code: e instanceof StopError || e instanceof UsageError || e instanceof DbError ? e.code : "INTERNAL", message: (e as Error).message };
-        halt(err);
+        // A refusal of the proposal itself is journaled under its key, so that a replay ends with it too. A spent
+        // budget is not: a replay spends nothing, so it never stops on one.
+        if (key && !opts.replay && (e instanceof UsageError || e instanceof DbError || (e instanceof StopError && e.code === "REFUSED")))
+          journal({ key, ref: "", kind: "note", source, error: err });
+        halt(err, e instanceof StopError || e instanceof UsageError ? e.next : undefined);
         return { error: { ...err, stop: true } };
       }
     };
@@ -1210,11 +1387,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      * for them. A replay charges nothing, as for any call.
      */
     const charge = async (name: string, n: number) => {
-      if (opts.replay) return;
+      // A replay spends nothing, but the script's rows meter counts the rows as the original run did.
+      if (opts.replay) {
+        credit.rows += n;
+        return;
+      }
       for (;;) {
-        if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+        if (fatal) stop(fatal.code as Code, fatal.message, fatal.next);
         const free = limits.rows - spent.rows;
-        if (n > free) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: local.table ${name} has ${n} rows and ${Math.max(0, free)} are left`);
+        if (n > free) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: local.table ${name} has ${n} rows and ${Math.max(0, free)} are left`, NEXT.load);
         if (free - reservedRows >= n) break;
         await new Promise<void>((resolve) => rowWaiters.push(resolve));
       }
@@ -1256,7 +1437,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             workspace.release(name);
             return answer;
           }
-          if (answer.truncated) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${answer.ref} had more rows than were left, and a workspace table never holds a cut result`);
+          if (answer.truncated) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${answer.ref} had more rows than were left, and a workspace table never holds a cut result`, NEXT.load);
           ({ rows, ref: from } = answer);
           // The answer's columns lost their origins on the way to the sandbox; the host's record of the call keeps them.
           columns = returned.get(answer.ref)?.columns ?? answer.columns;
@@ -1312,25 +1493,27 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      * does not know is BAD_ARGS. The answer is journaled, so that a replay, which neither reads a catalog nor knows the
      * restricted columns, builds the same statements.
      */
-    const resolveTable = async (source: string, table: unknown, what: string): Promise<{ columns: CatalogColumn[]; restricted: string[] }> => {
+    const resolveTable = (source: string, table: unknown, what: string) => costed(() => resolveTableUncosted(source, table, what));
+    const resolveTableUncosted = async (source: string, table: unknown, what: string): Promise<{ columns: CatalogColumn[]; restricted: string[] }> => {
       if (typeof table !== "string" || !table) throw new UsageError(`${what}: name a table, as catalog.columns takes it`, "BAD_ARGS");
       const key = keyOf(["table", source, table]);
       const unknown = `${what}: source ${source} has no table ${table}`;
       if (opts.replay) {
         const e = replayed.get(key);
         if (!e) stop("REPLAY_MISS", `${what} (${table}) is not in the journal of ${opts.replay}: a replay sends nothing`);
+        creditFrom(e);
         if (e!.error) throw new UsageError(unknown, "BAD_ARGS");
         return { columns: e!.columns as CatalogColumn[], restricted: (e!.restricted as string[] | undefined) ?? [] };
       }
       // The lookup costs one statement when the run reads it, and nothing when an earlier call already did.
       const columns = await catalogFor(source).columns(table, () => takeStatements(1));
       if (!columns.length) {
-        folder?.append({ key, ref: "", kind: "table", source, error: { code: "BAD_ARGS", message: unknown } });
+        journal({ key, ref: "", kind: "table", source, error: { code: "BAD_ARGS", message: unknown } });
         throw new UsageError(unknown, "BAD_ARGS");
       }
       const keyed = restricted.get(source);
       const hidden = columns.filter((c) => keyed?.isRestricted({ schema: c.schema, table: c.table, column: c.name })).map((c) => c.name);
-      folder?.append({ key, ref: "", kind: "table", source, columns, restricted: hidden });
+      journal({ key, ref: "", kind: "table", source, columns, restricted: hidden });
       return { columns, restricted: hidden };
     };
     /** Check that a sample or a profile names a configured source, which the workspace is not. */
@@ -1420,10 +1603,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         const rows = plans.map(({ col, isRestricted, measures }, i) => profileRow(col, measures, isRestricted, answers[i]!.ref ?? answers[i]!.error?.ref ?? "", answers[i]!));
         const ms = Math.round(performance.now() - t);
         const cached = answers.every((a) => a.cached);
+        // The script gets the time the profile took. When the journal answered every statement, that is the time the
+        // run that journaled the profile recorded, as for any call the journal answers, so a replay or a resume shows
+        // the script what the original showed it.
+        const key = keyOf(["profile", source, params[0]]);
+        const journaled = cached ? (opts.replay ? replayed.get(key) : earlier?.entries.find((e) => e.key === key && e.kind === "profile"))?.elapsed_ms : undefined;
+        const elapsedMs = typeof journaled === "number" ? journaled : ms;
+        if (!opts.replay) journal({ key, ref: ev.ref, kind: "profile", source, elapsed_ms: elapsedMs });
         Object.assign(ev, { rows: rows.length, truncated: false, elapsed_ms: ms, cached, ran_at: new Date().toISOString() });
         group(ev.phase);
         progress(`  ${ev.ref} · ${source} · ${ev.label} · ${rows.length} columns`);
-        return { ref: ev.ref, label: ev.label, columns: PROFILE_COLUMNS, rows, truncated: false, source, elapsedMs: ms, cached };
+        return { ref: ev.ref, label: ev.label, columns: PROFILE_COLUMNS, rows, truncated: false, source, elapsedMs, cached };
       } catch (e) {
         return failed(e, ev, undefined, undefined, t, "");
       }
@@ -1488,10 +1678,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     clearTimeout(timer);
 
     if (fatal) {
-      const f = fatal as { code: Code; message: string; ref?: string };
+      const f = fatal as { code: Code; message: string; ref?: string; next?: string };
       const ev = f.ref ? evidence.find((x) => x.ref === f.ref) : undefined;
       return failWith(f.code, f.message, {
         ...(f.ref ? { ref: f.ref } : {}),
+        ...(f.next ? { next: f.next } : {}),
         ...(ev?.error?.sqlstate ? { sqlstate: ev.error.sqlstate } : {}),
         ...(!outcome.ok && outcome.failure.line ? { at: { line: outcome.failure.line } } : {}),
       });
@@ -1503,7 +1694,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     if (resultErrors.length) return failWith("RESULT_INVALID", `the return value does not match meta.returns: ${resultErrors.join("; ")}`);
     spent.resultBytes = Buffer.byteLength(JSON.stringify(result));
     if (spent.resultBytes > limits.resultBytes)
-      return failWith("BUDGET_EXCEEDED", `the result is ${spent.resultBytes} bytes and this run allows ${limits.resultBytes}. Return totals, or save() the rows`);
+      return failWith("BUDGET_EXCEEDED", `the result is ${spent.resultBytes} bytes and this run allows ${limits.resultBytes}. Return totals, or save() the rows`, {
+        next: "Return totals instead of rows, or save() the rows as an artifact and return what the answer needs from them.",
+      });
     // Field notes are written only by a run that returned, as proposed. A replay writes none: the run it replays did.
     noteIds.push(...replayedNoteIds);
     if (proposedNotes.size && opts.notesDir) {
@@ -1516,9 +1709,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     return finish({ result }, EXIT.ok);
   } catch (e) {
     // Before the script starts: usage, or sign-on. A database error here can only come from signing on.
-    if (e instanceof SignOnError || e instanceof UsageError) return failWith(e.code as Code, e.message);
+    if (e instanceof SignOnError || e instanceof UsageError) return failWith(e.code, e.message, e.next ? { next: e.next } : {});
     // A token of the run's identity that failed verification (AUTH_REQUIRED).
-    if (e instanceof StopError) return failWith(e.code as Code, e.message);
+    if (e instanceof StopError) return failWith(e.code, e.message, e.next ? { next: e.next } : {});
     if (e instanceof DbError) return failWith("SIGN_ON_FAILED", e.message, e.sqlstate ? { sqlstate: e.sqlstate } : {});
     return failWith("INTERNAL", (e as Error)?.stack ?? String(e));
   } finally {
@@ -1540,6 +1733,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       return failWith(failure.code as Code, failure.message, {
         ...at, ref: d.ref!, ...(failure.sqlstate ? { sqlstate: failure.sqlstate } : {}),
         ...(failure.position !== undefined ? { position: failure.position } : {}), ...(failure.candidates ? { candidates: failure.candidates } : {}),
+        ...(siteNext.has(d.ref!) ? { next: siteNext.get(d.ref!) } : {}),
       });
     }
     if (f.name === "ColumnError") return failWith("SCRIPT_UNKNOWN_COLUMN", f.message, at);
@@ -1548,6 +1742,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     if (f.name === "InternalError" && /interrupted/.test(f.message)) return failWith("SCRIPT_CPU_LIMIT", "the script ran 2 s without awaiting a call", at);
     if (/out of memory/i.test(f.message)) return failWith("SCRIPT_MEMORY_LIMIT", "the script used more than 64 MB", at);
     if (/stack overflow/i.test(f.message)) return failWith("SCRIPT_STACK_LIMIT", f.message, at);
+    // A name the script uses that no global and no binding of its own has, such as a misspelled global.
+    if (f.name === "ReferenceError" && /is not defined/.test(f.message))
+      return failWith("SCRIPT_ERROR", `${f.name}: ${f.message}`, { ...at, next: `Use a name the script defines or one of the globals: ${SCRIPT_GLOBALS.join(", ")}.` });
     return failWith("SCRIPT_ERROR", `${f.name}: ${f.message}`, at);
   }
 }

@@ -50,7 +50,7 @@ export interface EarlierRun {
   dir: string;
   entries: JournalEntry[];
   /** What the earlier run recorded about its sources, for a replay that connects to nothing. */
-  sources: { name: string; card: unknown; identity: unknown }[];
+  sources: { name: string; card: unknown; identity: unknown; default?: boolean }[];
 }
 
 /** Read an earlier run for --resume or --replay. */

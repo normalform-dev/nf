@@ -57,7 +57,7 @@ const authRequired = (tool: string, message: string): never => {
 /** The tools of a toolset, or every tool. An unknown toolset is a usage error. */
 export function toolsetTools(tb: Toolbox, toolset?: string): NamedTool[] {
   if (toolset === undefined) return Object.values(tb.tools);
-  const names = tb.toolsets[toolset];
+  const names = Object.hasOwn(tb.toolsets, toolset) ? tb.toolsets[toolset] : undefined;
   if (!names) throw new UsageError(`no toolset ${toolset}. Toolsets: ${Object.keys(tb.toolsets).join(", ") || "none"}`);
   return names.map((n) => tb.tools[n]!);
 }
@@ -122,7 +122,7 @@ export async function bindTools(tb: Toolbox, opts: BindOptions): Promise<BoundTo
   const warnings: string[] = [...tb.warnings];
   const claims = new Map<string, JWTPayload>();
   for (const [service, token] of Object.entries(opts.identity ?? {})) {
-    const s = tb.authServices[service];
+    const s = Object.hasOwn(tb.authServices, service) ? tb.authServices[service] : undefined;
     if (!s) throw new UsageError(`an identity was given for ${service}, which is not an authService. Auth services: ${Object.keys(tb.authServices).join(", ") || "none"}`);
     claims.set(service, await verifyToken(s, token));
     if (s.authorizationServer?.startsWith("http:")) warnings.push(`authService ${service}: its keys were fetched over plain HTTP from ${s.authorizationServer}`);

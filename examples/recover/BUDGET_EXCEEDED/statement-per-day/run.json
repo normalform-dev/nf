@@ -1,0 +1,6 @@
+{
+  "cause": "The script sends one statement per day, past the statement budget of 20.",
+  "budget": {
+    "statements": 20
+  }
+}

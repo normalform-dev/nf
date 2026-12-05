@@ -20,7 +20,7 @@ We'll do this in three steps: point `nf` at the file, call a tool from a script,
 
 ## What you need
 
-- `nf` built as the [README](../README.md#build-nf) describes.
+- `nf` built as the [quickstart](quickstart.md#build-nf) describes.
 - A `tools.yaml` with at least one `postgres` source, whose `user` is a role that may only read, as [Security](security.md#set-up-the-identities) describes. `nf` refuses to read as a role that may write.
 - The environment variables that the file refers to as `${NAME}`, set in your shell.
 
@@ -66,7 +66,7 @@ statement: |
 nf run question.ts --tools-file tools.yaml
 ```
 
-When the folder has no `nf.yaml`, the Toolbox file is the whole configuration, and the run uses its first source. To keep the file beside an `nf.yaml` instead, list it there, relative to `nf.yaml`:
+When `nf` finds no `nf.yaml` in the current folder, or in a parent folder up to the repository root, the Toolbox file is the whole configuration, and the run uses its first source. When it finds one, it adds the Toolbox file's sources to those of that `nf.yaml`, and a Toolbox source with the name of a source in `nf.yaml` stops the command with `BAD_CONFIG`. When the Toolbox files are the whole configuration, `nf types` writes `.nf/types` beside the first Toolbox file by default, writes `.nf/.gitignore` there, and checks the `scripts/` folder beside that file. To keep the file beside an `nf.yaml` instead, list it there, relative to `nf.yaml`:
 
 ```yaml
 toolbox:

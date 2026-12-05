@@ -17,7 +17,7 @@ import { fakeAdapter, opts } from "./fake.js";
 vi.mock("pg", async (importOriginal) => {
   const real = (await importOriginal<{ default: Record<string, unknown> }>()).default;
   const WHO = {
-    user: "reader", superuser: false, version: "17.2", server_program: false, write_files: false, read_files: false,
+    user: "reader", superuser: false, version: "17.2", max_identifier_length: 63, server_program: false, write_files: false, read_files: false,
     create_schema: false, create_table: false, write_table: false,
   };
   class Pool {
@@ -52,6 +52,7 @@ describe("card.schema.json", () => {
       // The stand-in answered, not a server that happens to listen on 127.0.0.1.
       expect([adapter.identity.user, adapter.card.version]).toEqual(["reader", "17.2"]);
       expect(adapter.card.level).toBe(writer ? 3 : 2);
+      expect(adapter.card.identifiers.maxBytes).toBe(63);
       expect(validateCard(adapter.card), errors(validateCard)).toBe(true);
       await adapter.close();
     }

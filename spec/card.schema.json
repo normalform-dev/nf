@@ -34,7 +34,8 @@
       "additionalProperties": false,
       "properties": {
         "quote": { "enum": ["\"", "`", "["], "description": "The character that opens a quoted name. [ closes with ]." },
-        "unquotedFold": { "enum": ["lower", "upper", "none"], "description": "How the engine folds the case of an unquoted name." }
+        "unquotedFold": { "enum": ["lower", "upper", "none"], "description": "How the engine folds the case of an unquoted name." },
+        "maxBytes": { "type": "integer", "minimum": 1, "description": "Contract 1.1. The most bytes an identifier keeps, when the engine silently cuts a longer one to that many bytes of UTF-8 at a character boundary, as PostgreSQL cuts a name to max_identifier_length (63). Absent when the engine keeps or refuses a longer name." }
       }
     },
     "limit": { "enum": ["limit", "fetch-first", "top"], "description": "How the engine limits rows, which decides what sql.limit renders as." },

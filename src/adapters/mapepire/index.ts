@@ -1,4 +1,4 @@
-// The mapepire adapter: spec/adapter.d.ts (contract 1.0) over the Mapepire server of normalform-dev/mapepire-jdbc,
+// The mapepire adapter: spec/adapter.d.ts (contract 1.0) over the Mapepire server of normalform-dev/nf-jdbc-bridge,
 // which wraps any JDBC driver. What differs by engine is in an engine profile (./profiles), as data and a few
 // small functions; this file is the same for every engine.
 //

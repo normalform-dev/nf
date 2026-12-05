@@ -1,0 +1,6 @@
+{
+  "cause": "The optimizer expects the statement to return 60,000 rows, past the estimate budget of 10,000 rows per statement.",
+  "budget": {
+    "estimatedRows": 10000
+  }
+}
