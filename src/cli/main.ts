@@ -134,8 +134,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === "--help" || cmd === "-h") return help(topHelp());
   if (cmd === "help") {
-    if (!rest.length) return help(topHelp());
-    const topic = rest.join(" ");
+    // nf help --help and nf help -h ask for the help of help itself.
+    const topic = rest.map((a) => (a === "--help" || a === "-h" ? "help" : a)).join(" ");
+    if (!topic) return help(topHelp());
     if (TOP_COMMANDS.includes(topic) || topic === "help") return help(commandHelp(topic));
     throw unknownCommand(topic);
   }

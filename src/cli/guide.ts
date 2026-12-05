@@ -138,11 +138,14 @@ function fragmentLines(adapter: Adapter): string[] {
 interface Described {
   listed: ListedSource;
   lines: string[];
+  /** Whether the adapter that signed on has a write path; unknown offline. */
+  writes?: boolean;
 }
 
 async function sourcesSection(input: GuideInput): Promise<string> {
   if (!input.sources.length) return "";
   const lines = new Map<string, string[]>();
+  const writes = new Map<string, boolean>();
   const listed = await listSources(
     { path: input.configPath ?? "nf.yaml" },
     {
@@ -150,6 +153,7 @@ async function sourcesSection(input: GuideInput): Promise<string> {
       entries: input.sources.map((s) => s.entry),
       inspect: (name, adapter) => {
         const card = adapter.card;
+        writes.set(name, Boolean(adapter.transaction));
         lines.set(name, [
           ...(card.notes?.length ? [`- Notes from the dialect card: ${card.notes.join(" ")}`] : []),
           `- Names: ${FOLDS[card.identifiers.unquotedFold] ?? "an unquoted name keeps its case"}, and \`sql.id\` quotes every name with \`${card.identifiers.quote}\`. The portable fragments become:`,
@@ -161,7 +165,7 @@ async function sourcesSection(input: GuideInput): Promise<string> {
   const out = ["## Sources", ""];
   listed.forEach((l, i) => {
     const src = input.sources[i]!;
-    const described: Described = { listed: l, lines: lines.get(l.name) ?? [] };
+    const described: Described = { listed: l, lines: lines.get(l.name) ?? [], writes: writes.get(l.name) };
     out.push(`### ${l.name}${i === 0 ? " (the default source)" : ""}`, "");
     if (l.check && !l.check.ok) {
       const code = l.check.error?.code ?? "INTERNAL";
@@ -170,8 +174,8 @@ async function sourcesSection(input: GuideInput): Promise<string> {
     }
     const level = l.level ? `level ${l.level}: ${LEVELS[l.level]}` : "level unknown, because it has no conformance report";
     out.push(`- Engine: ${l.engine ?? "unknown"}${l.check ? "" : ` (signed on to nothing, so the level comes from the conformance report)`}, ${level}`);
-    const writes = l.level === 3 || src.writer !== undefined;
-    out.push(writes ? `- Writer: ${src.writer ?? "configured"}, so \`propose\` runs a change in a transaction that is rolled back` : "- Writer: none, so the source only reads and `propose` is refused");
+    // Signed on, the adapter says whether it has a write path; offline, the configuration does.
+    out.push((described.writes ?? src.writer !== undefined) ? `- Writer: ${src.writer ?? "configured"}, so \`propose\` runs a change in a transaction that is rolled back` : "- Writer: none, so the source only reads and `propose` is refused");
     if (src.restricted?.length) out.push(`- Restricted columns, whose values arrive only as keyed tokens: ${src.restricted.join(", ")}. Return the tokens, or count and join on them; never filter on the column to learn its values`);
     out.push(...described.lines, "");
   });
@@ -292,17 +296,18 @@ function noConfigSection(): string {
 
 /**
  * The default guide: every section, in order. When it would pass GUIDE_BYTES, the globals' index keeps only the
- * signatures, because each global's topic prints its summary in full.
+ * signatures, because each global's topic prints its summary in full. With all, the globals' and the errors'
+ * indexes are left out, because script.d.ts and the errors topic that follow print both in full.
  */
-async function defaultGuide(input: GuideInput): Promise<string> {
+async function defaultGuide(input: GuideInput, all = false): Promise<string> {
   const sections = (summaries: boolean) => [
     `# NormalForm guide (nf ${surface().version})`,
     runSection(input.mcp),
     sourceText,
     input.configPath ? allowsSection(input) : "",
     toolsSection(input),
-    globalsSection(input.mcp, summaries),
-    errorsSection(input.mcp),
+    all ? "" : globalsSection(input.mcp, summaries),
+    all ? "" : errorsSection(input.mcp),
     topicsSection(input.mcp),
     skillSection(),
   ];
@@ -319,7 +324,8 @@ function scriptTopic(): string {
   return ["## script.d.ts", "", "```ts", text.trimEnd(), "```"].join("\n");
 }
 
-function memberTopic(m: MemberDoc): string {
+/** A global or member in full: its signatures, its doc comment, its examples, and for a global, its members. */
+function memberTopic(m: MemberDoc & { members?: MemberDoc[] }): string {
   return [
     `## ${m.name}`,
     "",
@@ -328,6 +334,7 @@ function memberTopic(m: MemberDoc): string {
     "```",
     ...(m.doc ? ["", m.doc] : []),
     ...m.examples.flatMap((e) => ["", "Example:", "", "```ts", e, "```"]),
+    ...(m.members?.length ? ["", "Members:", "", ...m.members.map((x) => `- \`${x.signatures[0]}\`${x.summary ? `: ${x.summary}` : ""}`)] : []),
   ].join("\n");
 }
 
@@ -450,7 +457,7 @@ export async function guideText(input: GuideInput, topic: string[] = [], all = f
     if (all) throw new UsageError("give a topic or --all, not both");
     return topicText(topic, input.mcp);
   }
-  const head = await defaultGuide(input);
+  const head = await defaultGuide(input, all);
   if (!all) return head;
   const rest = [scriptTopic(), metaTopic(), envelopeTopic(), errorsTopic(), examplesTopic(input.mcp), `## Commands\n\n${topHelp()}`];
   // The cap holds whatever the sources hold: a topic that would pass it is named instead of printed.

@@ -27,15 +27,15 @@ This page lists every command, option, setting, limit and code of `nf` 0.1.0. Fo
 | `nf --version` | Prints the version. `nf -v` does the same | `{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact` |
 <!-- /nf:gen -->
 
-Apart from `--help` and `nf mcp`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the commands.
+Every command prints exactly one JSON document on stdout, and progress lines go to stderr, with three exceptions. Help and `nf guide` print text for agents and people on stdout and exit 0, because an agent's shell tool may keep only stdout and every quote in a script would be escaped inside JSON. `nf mcp` prints only MCP protocol messages. Help is `nf --help`, `nf -h`, `nf help`, `nf help <command>`, `nf <command> --help` and `nf <command> -h`; the first line of `nf --help` sends the reader to `nf guide`, and `--help` anywhere after the command prints that command's help even when the rest of the line would not parse. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, whose `next` says to run `nf guide`, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the commands.
 
 When `check`, `catalog`, `types`, `adapter test`, `sources`, `runs`, `scripts` or `notes` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, a `--script` name with no saved script, a saved script whose comment has a malformed `@param` line, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
 
 ```json
-{ "ok": false, "error": { "code": "USAGE", "message": "..." } }
+{ "ok": false, "error": { "code": "USAGE", "message": "... Run nf run --help.", "next": "...", "see": "nf guide USAGE" } }
 ```
 
-Its `error` has the shape of the envelope's `error`, but the document has no other envelope fields. From reading `meta` onward, `run` prints a full envelope even when it fails before the script starts, for example with `BAD_META`, `TOO_MANY_SOURCES`, `NO_SUCH_RUN` or a sign-on error.
+Its `error` has the shape of the envelope's `error`, but the document has no other envelope fields. `next` says what to do, in one or two sentences, and `see` is the command that explains the code in full. The message of every `USAGE` failure ends by naming the help to read, `Run nf <command> --help.`, or `Run nf --help.` when there is no command. From reading `meta` onward, `run` prints a full envelope even when it fails before the script starts, for example with `BAD_META`, `TOO_MANY_SOURCES`, `NO_SUCH_RUN` or a sign-on error.
 
 ## Options
 
@@ -70,6 +70,8 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--offline` | `guide` | Off | Signs on to nothing, and takes each source's level from its [conformance report](#the-conformance-suite) |
 | `--help`, `-h` | All | Off | Prints the command's help on stdout and exits 0, whatever else the command line holds |
 <!-- /nf:gen -->
+
+Each command takes only the options this table lists for it, and stops with `USAGE` on any other, with a message that lists the options it takes. `nf <command> --help` prints the same list.
 
 `--resume` and `--replay` cannot be used together, and neither works with `--no-journal`. `--toolset` and `--auth` need a Toolbox file, from `--tools-file` or from `toolbox:` in `nf.yaml`, and stop the run with `USAGE` without one. `nf run` checks `--mode`, `--args` and `--budget` before it creates the runs folder, so a mistyped option leaves no folder behind.
 
@@ -712,13 +714,16 @@ The run of `describe` without a statement is the exception to the budgets. It re
 
 | Tool | Arguments | What it does |
 |---|---|---|
+| `guide` | `topic` (optional) | Returns the text of [`nf guide`](#nf-guide) for this server's sources, as Markdown: with no topic, the overview, and with a topic such as `local`, `catalog.profile`, `BUDGET_EXCEEDED` or `example revenue`, that part in full. Its overview describes the modes this server allows, its limits and runs folder, and its named tools and saved scripts. An unknown topic is refused with `USAGE` and the list of topics |
 | `search` | `text` (required) | Looks for the whole text, with spaces at either end removed, as a substring in any case. It runs a script with every source that calls [`catalog.search`](#catalog-content) once, which looks at the tables of each source's default schema, their columns and the [accepted field notes](#field-notes), and leaves out a stale note. It returns `{ run, catalog, tools, scripts }`. `catalog` holds at most 50 rows `{ source, kind, schema, table, column, text }`: first the tables whose names hold the text (`kind: "table"`, `column: null`), then the columns (`kind: "column"`), then the notes (`kind: "note"`); `text` is the table's name, the column's name or the note's text. `tools` and `scripts` list the named tools and saved scripts whose name or description holds the text |
 | `describe` | `source`, `tables`, `statement` (all optional) | Without `statement`, it runs a script that reads the catalog of the tables in the source's default schema, or of the tables named in `tables` by name or as `schema.name` in any case, and returns the TypeScript that `nf types` writes to `tables.d.ts` for them, as text. A name that is not a table ends the run with `SCRIPT_ERROR`. With `statement`, it describes the statement through the engine's parser without running it, and returns `{ run, source, columns }`. Giving both `tables` and `statement` is refused |
 | `run` | `script` (required), `args`, `mode`, `source` | Runs the script with the arguments and returns its envelope as JSON text. `mode` is `observe` (the default) or `propose`, and `propose` is allowed only when the server started with `--mode propose`. `apply` is refused with a message that says to apply from the CLI with `nf run --mode apply --approve <token>`. `source` is the default source, the first of the configuration when it is left out. The run configures only that source unless the script's `meta` sets `sources: "many"`, in which case it configures every source with that one as the default |
 | `<named tool>` | The tool's parameters, as `listTools` gives them | Runs the named tool through `invokeTool`, with the identity of the `NF_AUTH_<SERVICE>` variables, and returns the run's envelope, whose `result` is the rows. The input schema leaves out a parameter that a token claim fills, and does not accept one |
 | `<saved script>` | The script's `@param` arguments, or its `meta.args` | Runs the saved script in `observe` mode through `runSavedScript` and returns the run's envelope |
 
-A tool result is marked with `isError: true` when the run's exit code is not 0, and its text is then the envelope with the run's `error`. The server checks each call's arguments before a run starts: the SDK checks them against the tool's input schema, and `nf` refuses an empty `text`, `script` or `statement`, an empty `tables` list, an unknown `source` and a `mode` it does not allow. A refused call returns `isError: true` with a message, and no run folder exists for it. A saved script that cannot be read is left out with a line on stderr, as `nf scripts` lists it with its error. A named tool or saved script whose name is `search`, `describe` or `run`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`.
+A tool result is marked with `isError: true` when the run's exit code is not 0, and its text is then the envelope with the run's `error`. The server checks each call's arguments before a run starts: the SDK checks them against the tool's input schema, and `nf` refuses an empty `text`, `script` or `statement`, an empty `tables` list, an unknown `source` and a `mode` it does not allow. A refused call returns `isError: true`, and no run folder exists for it. Its text is JSON of the shape `{ "error": { "code", "message", "next", "see" } }`, with `BAD_ARGS` for a bad argument, `NO_SOURCE` for an unknown source, and `REFUSED` for `apply`, or for `propose` on a server started for `observe`. A saved script that cannot be read is left out with a line on stderr, as `nf scripts` lists it with its error. A named tool or saved script whose name is `search`, `describe`, `run` or `guide`, or a saved script with the name of a named tool, stops the server at start with `BAD_CONFIG`.
+
+The server sends MCP `instructions` of at most 2,000 characters, which a client gives its model: call `guide` first, write one script per question and call `run`, follow `error.next` but never work around a refusal or raise a budget to pass a limit, never apply a change but stop after `propose` with its token, affected rows and sample for the person, and report the answer with the run id. A client that cannot install a skill, such as Claude Desktop, gets the skill's rules this way. The `run` tool's description is generated from the script skeleton and the [script globals](#script-globals), so it lists every global.
 
 ## Run folders
 
@@ -735,6 +740,26 @@ The runs directory also holds `ledger.jsonl`, the [ledger of applied tokens](#th
 Each source's `check` has `ok`, the reading `identity` (`user`, `safe`, `can_write` and `reasons`) once the source signed on, the `warnings` a run on the source would carry, and the `error` when the sign-on or the identity check failed. The identity check is the one a run makes before its script starts: the adapter's contract version (`ADAPTER_CONTRACT`), an identity that can bypass read-only mode (`IDENTITY_UNSAFE`, unless the source sets `allowSpecialAuthorities`), and a reading identity that may write (`IDENTITY_MAY_WRITE`, unless the source sets `allowWritableReader`). `nf` closes each source before it checks the next.
 
 A source defined in a Toolbox file will be listed in the same way once `nf.yaml` can name Toolbox files.
+
+## nf guide
+
+`nf guide` prints, as Markdown on stdout, what an agent needs to write a script against this configuration, and exits 0. It finds `nf.yaml` as every other command does. Its default output holds, in this order:
+
+1. How to run a script: the skeleton `nf run - --args '{...}' <<'EOF'`, the exit codes, and the envelope fields to read first, which are `ok`, `result`, `error.next`, `warnings` and `evidence`.
+2. Each source, listed as `nf sources --check` lists it: its engine, its conformance level spelled out (such as "reads, describe and explain, propose"), its writer or none, how it folds unquoted names, its restricted columns, its dialect card's notes, and the SQL that `sql.id`, `sql.limit`, `sql.bucket` and `sql.decimal` become on it, rendered by the same code that renders a run's statements. A source that fails to sign on is listed with its error code and what to do next, and the rest of the guide still prints.
+3. What a run allows: the modes, the limits in effect after `budget` in `nf.yaml`, the field notes folder and whether it exists, and the runs folder, which `--resume`, `--replay` and `save()` need.
+4. The named tools and saved scripts, with their parameters, when there are any.
+5. The section `## Script globals`, with one line for each global and member: its signature and the first sentence of its doc comment.
+6. The error index: each code with who fixes it, and for a code that the script fixes, the first sentence of what to do next.
+7. The topics, and the path of the bundled skill when the package has one.
+
+It lists no tables, because a list of tables needs a scan of the catalog, which is slow on Db2 for i, and `catalog.search` finds a table already. It describes only what the configuration switches on: a source with no writer is described as read-only, and a section for named tools or saved scripts appears only when there are some. The default output stays under 12,000 bytes on `examples/nf.yaml`; when it would pass that, the globals' lines keep only their signatures.
+
+`nf guide <topic>` prints one part in full, and reads no `nf.yaml` and signs on to nothing. The topics are `script` (the whole of `spec/script.d.ts`), any global or member (such as `local`, `catalog.profile` or `budget`), `meta`, `envelope`, `errors`, any error code (its meaning, owner, exit code, what to do next, and the tested recovery examples in `examples/recover/<CODE>/`), `examples`, `example <name>` (one script of `examples/scripts/`), `commands`, and any command, which prints the same text as that command's `--help`. A name that is both a global and a command, such as `catalog`, `notes` or `sources`, prints both, the global first. An unknown topic stops with `USAGE`, and the message lists the topics.
+
+`nf guide --all` prints the default output followed by the topics `script`, `meta`, `envelope`, `errors`, `examples` and `commands`, in at most 40,000 bytes. It leaves out the default's sections `## Script globals` and `## Errors`, because the full `script.d.ts` and the `errors` topic that follow hold everything those sections index. When a topic would take the output past 40,000 bytes, as it can for a configuration with many sources, the guide names that topic at the end instead of printing it. `--offline` signs on to nothing and takes each source's level from its [conformance report](#the-conformance-suite). `--source a,b` describes only those sources. When `nf` finds no `nf.yaml`, the guide prints its static parts and a minimal `nf.yaml` to start from. The MCP server's `guide` tool returns the same text.
+
+The guide reads `src/generated/surface.json`, which `npm run gen` writes from `spec/script.d.ts`, `src/cli/options.ts`, the error codes' documentation in `src/runtime/hints.ts`, the descriptions in `spec/envelope.schema.json` and the default limits. The same command writes the generated tables of this page, between `<!-- nf:gen NAME -->` and `<!-- /nf:gen -->`, and `npm run gen -- --check` fails with a diff when any of them differs from its source, as the unit tests do.
 
 ## The spec files
 
