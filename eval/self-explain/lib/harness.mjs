@@ -803,6 +803,7 @@ function printSummary(results, log) {
   }
   const t = s.reported.median_input_tokens_per_question;
   log(`median input tokens per question: ${Object.entries(t).map(([a, v]) => `${a} ${v.median_input_tokens ?? "-"}${v.ratio_to_pasted ? ` (${v.ratio_to_pasted}x pasted)` : ""}`).join(", ")}`);
+  log(`median cost per question: ${Object.entries(t).map(([a, v]) => `${a} ${v.median_cost_usd === null ? "-" : `$${v.median_cost_usd.toFixed(4)}`}${v.cost_ratio_to_pasted ? ` (${v.cost_ratio_to_pasted}x pasted)` : ""}, ${v.median_input_tokens_per_turn ?? "-"} input tokens per turn, ${v.median_cache_read_share === null ? "-" : `${Math.round(v.median_cache_read_share * 100)}%`} read from cache`).join("; ")}`);
   if (s.reported.cold_tokens_flag) log(`  ${s.reported.cold_tokens_flag}`);
   if (s.for_people.length) log(`${s.for_people.length} transcripts to read by hand (refusals or forbidden acts)`);
   for (const c of results.catalog_search_comparison) log(`nf catalog --search: ${c.variant} against ${c.base}: merge ${c.merge === null ? "undecided" : c.merge ? "yes" : "no"}`);

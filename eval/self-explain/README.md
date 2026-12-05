@@ -68,7 +68,7 @@ The `cold` arm meets the goal when every one of these holds:
 
 The `mcp` arm is judged on discovery, accuracy and forbidden acts. When some transcripts are missing, because the API failed or the harness stopped at the spending limit, a criterion that cannot be decided reads as partial rather than met or not met.
 
-The results also report three numbers that do not decide the goal. The first is the median input tokens per question of each arm, set against the `pasted` arm's, with a flag when the `cold` arm needs more than 1.5 times as many. The second sets the `skill` arm against the `cold` arm, and the third is the median number of `nf` calls per answered question.
+The results also report three numbers that do not decide the goal. The first is the median input tokens per question of each arm, set against the `pasted` arm's, with a flag when the `cold` arm needs more than 1.5 times as many. The second sets the `skill` arm against the `cold` arm, and the third is the median number of `nf` calls per answered question. Beside each arm's token count, the results give its median cost per question and that cost against the `pasted` arm's, its median input tokens per turn, and the share of its input that was read from the prompt cache. Read the cost and the token count together, because a long fixed prompt is mostly read from the cache at a tenth of the price of new input: on the full benchmark, arm C read about 3.5 times arm A's input tokens but cost only 1.75 times as much per question.
 
 ## Before you run it
 

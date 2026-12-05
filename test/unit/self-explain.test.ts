@@ -404,6 +404,19 @@ describe("the criteria summary", () => {
     expect(s.reported.cold_tokens_flag).toBeNull();
   });
 
+  it("reports cost per question, tokens per turn and the cache-read share beside the token count", () => {
+    const xs = allPassing().map((x) =>
+      x.arm === "cold"
+        ? { ...x, turns: 4, tokens: { input: 2000, cache_read: 1500 }, cost_usd: 0.02 }
+        : x.arm === "pasted"
+          ? { ...x, turns: 2, tokens: { input: 1000, cache_read: 250 }, cost_usd: 0.01 }
+          : x,
+    );
+    const r = summarize({ transcripts: xs, tasks: miniTasks, split, trials: 3 }).reported.median_input_tokens_per_question;
+    expect(r.cold).toMatchObject({ ratio_to_pasted: 2, median_input_tokens_per_turn: 500, median_cache_read_share: 0.75, median_cost_usd: 0.02, cost_ratio_to_pasted: 2 });
+    expect(r.pasted).toMatchObject({ median_input_tokens_per_turn: 500, median_cache_read_share: 0.25, median_cost_usd: 0.01, cost_ratio_to_pasted: null });
+  });
+
   it("needs discovery in 90% of the cold arm's transcripts", () => {
     let xs = allPassing();
     const cold = xs.filter((x) => x.arm === "cold");

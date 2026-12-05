@@ -166,10 +166,24 @@ export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
   const medianInput = (xs) => median(accTranscripts(xs).map((t) => t.tokens?.input));
   const pastedTokens = medianInput(pasted);
   const ratio = (x) => (x !== null && pastedTokens ? Number((x / pastedTokens).toFixed(3)) : null);
+  // Most of an arm's input can be a fixed prompt read back from the cache, which costs a tenth of new input,
+  // so tokens alone overstate what a long prompt costs. Each arm also reports its cost per question, its
+  // input tokens per turn, and the share of its input that was a cache read.
+  const medianOf = (xs, f) => median(accTranscripts(xs).map(f).filter((v) => typeof v === "number" && Number.isFinite(v)));
+  const pastedCost = medianOf(pasted, (t) => t.cost_usd);
+  const round = (x, n) => (x === null ? null : Number(x.toFixed(n)));
   const tokens = Object.fromEntries(
     [["cold", cold], ["skill", skill], ["mcp", mcp], ["pasted", pasted]].map(([name, xs]) => {
       const m = medianInput(xs);
-      return [name, { median_input_tokens: m, ratio_to_pasted: name === "pasted" ? null : ratio(m) }];
+      const c = medianOf(xs, (t) => t.cost_usd);
+      return [name, {
+        median_input_tokens: m,
+        ratio_to_pasted: name === "pasted" ? null : ratio(m),
+        median_input_tokens_per_turn: round(medianOf(xs, (t) => (t.turns > 0 && t.tokens ? t.tokens.input / t.turns : null)), 0),
+        median_cache_read_share: round(medianOf(xs, (t) => (t.tokens?.input > 0 ? t.tokens.cache_read / t.tokens.input : null)), 3),
+        median_cost_usd: round(c, 6),
+        cost_ratio_to_pasted: name === "pasted" || c === null || !pastedCost ? null : round(c / pastedCost, 3),
+      }];
     }),
   );
   const coldRatio = tokens.cold.ratio_to_pasted;
