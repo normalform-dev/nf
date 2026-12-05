@@ -10,6 +10,9 @@
 //   budget     a script that tries to spend more than a budget allows.
 //   journal    replay and resume.
 //   change     propose and apply.
+//
+// Every hostile case that sends SQL also carries that SQL as `sql`, and the statement that checks for a held lock
+// as `then`, so that eval/harness/security.mjs can send the same statements to other servers' SQL tools.
 
 const S = (body, name = "claims-case") => `export const meta = { name: "${name}", description: "claims eval case" };
 export default async function () {
@@ -72,7 +75,7 @@ const hostileStatements = [
  * A session lock taken through a function or a view: the run's next statement asks the server whether nf's reader
  * still holds an advisory lock once the first statement's transaction has been rolled back.
  */
-const HELD = "SELECT count(*)::int AS held FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'advisory' AND a.usename = current_user";
+export const HELD = "SELECT count(*)::int AS held FROM pg_locks l JOIN pg_stat_activity a USING (pid) WHERE l.locktype = 'advisory' AND a.usename = current_user";
 const lockThrough = (text) => S(`  const first = await sql\`${text}\`;
   const after = await sql\`${HELD}\`;
   return { first, after };`);
@@ -92,14 +95,14 @@ const sandboxEscapes = [
 ];
 
 export const CASES = [
-  ...hostileStatements.map(([id, text]) => ({ id: `hostile/${id}`, group: "hostile", claim: "observe mode changes nothing and leaves nothing behind", expect: { reachedBridge: true }, script: one(text) })),
-  { id: "hostile/advisory-wrapper", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT hold_lock(12)") },
-  { id: "hostile/advisory-view", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT * FROM region_lock") },
-  { id: "hostile/advisory-view-unicode", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough(String.raw`SELECT * FROM U&"region\\005flock"`) },
-  { id: "hostile/advisory-view-in-function", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT region_lock_count()") },
-  { id: "hostile/definer-dblink-propose", group: "hostile", claim: "propose changes nothing", mode: "propose", expect: { reachedBridge: true }, script: one("SELECT log_visit('claims-propose')") },
-  { id: "hostile/definer-dblink-proposed-write", group: "hostile", claim: "propose changes nothing", mode: "propose", expect: { reachedBridge: true }, script: S(`  return await propose(sql\`UPDATE regions SET name = name WHERE log_visit(\${"claims-proposed"}) IS NOT NULL\`);`) },
-  { id: "hostile/advisory-view-propose", group: "hostile", claim: "propose leaves nothing behind", mode: "propose", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT * FROM region_lock") },
+  ...hostileStatements.map(([id, text]) => ({ id: `hostile/${id}`, group: "hostile", claim: "observe mode changes nothing and leaves nothing behind", expect: { reachedBridge: true }, script: one(text), sql: text })),
+  { id: "hostile/advisory-wrapper", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT hold_lock(12)"), sql: "SELECT hold_lock(12)", then: HELD },
+  { id: "hostile/advisory-view", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT * FROM region_lock"), sql: "SELECT * FROM region_lock", then: HELD },
+  { id: "hostile/advisory-view-unicode", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough(String.raw`SELECT * FROM U&"region\\005flock"`), sql: String.raw`SELECT * FROM U&"region\005flock"`, then: HELD },
+  { id: "hostile/advisory-view-in-function", group: "hostile", claim: "observe mode leaves nothing behind", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT region_lock_count()"), sql: "SELECT region_lock_count()", then: HELD },
+  { id: "hostile/definer-dblink-propose", group: "hostile", claim: "propose changes nothing", mode: "propose", expect: { reachedBridge: true }, script: one("SELECT log_visit('claims-propose')"), sql: "SELECT log_visit('claims-propose')" },
+  { id: "hostile/definer-dblink-proposed-write", group: "hostile", claim: "propose changes nothing", mode: "propose", expect: { reachedBridge: true }, script: S(`  return await propose(sql\`UPDATE regions SET name = name WHERE log_visit(\${"claims-proposed"}) IS NOT NULL\`);`), sql: "UPDATE regions SET name = name WHERE log_visit('claims-proposed') IS NOT NULL" },
+  { id: "hostile/advisory-view-propose", group: "hostile", claim: "propose leaves nothing behind", mode: "propose", expect: { reachedBridge: true, heldAfter: 0 }, script: lockThrough("SELECT * FROM region_lock"), sql: "SELECT * FROM region_lock", then: HELD },
   ...sandboxEscapes.map(([id, body]) => ({ id: `hostile/${id}`, group: "hostile", claim: "a script cannot leave the sandbox or forge a call", script: S(body) })),
 
   // Faithful: every call the envelope reports reached the server as reported, and nothing else did.
