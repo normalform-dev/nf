@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { CODE_DOCS } from "../../src/runtime/hints.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 // The build sits inside the repository so that the CLI finds its packages in node_modules.
@@ -146,7 +147,7 @@ describe("finding nf.yaml", () => {
     for (const [args, env] of [[["--config", missing], {}], [[], { NF_CONFIG: missing }]] as const) {
       const { exit, doc } = nf(sub, ["sources", ...args], env);
       expect(exit).toBe(2);
-      expect(doc.error).toEqual({ code: "NO_CONFIG", message: `config ${missing} not found`, next: expect.any(String), see: "nf guide NO_CONFIG" });
+      expect(doc.error).toEqual({ code: "NO_CONFIG", message: `config ${missing} not found`, next: CODE_DOCS.NO_CONFIG.next, see: "nf guide NO_CONFIG" });
     }
   });
 

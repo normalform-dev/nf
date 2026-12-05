@@ -198,12 +198,10 @@ describe("the recovery pairs", () => {
         expect((fails.doc.error as { code?: string } | undefined)?.code, JSON.stringify(fails.doc.error)).toBe(code);
         expect(fails.exit).toBe(CODES[code as keyof typeof CODES]);
         // The error says what to do next, and fixed.ts follows that advice. NO_SOURCE stops the command before any run
-        // starts, and the command's own failure document carries no advice yet.
-        if (code !== "NO_SOURCE") {
-          const error = fails.doc.error as { next?: unknown; see?: unknown };
-          expect(error.next, `${code}/${cause}: error.next`).toMatch(/^[A-Z].+\.$/);
-          expect(error.see).toBe(`nf guide ${code}`);
-        }
+        // starts, so its advice is in the command's failure document rather than an envelope.
+        const error = fails.doc.error as { next?: unknown; see?: unknown };
+        expect(error.next, `${code}/${cause}: error.next`).toMatch(/^[A-Z].+\.$/);
+        expect(error.see).toBe(`nf guide ${code}`);
         const fixed = await nf(["run", join(dir, "fixed.ts"), ...runOptions({ ...r, ...r.fixed })], r.toolboxOnly);
         expect(fixed.doc.error, `${code}/${cause}/fixed.ts`).toBeUndefined();
         expect(fixed.exit).toBe(0);

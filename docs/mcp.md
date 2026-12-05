@@ -17,7 +17,7 @@ The server talks to the client over its standard input and output, so you do not
 node dist/src/cli/main.js mcp --config examples/nf.yaml
 ```
 
-It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client. Press Ctrl-D to stop it. If the configuration has a problem, it prints the error on stderr instead, such as `nf mcp: NO_CONFIG: config examples/nf.yaml not found`, and exits with the exit code of that error.
+It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client. Press Ctrl-D to stop it. If the configuration has a problem, it prints the error on stderr instead, such as `nf mcp: NO_CONFIG: config examples/nf.yaml not found`, followed by a line that starts with `nf mcp: next:` and says what to do, and exits with the exit code of that error.
 
 ## Add it to the client
 
