@@ -172,6 +172,8 @@ Phase 4 makes Normal Form reachable without a shell and from teams that already 
 
 Phase 5 publishes the benchmark of phase 3 so that others can rerun it, extended to Db2 for i and to the surfaces of phase 4. BIRD Mini-Dev has no Db2 for i questions, so the Db2 for i part uses the private-schema set, loaded on the IBM i. Phase 5 also writes the spec draft from the schemas of phases 1 and 2, checks that the names `normalform` and `nf` are free, and proposes `kind: script` to the MCP Toolbox maintainers.
 
+The spec draft is [spec/README.md](spec/README.md).
+
 **Gate:**
 
 - Two reviewers from outside the project have reviewed the spec draft, one of them an MCP Toolbox maintainer, and each point they raised is either changed in the spec or answered in it.
