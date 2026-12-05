@@ -399,10 +399,10 @@ const CASES: Case[] = [
   },
   {
     id: "cancel.byCall", level: 2, title: "cancel(callId) stops that statement only, and cancel of an id not running is ignored", behind: "cancel(callId)",
-    async run({ adapter }) {
+    async run({ adapter, card }) {
       const opts = (callId: string) => ({ maxRows: 1, timeoutMs: CASE_TIMEOUT_MS, callId });
       // Two statements that would run for hours, started at once. An adapter that runs one statement at a time
-      // queues the second; it must still survive the cancel of the first.
+      // queues the second, or refuses it, and the case then tests cancel on the first alone.
       const first = rejection(adapter.execute(SLOW_STATEMENT, [], opts("conformance-first")), "a cancelled statement");
       const second = rejection(adapter.execute(SLOW_STATEMENT, [], opts("conformance-second")), "a cancelled statement");
       // A check below may fail before both are awaited; their outcome is then of no interest.
@@ -412,6 +412,12 @@ const CASES: Case[] = [
         await sleep(300);
         await adapter.cancel("conformance-not-running");
         check(!(await settles(first, 300)), "cancel of an id that is not running stopped a statement");
+        let refused: { code?: unknown; message?: unknown } | undefined;
+        if (await settles(second, 0)) {
+          refused = await second;
+          check(card.features?.concurrentStatements !== true,
+            `the card states features.concurrentStatements, and a second statement started at once failed with ${show(refused.code)} (${String(refused.message)}) before any cancel`);
+        }
         // A call id is ignored until its statement is running, so the cancel is repeated until it lands.
         let stopped = false;
         for (const t0 = performance.now(); !stopped && performance.now() - t0 < QUICK_MS; ) {
@@ -421,6 +427,7 @@ const CASES: Case[] = [
         check(stopped, `cancel("conformance-first") did not stop its statement within ${QUICK_MS} ms`);
         const e = await first;
         check(e.code === "TIMEOUT", `the cancelled statement failed with ${show(e.code)} (${String(e.message)})`);
+        if (refused) return `the adapter refused a second statement while one ran, with ${show(refused.code)}, so cancel was tested on one statement`;
         check(!(await settles(second, 500)), "cancel of one call id also stopped the other statement");
         let stoppedToo = false;
         for (const t0 = performance.now(); !stoppedToo && performance.now() - t0 < QUICK_MS; ) {

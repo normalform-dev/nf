@@ -127,6 +127,31 @@ describe("the fake adapter in shop mode", () => {
     expect(failures(report)[0]!.message).toMatch(/did not answer within/);
     expect(report.reached).toBe(0);
   }, 120_000);
+
+  it("tests cancel on one statement when the adapter refuses a second, unless its card claims concurrent statements", async () => {
+    const busy = (concurrentStatements: boolean) => async () => {
+      const a = fakeAdapter("shop", [SLOW], { shop, card: { features: { ...fakeAdapter("x", [], { shop }).card.features, concurrentStatements } } });
+      const execute = a.execute;
+      let running = 0;
+      a.execute = async (text, params, o) => {
+        if (text !== SLOW_STATEMENT) return execute(text, params, o);
+        if (running > 0) throw Object.assign(new Error("a statement is already running"), { code: "OTHER" });
+        running++;
+        try {
+          return await execute(text, params, o);
+        } finally {
+          running--;
+        }
+      };
+      return a;
+    };
+    const one = await runConformance({ connect: busy(false), level: 2 });
+    expect(failures(one)).toEqual([]);
+    expect(one.cases.find((c) => c.id === "cancel.byCall")?.message).toMatch(/refused a second statement while one ran/);
+    const claims = await runConformance({ connect: busy(true), level: 2 });
+    expect(failures(claims).map((c) => [c.id, c.behind])).toEqual([["cancel.byCall", "cancel(callId)"]]);
+    expect(failures(claims)[0]!.message).toMatch(/states features.concurrentStatements/);
+  }, 120_000);
 });
 
 describe("the default fake", () => {

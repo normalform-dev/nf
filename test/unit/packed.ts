@@ -25,11 +25,12 @@ function exclusive<T>(fn: () => T): T {
       break;
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      // A lock older than ten minutes was left by a test run that died.
+      // A pack takes seconds, so a lock older than two minutes was left by a test run that died. Both limits stay
+      // under the five minutes that the callers' beforeAll hooks allow.
       try {
-        if (Date.now() - statSync(lock).mtimeMs > 600_000) rmSync(lock, { recursive: true, force: true });
+        if (Date.now() - statSync(lock).mtimeMs > 120_000) rmSync(lock, { recursive: true, force: true });
       } catch {}
-      if (Date.now() - t0 > 600_000) throw new Error(`waited ten minutes for ${lock}`);
+      if (Date.now() - t0 > 240_000) throw new Error(`waited four minutes for ${lock}`);
       Atomics.wait(pause, 0, 0, 200);
     }
   }
