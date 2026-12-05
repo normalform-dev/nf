@@ -18,12 +18,13 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run test/unit test/mapepire/client.test.ts",
+    "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts",
     "test:mapepire": "vitest run test/mapepire --no-file-parallelism",
     "test:pg": "vitest run test/pg --no-file-parallelism",
     "db:up": "podman compose up -d --wait || docker compose up -d --wait",
     "db:down": "podman compose down -v || docker compose down -v",
     "db:seed": "node examples/seed.mjs",
+    "db:seed:ibmi": "node examples/mapepire/seed-ibmi.mjs",
     "bench": "npm run build && node bench/run.mjs"
   },
   "dependencies": {

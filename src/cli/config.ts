@@ -8,12 +8,23 @@ import { UsageError } from "../runtime/errors.js";
 import { budgetProblem } from "../runtime/meta.js";
 
 /**
- * One source. A postgres source uses the PostgreSQL adapter. A module source loads a custom connector, and
- * every field besides type and module goes to the connector's connect(options).
+ * One source. A postgres source uses the PostgreSQL adapter. A mapepire source uses the mapepire adapter over a
+ * JDBC driver, with the engine profile that engine names. A module source loads a custom connector, and every
+ * field besides type and module goes to the connector's connect(options).
  */
 export interface SourceConfig extends PostgresConfig {
-  type: "postgres" | "module";
+  type: "postgres" | "mapepire" | "module";
+  /** For type: mapepire, the engine profile: db2i or postgresql. */
+  engine?: "db2i" | "postgresql";
+  /** For type: mapepire with engine db2i, the library that unqualified names resolve to. */
+  library?: string;
+  /** For type: mapepire, the server jar, the JDBC driver jar and the java executable, as paths relative to nf.yaml. */
+  jar?: string;
+  driver?: string;
+  java?: string;
   allowWritableReader?: boolean;
+  /** For type: mapepire with engine db2i, accept a profile with *ALLOBJ, *SECADM or *SERVICE. The envelope warns. */
+  allowSpecialAuthorities?: boolean;
   /** For type: module, the connector: a path relative to nf.yaml, or a package name resolved from the folder that holds nf.yaml. */
   module?: string;
   /** For type: module, a statement that the source's account may only read. A level 1 connector is refused without it. */
@@ -73,13 +84,23 @@ export function loadConfig(explicit?: string): Config {
     if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
     // Only the fields this source uses are interpolated, so an unrelated source's variables need not be set.
     const v = s as Record<string, unknown>;
+    // The runtime refuses an identity that can bypass read-only mode. Only a Db2 for i source may accept one,
+    // because no Db2 for i profile is provably read-only (see docs/security.md); a PostgreSQL superuser never is.
+    if (v.allowSpecialAuthorities !== undefined && (v.type !== "mapepire" || v.engine !== "db2i" || typeof v.allowSpecialAuthorities !== "boolean"))
+      throw new UsageError(`${path}: sources.${name}.allowSpecialAuthorities: only a mapepire source with engine db2i takes it, as true or false`, "BAD_CONFIG");
     if (v.type === "module") {
       if (typeof v.module !== "string" || !v.module.trim())
         throw new UsageError(`${path}: sources.${name}.module: name the connector, as a path relative to this file or as a package name`, "BAD_CONFIG");
       sources[name] = { ...(v as object), name, type: "module" } as SourceConfig;
       continue;
     }
-    if (v.type !== "postgres") throw new UsageError(`${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, or module for a custom connector`, "BAD_CONFIG");
+    if (v.type === "mapepire") {
+      if (v.engine !== "db2i" && v.engine !== "postgresql")
+        throw new UsageError(`${path}: sources.${name}.engine ${JSON.stringify(v.engine)}: a mapepire source names its engine, db2i or postgresql`, "BAD_CONFIG");
+      sources[name] = { ...(v as object), name, type: "mapepire" } as SourceConfig;
+      continue;
+    }
+    if (v.type !== "postgres") throw new UsageError(`${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, or module for a custom connector`, "BAD_CONFIG");
     sources[name] = { ...(v as object), name, type: "postgres" } as SourceConfig;
   }
   if (!Object.keys(sources).length) throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
@@ -111,6 +132,18 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
     return out;
   }
   if (typeof out.port === "string") out.port = Number(out.port);
+  if (out.type === "mapepire") {
+    // Paths are relative to the folder that holds nf.yaml; a bare java is looked up on the PATH. An empty value,
+    // such as ${JAR:-}, means the default.
+    for (const k of ["jar", "driver", "java"] as const) {
+      const p = out[k];
+      if (!p) delete out[k];
+      else if (k !== "java" || p.includes("/")) out[k] = resolve(dirname(cfg.path), p);
+    }
+    if (out.allowWritableReader !== undefined && typeof out.allowWritableReader !== "boolean")
+      throw new UsageError(`sources.${name}.allowWritableReader: use true or false`, "BAD_CONFIG");
+    return out;
+  }
   // A value from a variable is a string, and node-postgres reads any non-empty string as true, so ssl: ${X:-false}
   // would turn TLS on. Only the strings "true" and "false" stand for the booleans.
   const ssl: unknown = out.ssl;

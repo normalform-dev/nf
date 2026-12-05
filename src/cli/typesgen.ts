@@ -16,15 +16,18 @@ export function rowName(table: string): string {
   return /^[0-9]/.test(name) ? `T${name}` : name;
 }
 
-/** `table` is the table's name as the catalog gives it, kept in the doc comment because the interface name may differ. */
-export function rowInterface(table: string, cols: CatalogColumn[], name = rowName(table)): string {
+/**
+ * `table` is the table's name as the catalog gives it, kept in the doc comment because the interface name may differ.
+ * `key` gives the key a column of a catalog name has in a row, when the adapter's rows do not use the catalog's names.
+ */
+export function rowInterface(table: string, cols: CatalogColumn[], name = rowName(table), key = (column: string) => column): string {
   const body = cols
     .map((c) => {
       // A 64-bit integer arrives as a string when it does not fit a JavaScript number.
       const wide = c.type === "integer" && /bigint|int8/i.test(c.nativeType);
       const t = wide ? "number | string" : TS[c.type];
       const doc = [c.nativeType, c.primaryKey ? "primary key" : null].filter(Boolean).join(", ");
-      return `  /** ${doc} */\n  ${prop(c.name)}: ${t}${c.nullable ? " | null" : ""};`;
+      return `  /** ${doc} */\n  ${prop(key(c.name))}: ${t}${c.nullable ? " | null" : ""};`;
     })
     .join("\n");
   return `/** ${table.replaceAll("*/", "*\\/")} */\ninterface ${name} {\n${body}\n}\n`;
@@ -56,9 +59,13 @@ export async function tablesDts(adapter: Adapter, schema?: string): Promise<stri
   const byName = (t: CatalogTable) => `${t.schema}\u0000${t.name}`;
   const tables = [...(await adapter.catalog.tables(schema))].sort((a, b) => (byName(a) < byName(b) ? -1 : byName(a) > byName(b) ? 1 : 0));
   const names = interfaceNames(tables);
+  // The mapepire adapter gives a row's keys by its own rule (on Db2 for i, ORDER_DATE arrives as order_date), and
+  // says so through rowKey, which is not part of the contract. Every other adapter keys rows by the catalog's names.
+  const rowKey = (adapter as { rowKey?: unknown }).rowKey;
+  const key = typeof rowKey === "function" ? (column: string) => String(rowKey.call(adapter, column)) : undefined;
   for (const [i, t] of tables.entries()) {
     const qualified = `${t.schema}.${t.name}`;
-    out += "\n" + rowInterface(qualified, await adapter.catalog.columns(qualified), names[i]);
+    out += "\n" + rowInterface(qualified, await adapter.catalog.columns(qualified), names[i], key);
   }
   return out;
 }
