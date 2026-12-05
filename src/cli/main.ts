@@ -21,7 +21,21 @@ import { listSources } from "./sources.js";
 import { serveStdio } from "../mcp/index.js";
 import { hintOf } from "../runtime/hints.js";
 import { guideCommand } from "./guide.js";
-import { BUDGET_KEYS, commandHelp, formOf, formOptions, type OptionValues, optionsOf, parseOptionsOf, TOP_COMMANDS, topHelp, VERSION } from "./options.js";
+import {
+  BUDGET_KEYS,
+  commandHelp,
+  formOf,
+  formOptions,
+  type OptionDoc,
+  OPTIONS,
+  type OptionValues,
+  optionsOf,
+  parseOptionsOf,
+  shortOf,
+  TOP_COMMANDS,
+  topHelp,
+  VERSION,
+} from "./options.js";
 
 // --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
 const COMPACT = process.argv.slice(2).includes("--compact");
@@ -111,11 +125,48 @@ function parseAuth(items: string[]): Record<string, string> {
 
 /** The text of a refused option, with the options the command takes. */
 function unknownOption(cmd: string, e: Error & { code?: string }): UsageError {
+  if (e instanceof UsageError) return e;
   const flag = /'(-[^' ]*)/.exec(e.message)?.[1];
   if (e.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION" || !flag) return new UsageError(e.message);
-  if (cmd === "mcp" && flag === "--auth") return new UsageError("nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>");
-  if (cmd === "mcp" && flag === "--source") return new UsageError("nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument");
-  return new UsageError(`nf ${cmd} takes no ${flag}. It takes --${optionsOf(cmd).map((o) => o.name).join(", --")}`);
+  // A short form that another command takes is named with its long name, such as -s (--source) on nf mcp.
+  const known = /^-[A-Za-z]$/.test(flag) ? (OPTIONS as readonly OptionDoc[]).find((o) => o.short === flag[1]) : undefined;
+  const long = known ? `--${known.name}` : flag;
+  if (cmd === "mcp" && long === "--auth") return new UsageError("nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>");
+  if (cmd === "mcp" && long === "--source") return new UsageError("nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument");
+  return new UsageError(`nf ${cmd} takes no ${known ? `${flag} (${long})` : flag}. It takes --${optionsOf(cmd).map((o) => o.name).join(", --")}`);
+}
+
+/**
+ * The arguments with each short option checked: one letter to a word, and a value as -c nf.yaml or -c=nf.yaml.
+ * A word such as -c=nf.yaml becomes --config=nf.yaml, whatever the option's type or command, so that parseArgs and
+ * unknownOption answer for it as they do for the long form. parseArgs would read -qc as -q -c and -cq as --config q,
+ * so a word that starts with one dash and the letter of an option, and goes on with anything but =, stops with USAGE
+ * rather than be read some way the caller did not mean. The word after a string option, such as the -prod.yaml of
+ * --config -prod.yaml, is its value and is left for parseArgs to judge, and so is a word whose letter no option has
+ * and every word after --.
+ */
+function shortForms(args: string[]): string[] {
+  const all = OPTIONS as readonly OptionDoc[];
+  let value = false;
+  let done = false;
+  return args.map((a) => {
+    const isValue = value;
+    value = false;
+    if (done || isValue) return a;
+    if (a === "--") {
+      done = true;
+      return a;
+    }
+    const long = /^--([^=]+)$/.exec(a)?.[1];
+    const o = long ? all.find((o) => o.name === long) : /^-[A-Za-z]/.test(a) ? all.find((o) => o.short === a[1]) : undefined;
+    if (long || a.length === 2) {
+      value = o?.type === "string";
+      return a;
+    }
+    if (!o) return a;
+    if (a[2] === "=") return `--${o.name}${a.slice(2)}`;
+    throw new UsageError(`${a}: give each short option as a word of its own, such as -q -c nf.yaml, and its value as -c nf.yaml or -c=nf.yaml`);
+  });
 }
 
 /** Help prints text on stdout and exits 0, so that an agent whose shell tool keeps only stdout reads it. */
@@ -135,26 +186,28 @@ async function main(argv: string[]): Promise<number> {
       "Run nf guide to see your sources and everything a script can use, or nf --help for the commands.",
     );
   }
-  if (cmd === "--help" || cmd === "-h") return help(topHelp());
+  const helpShort = `-${shortOf("help")}`;
+  if (cmd === "--help" || cmd === helpShort) return help(topHelp());
   if (cmd === "help") {
     // nf help --help and nf help -h ask for the help of help itself.
-    const topic = rest.map((a) => (a === "--help" || a === "-h" ? "help" : a)).join(" ");
+    const topic = rest.map((a) => (a === "--help" || a === helpShort ? "help" : a)).join(" ");
     if (!topic) return help(topHelp());
     if (TOP_COMMANDS.includes(topic) || topic === "help") return help(commandHelp(topic));
     throw unknownCommand(topic);
   }
-  if (cmd === "--version" || cmd === "-v") {
+  // nf -v printed the version before -V existed, and still does; -v is no option letter of any command.
+  if (cmd === "--version" || cmd === `-${shortOf("version")}` || cmd === "-v") {
     out({ version: VERSION });
     return EXIT.ok;
   }
   // The command comes first. Anything else, an option included, is refused here, before a config is looked for.
   if (!TOP_COMMANDS.includes(cmd)) throw unknownCommand(cmd);
   // --help anywhere after the command prints its help, even when the rest of the line would not parse.
-  const wantsHelp = rest.some((a) => a === "--help" || a === "-h");
+  const wantsHelp = rest.some((a) => a === "--help" || a === helpShort);
   // parseArgs throws a plain error for an unknown option or a missing value; that is a usage error, not a script failure.
   let parsed;
   try {
-    parsed = parseArgs({ args: rest, allowPositionals: true, options: parseOptionsOf(cmd) });
+    parsed = parseArgs({ args: shortForms(rest), allowPositionals: true, options: parseOptionsOf(cmd) });
   } catch (e) {
     if (wantsHelp) return help(commandHelp(cmd));
     throw unknownOption(cmd, e as Error);

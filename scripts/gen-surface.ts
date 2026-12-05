@@ -225,7 +225,7 @@ const table = (head: string[], rows: string[][]) =>
 function regions(s: Surface, src: Sources): Record<string, string> {
   const all = new Set(src.COMMANDS.map((c) => c.name).filter((n) => n !== "help" && n !== "--version"));
   const commandsOf = (o: OptionDoc) => (o.commands.length === all.size && o.commands.every((c) => all.has(c)) ? "All" : o.commands.map(code).join(", "));
-  const optionName = (o: OptionDoc) => [`--${o.name}${o.arg ? ` ${o.arg}` : ""}`, ...(o.short ? [`-${o.short}`] : [])].map(code).join(", ");
+  const optionName = (o: OptionDoc) => [...(o.short ? [`-${o.short}`] : []), `--${o.name}${o.arg ? ` ${o.arg}` : ""}`].map(code).join(", ");
   const sig = (m: MemberDoc) => m.signatures.map(code).join("<br>");
   const globalRows: string[][] = [];
   for (const g of s.globals) {
