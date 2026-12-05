@@ -22,7 +22,8 @@
     "test:pg": "vitest run test/pg --no-file-parallelism",
     "db:up": "podman compose up -d --wait || docker compose up -d --wait",
     "db:down": "podman compose down -v || docker compose down -v",
-    "db:seed": "node examples/seed.mjs"
+    "db:seed": "node examples/seed.mjs",
+    "bench": "npm run build && node bench/run.mjs"
   },
   "dependencies": {
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
@@ -34,6 +35,7 @@
     "yaml": "^2.9.1"
   },
   "devDependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@types/pg-cursor": "^2.7.2",
