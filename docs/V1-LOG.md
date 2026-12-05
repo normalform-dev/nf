@@ -50,3 +50,11 @@ These rules hold throughout: the repositories stay private, nothing is published
 - *The roadmap session was archived.* The session "Normal Form adapter drivers and JSON-RPC protocol", which owned `ROADMAP.md`, was archived after phase 0 was pushed. From here, this build session edits the roadmap itself and records each edit in this log.
 
 **Failed and redone.** The first launch of phase 1's wave 1 started before PR #2 merged, so its agents would have branched from a `main` without the contract. It was stopped within a minute, its worktrees and branches were removed, and it was launched again after the merge.
+
+### Phase 1: the baseline benchmark's estimate (PR #7)
+
+**What changed.** The harness in `bench/` drives one model through arms A, B and `nf` on BIRD Mini-Dev and BEAVER `dw`. The full run and its results file have not happened yet, so the benchmark part of the phase 1 gate is still open.
+
+**Estimate.** On 2026-12-05, with Claude Sonnet 5.5 at effort `medium`, `node bench/run.mjs --estimate 3 --seed 7` ran three questions per arm on a partial load (seven of BIRD's eleven databases and the `dw` tables under 2 MB). It projected about $38 for a full run of all 621 questions through the three arms: $8.37 for A, $7.79 for B and $22.23 for `nf`. The smoke tests and estimates spent about $0.33. The estimate was measured before the review fixes of PR #7, which raised arm A's row cap to 10,000, run each statement of arms A and B in a rolled-back read-only transaction, and lift `nf`'s row and result-size budgets in the `nf` arm, so a larger estimate comes before the full run.
+
+**Still to do.** The full load needs about 5 GB on the compose container's disk, which had about 495 MB free. The actual spend and `bench/results/baseline-<date>.json` go here and into the repository after the full run, whatever it shows.

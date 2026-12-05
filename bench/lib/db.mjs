@@ -1,6 +1,7 @@
-// Connections of the benchmark. Every arm reads through bench_reader, a role that holds SELECT and nothing
-// else and whose sessions start read-only. The admin connection is used only by fetch.mjs to create the
-// databases and the roles. The passwords are fixed development values of the compose container.
+// Connections of the benchmark. Every arm reads through bench_reader, a role that holds SELECT on the
+// benchmark's tables, and runOne gives each statement of arms A and B its own read-only transaction. The
+// admin connection is used only by fetch.mjs to create the databases and the roles. The passwords are
+// fixed development values of the compose container.
 import pg from "pg";
 import Cursor from "pg-cursor";
 
@@ -35,18 +36,37 @@ export function readerPool(database, { timeoutMs = 30_000, max = 4 } = {}) {
 /**
  * Run one statement and return its columns and at most maxRows rows as arrays. pg-cursor uses the extended
  * protocol, which accepts one statement only, so text with two statements fails on the server.
+ *
+ * The pool's connections are shared by every question and arm, so the statement runs alone in a
+ * transaction that is read-only and is always rolled back, and DISCARD ALL then returns the session to the
+ * settings it signed on with. A SET in the statement, such as default_transaction_read_only = off or
+ * statement_timeout = 0, therefore ends with that statement, and a second statement cannot write. When
+ * the cleanup fails, the connection is closed instead of going back to the pool.
  */
 export async function runOne(pool, text, maxRows) {
   const client = await pool.connect();
+  let clean = false;
   try {
-    const cursor = client.query(new Cursor(text, [], { rowMode: "array", types: TYPES }));
-    const rows = await new Promise((resolve, reject) => cursor.read(maxRows + 1, (e, r) => (e ? reject(e) : resolve(r))));
-    const columns = (cursor._result?.fields ?? []).map((f) => f.name);
-    await new Promise((resolve) => cursor.close(() => resolve()));
-    const truncated = rows.length > maxRows;
-    return { columns, rows: truncated ? rows.slice(0, maxRows) : rows, truncated };
+    await client.query("BEGIN READ ONLY");
+    try {
+      const cursor = client.query(new Cursor(text, [], { rowMode: "array", types: TYPES }));
+      const rows = await new Promise((resolve, reject) => cursor.read(maxRows + 1, (e, r) => (e ? reject(e) : resolve(r))));
+      const columns = (cursor._result?.fields ?? []).map((f) => f.name);
+      await new Promise((resolve) => cursor.close(() => resolve()));
+      const truncated = rows.length > maxRows;
+      return { columns, rows: truncated ? rows.slice(0, maxRows) : rows, truncated };
+    } finally {
+      // The statement's own error, not a failed cleanup, is what the caller sees and counts.
+      try {
+        await client.query("ROLLBACK");
+        await client.query("DISCARD ALL");
+        clean = true;
+      } catch {
+        // the connection is dropped below
+      }
+    }
   } finally {
-    client.release();
+    client.release(!clean);
   }
 }
 

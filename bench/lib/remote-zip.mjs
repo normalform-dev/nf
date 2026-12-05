@@ -4,7 +4,7 @@
 import { createWriteStream } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
-import { createInflateRaw } from "node:zlib";
+import { crc32, createInflateRaw } from "node:zlib";
 
 async function range(url, start, end) {
   const res = await fetch(url, { headers: { range: `bytes=${start}-${end}` } });
@@ -18,7 +18,7 @@ async function size(url) {
   return Number(res.headers.get("content-length"));
 }
 
-/** The archive's entries: name, compressed and uncompressed size, method and the offset of the local header. */
+/** The archive's entries: name, method, CRC-32, compressed and uncompressed size, and the offset of the local header. */
 export async function listZip(url) {
   const total = await size(url);
   const tailLen = Math.min(total, 65536 + 22);
@@ -39,6 +39,7 @@ export async function listZip(url) {
   const entries = [];
   for (let p = 0; p + 46 <= cd.length && cd.readUInt32LE(p) === 0x02014b50; ) {
     const method = cd.readUInt16LE(p + 10);
+    const crc = cd.readUInt32LE(p + 16);
     let compressed = cd.readUInt32LE(p + 20);
     let uncompressed = cd.readUInt32LE(p + 24);
     const nameLen = cd.readUInt16LE(p + 28);
@@ -60,13 +61,13 @@ export async function listZip(url) {
       }
       e += 4 + len;
     }
-    entries.push({ name, method, compressed, uncompressed, offset });
+    entries.push({ name, method, crc, compressed, uncompressed, offset });
     p = end + commentLen;
   }
   return entries;
 }
 
-/** Stream one entry to a file. */
+/** Stream one entry to a file, and check its CRC-32 against the central directory's. */
 export async function extractEntry(url, entry, dest) {
   if (entry.method !== 0 && entry.method !== 8) throw new Error(`${entry.name}: compression method ${entry.method} is not supported`);
   const head = await range(url, entry.offset, entry.offset + 29);
@@ -79,6 +80,14 @@ export async function extractEntry(url, entry, dest) {
   const res = await fetch(url, { headers: { range: `bytes=${dataStart}-${dataStart + entry.compressed - 1}` } });
   if (res.status !== 206 || !res.body) throw new Error(`${entry.name}: range request failed (HTTP ${res.status})`);
   const body = Readable.fromWeb(res.body);
-  if (entry.method === 0) await pipeline(body, createWriteStream(dest));
-  else await pipeline(body, createInflateRaw(), createWriteStream(dest));
+  let crc = 0;
+  const check = async function* (chunks) {
+    for await (const chunk of chunks) {
+      crc = crc32(chunk, crc);
+      yield chunk;
+    }
+  };
+  if (entry.method === 0) await pipeline(body, check, createWriteStream(dest));
+  else await pipeline(body, createInflateRaw(), check, createWriteStream(dest));
+  if (crc !== entry.crc) throw new Error(`${entry.name}: its CRC-32 is ${crc.toString(16)}, and the archive's central directory gives ${entry.crc.toString(16)}`);
 }

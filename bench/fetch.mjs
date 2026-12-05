@@ -9,8 +9,8 @@
 // others are created empty). The check marks the questions those leave without their data as unusable.
 //
 // The downloads are untrusted data. Each dataset gets its own directory, nothing in them is executed, and
-// the SQL that reaches PostgreSQL is either a pg_dump that passes the whitelist below or SQL this script
-// writes itself from a SQLite file opened read-only. Both load as bench_owner, a role with no privilege
+// the SQL that reaches PostgreSQL is either the pinned pg_dump, after the filter in lib/dump.mjs, or SQL
+// this script writes itself from a SQLite file opened read-only. Both load as bench_owner, a role with no privilege
 // outside its own databases, into the databases bird and beaver, never into shop.
 import { execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -22,6 +22,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import pg from "pg";
 import { ADMIN_URL, DATABASES, READER, readerPool, runOne } from "./lib/db.mjs";
+import { filterDump, tableOf } from "./lib/dump.mjs";
 import { extractEntry, listZip } from "./lib/remote-zip.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -37,8 +38,13 @@ const BIRD = {
     sha256: "ff8b561724d8e643bc906434e9e612cc43a782a385764f1c288ffe82c73cbc2c",
   },
   // The archive of the original release holds the PostgreSQL dump of the eleven databases and their table lists.
+  // Its URL is not pinned to a revision, so each entry's SHA-256 is: the digests of the copies read on
+  // 2026-12-05, whose CRC-32 and size matched the archive's central directory.
   zip: "https://bird-bench.oss-cn-beijing.aliyuncs.com/minidev.zip",
-  entries: { "minidev/MINIDEV_postgresql/BIRD_dev.sql": "BIRD_dev.sql", "minidev/MINIDEV/dev_tables.json": "dev_tables.json" },
+  entries: {
+    "minidev/MINIDEV_postgresql/BIRD_dev.sql": { file: "BIRD_dev.sql", sha256: "31b1da211849d24a57c9af7636da46a5b82fc8a3ca1542bb3ebd8775e9a31cec" },
+    "minidev/MINIDEV/dev_tables.json": { file: "dev_tables.json", sha256: "48aa9febe7282d1690f3ed1f222dc040c182df83812ba4e9bee956084d99c8ff" },
+  },
 };
 const BEAVER = {
   dir: join(DATA, "beaver"),
@@ -84,28 +90,42 @@ async function download(url, dest) {
   say(`  got ${dest} (${got} bytes)`);
 }
 
+/** Throw unless the file's SHA-256 is the one this script pins. The hash is streamed, because the dump is 1 GB. */
+async function checkDigest(file, sha256) {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  if (hash.digest("hex") !== sha256) throw new Error(`${file}: its SHA-256 is not the one fetch.mjs pins, so it is not the file this loader was checked against`);
+}
+
 async function fromZip(url, entries, dir) {
-  const missing = Object.entries(entries).filter(([, f]) => !existsSync(join(dir, f)));
+  const missing = Object.entries(entries).filter(([, e]) => !existsSync(join(dir, e.file)));
   if (!missing.length) return say(`  have the entries of ${url}`);
   const list = await listZip(url);
-  for (const [name, file] of missing) {
+  for (const [name, { file, sha256 }] of missing) {
     const entry = list.find((e) => e.name === name);
     if (!entry) throw new Error(`${url}: no entry ${name}`);
     const part = join(dir, file + ".part");
     await extractEntry(url, entry, part);
     if (statSync(part).size !== entry.uncompressed) throw new Error(`${name}: extracted ${statSync(part).size} bytes of ${entry.uncompressed}`);
+    await checkDigest(part, sha256);
     renameSync(part, join(dir, file));
     say(`  got ${join(dir, file)} from the archive (${entry.uncompressed} bytes)`);
   }
 }
 
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+/** The path of a file from the BIRD archive, after checking its digest, so that a later step never reads a changed copy. */
+async function birdFile(name) {
+  const { file, sha256 } = BIRD.entries[name];
+  const path = join(BIRD.dir, file);
+  await checkDigest(path, sha256);
+  return path;
+}
 
 async function downloadBird() {
   mkdirSync(BIRD.dir, { recursive: true });
   const q = join(BIRD.dir, BIRD.questions.file);
   await download(BIRD.questions.url, q);
-  if (sha256(q) !== BIRD.questions.sha256) throw new Error(`${q}: its digest is not the one the dataset's manifest gives`);
+  await checkDigest(q, BIRD.questions.sha256);
   await fromZip(BIRD.zip, BIRD.entries, BIRD.dir);
 }
 
@@ -224,67 +244,6 @@ async function* linesOf(file) {
   if (rest) yield rest;
 }
 
-// The statements a plain pg_dump of tables writes. Anything else stops the load. psql would also run a
-// meta-command such as \! (a shell command), so no statement outside the COPY data may hold a backslash.
-const ALLOWED = [
-  /^SET [a-z_]+ = [^;\\]*;$/,
-  /^SELECT pg_catalog\.set_config\('search_path', '', false\);$/,
-  /^SELECT pg_catalog\.setval\('public\.[\w"]+', \d+, (true|false)\);$/,
-  /^CREATE TABLE public\.[\w"]+ \([^\\]*\);$/s,
-  /^CREATE SEQUENCE public\.[\w"]+[^\\;]*;$/s,
-  /^CREATE (UNIQUE )?INDEX [\w"]+ ON public\.[\w"]+ USING btree \([^\\;]*\);$/,
-  /^ALTER TABLE (ONLY )?public\.[\w"]+ ALTER COLUMN [\w"]+ SET DEFAULT nextval\('public\.[\w"]+'::regclass\);$/,
-  /^ALTER TABLE (ONLY )?public\.[\w"]+\s+ADD CONSTRAINT [\w"]+ (PRIMARY KEY|UNIQUE|FOREIGN KEY) \([^\\;]*;$/s,
-  /^ALTER SEQUENCE public\.[\w"]+ OWNED BY public\.[\w".]+;$/,
-];
-const OWNER = /^ALTER (TABLE|SEQUENCE) [\w".]+ OWNER TO [\w"]+;$/;
-const COPY = /^COPY public\.[\w"]+ \([^\\;]*\) FROM stdin;$/;
-
-/** The table a dump statement is about, in lower case, or null for one that is about no table. */
-function tableOf(text) {
-  const m =
-    /^ALTER SEQUENCE \S+ OWNED BY public\.("?)(\w+)\1\./.exec(text) ??
-    /^CREATE (?:UNIQUE )?INDEX \S+ ON public\.("?)(\w+)\1/.exec(text) ??
-    /^(?:CREATE TABLE|ALTER TABLE(?: ONLY)?|COPY) public\.("?)(\w+)\1/.exec(text);
-  return m ? m[2].toLowerCase() : null;
-}
-
-/**
- * Filter a pg_dump: pass whitelisted statements and COPY data, drop OWNER TO, and refuse everything else.
- * With keep, statements about other tables, and their rows, are left out.
- */
-async function* filterDump(file, keep) {
-  let inCopy = false;
-  let skipping = false;
-  let stmt = [];
-  let n = 0;
-  for await (const line of linesOf(file)) {
-    n++;
-    if (inCopy) {
-      if (!skipping) yield line + "\n";
-      if (line === "\\.") inCopy = false;
-      continue;
-    }
-    if (!stmt.length && (line === "" || line.startsWith("--"))) continue;
-    stmt.push(line);
-    if (!line.endsWith(";")) continue;
-    const text = stmt.join("\n");
-    stmt = [];
-    if (OWNER.test(text)) continue;
-    const table = tableOf(text);
-    const wanted = !keep || table === null || keep.has(table);
-    if (COPY.test(text)) {
-      inCopy = true;
-      skipping = !wanted;
-      if (wanted) yield text + "\n";
-      continue;
-    }
-    if (!ALLOWED.some((re) => re.test(text))) throw new Error(`line ${n}: the dump holds a statement this loader does not allow: ${text.slice(0, 200)}`);
-    if (wanted) yield text + "\n";
-  }
-  if (inCopy || stmt.length) throw new Error("the dump ends inside a statement");
-}
-
 /** The bytes of COPY data the filter passes for these tables. */
 async function dumpBytes(file, keep) {
   let n = 0;
@@ -299,21 +258,21 @@ async function dumpBytes(file, keep) {
 }
 
 /** BIRD's table names by database, from the archive's dev_tables.json. */
-function birdTables() {
-  const tables = JSON.parse(readFileSync(join(BIRD.dir, "dev_tables.json"), "utf8"));
+async function birdTables() {
+  const tables = JSON.parse(readFileSync(await birdFile("minidev/MINIDEV/dev_tables.json"), "utf8"));
   return Object.fromEntries(tables.map((t) => [t.db_id, t.table_names_original.map((n) => n.toLowerCase())]));
 }
 
 async function loadBird() {
-  const tables = birdTables();
+  const tables = await birdTables();
   const all = Object.keys(tables);
   const dbs = opt["bird-dbs"] ? opt["bird-dbs"].split(",").map((s) => s.trim()) : all;
   for (const d of dbs) if (!all.includes(d)) throw new Error(`--bird-dbs: ${d} is not a BIRD database. They are: ${all.join(", ")}`);
   const keep = dbs.length === all.length ? undefined : new Set(dbs.flatMap((d) => tables[d]));
-  const dump = join(BIRD.dir, "BIRD_dev.sql");
+  const dump = await birdFile("minidev/MINIDEV_postgresql/BIRD_dev.sql");
   say(`loading BIRD (${dbs.length} of ${all.length} databases) into ${DATABASES.bird}`);
   ensureSpace(keep ? await dumpBytes(dump, keep) : statSync(dump).size);
-  await load(DATABASES.bird, filterDump(dump, keep));
+  await load(DATABASES.bird, filterDump(linesOf(dump), keep));
   writeFileSync(join(BIRD.dir, "loaded.json"), JSON.stringify({ databases: dbs }));
 }
 
@@ -396,8 +355,8 @@ async function loadBeaver() {
 // ---------- check ----------
 
 /** The questions in the form run.mjs reads. */
-function birdQuestions() {
-  const tablesOf = birdTables();
+async function birdQuestions() {
+  const tablesOf = await birdTables();
   const loaded = new Set(JSON.parse(readFileSync(join(BIRD.dir, "loaded.json"), "utf8")).databases);
   return readFileSync(join(BIRD.dir, BIRD.questions.file), "utf8")
     .split("\n")
@@ -439,7 +398,7 @@ function beaverQuestions() {
 
 /** Run every gold query as bench_reader. A question whose gold fails or returns no rows is not used. */
 async function check(set) {
-  const questions = set === "bird" ? birdQuestions() : beaverQuestions();
+  const questions = set === "bird" ? await birdQuestions() : beaverQuestions();
   const pool = readerPool(DATABASES[set], { timeoutMs: 120_000, max: 4 });
   let next = 0;
   const work = async () => {

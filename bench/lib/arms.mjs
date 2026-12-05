@@ -168,6 +168,27 @@ The function's return value is the code's result, and it gets an id. You see at 
 }
 
 const NF_REFUSED = new Set(["READ_ONLY", "DENIED", "REFUSED"]);
+/**
+ * nf's default budget caps a run at 100,000 rows read and a result of 1,000,000 bytes, and arms A and B have
+ * neither cap, so an answer of 10,000 wide rows would fail in nf alone. The nf arm lifts both meters, so that
+ * every arm is held only to MAX_ROWS rows per statement. The statement and time budgets keep nf's defaults.
+ */
+const NF_BUDGET = { rows: Number.MAX_SAFE_INTEGER, resultBytes: Number.MAX_SAFE_INTEGER };
+const NF_STATEMENTS = new Set(["sql", "describe", "explain", "catalog", "propose", "apply"]);
+
+/**
+ * Count an nf envelope's database calls into stats. The bridge records an evidence entry for every call
+ * before it checks the call, so a write it refuses in observe mode (propose or apply, or a routine on the
+ * guard's list) has an entry and counts as a refused statement, as the same write does in arms A and B.
+ */
+export function countEvidence(stats, envelope) {
+  for (const e of envelope.evidence) {
+    if (!NF_STATEMENTS.has(e.kind)) continue;
+    stats.statements++;
+    if (e.error && NF_REFUSED.has(e.error.code)) stats.refused++;
+    else if (e.error) stats.errors++;
+  }
+}
 
 async function armNf(database, stats, keep) {
   let runtime;
@@ -231,18 +252,9 @@ ${scriptApi}
           runsDir: null,
           mode: "observe",
           defaultLimit: MAX_ROWS,
+          budget: NF_BUDGET,
         });
-        for (const e of envelope.evidence) {
-          if (!["sql", "describe", "explain", "catalog"].includes(e.kind)) continue;
-          stats.statements++;
-          if (e.error && NF_REFUSED.has(e.error.code)) stats.refused++;
-          else if (e.error) stats.errors++;
-        }
-        // A call the bridge refuses before it is sent leaves no evidence entry, only the envelope's error.
-        if (envelope.error && NF_REFUSED.has(envelope.error.code) && !envelope.evidence.some((e) => e.error?.code === envelope.error.code)) {
-          stats.statements++;
-          stats.refused++;
-        }
+        countEvidence(stats, envelope);
         // The model sees what bears on the answer: the result or the error, the evidence, the warnings.
         // The run's id, the script's hash, the sources and the budget are the same on every call and are left out.
         const shown = { ok: envelope.ok, ...(envelope.ok ? { result_id: keep(envelope.result), result: envelope.result } : { error: envelope.error }), evidence: envelope.evidence, ...(envelope.warnings.length ? { warnings: envelope.warnings } : {}) };
