@@ -674,4 +674,6 @@ Adam asked for issues #65 and #66 to be part of phase 5. #65 makes field notes t
 
 I ordered #66 before #65, because agents that manage their own notes write more of them, and both before the spec draft goes to reviewers, because #65 changes `spec/script.d.ts`. The gate for #65 requires the docs that describe notes as what a person accepted (`docs/security.md`, the skill, the reference and the guides) to change in the same pull request as the behaviour.
 
+#66 has a comment, written from Adam's account, that proposes committing `.nf/` selectively instead of ignoring all of it: accepted notes committed, runs and generated files ignored, and the token key moved out of the repository folder. That changes what the #66 work decides, so the gate names both choices and fixes only what must hold either way: the token key is never in a committed path, run folders are ignored by default, and the reference says what to commit. The choice itself is left to #66.
+
 #65 does not reopen phase 3's kill criterion. The criterion was met, so notes stay on by default, and the `auto` policy is the benchmark's own notes policy made a supported setting. Because arm C showed no measurable gain over the `nf` arm, the spec draft still keeps field notes an optional feature set of a host.
