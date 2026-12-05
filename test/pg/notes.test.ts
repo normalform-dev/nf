@@ -75,12 +75,11 @@ beforeAll(async () => {
   await admin.query(
     "INSERT INTO notes_probe VALUES (1, 'a'), (2, 'b'), (3, 'a')",
   );
+  const example = readFileSync(join(root, "examples", "nf.yaml"), "utf8");
+  const withoutRunsDir = example.replace(/^runsDir:.*$/m, "");
   writeFileSync(
     config,
-    readFileSync(join(root, "examples", "nf.yaml"), "utf8").replace(
-      /^runsDir:.*$/m,
-      "",
-    ) + `notes: ${JSON.stringify(notesDir)}\n`,
+    `${withoutRunsDir}notes: ${JSON.stringify(notesDir)}\n`,
   );
 }, 60_000);
 afterAll(async () => {

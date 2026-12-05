@@ -120,7 +120,7 @@ function readOrCreateKey(file: string): Buffer {
   try {
     mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
     // wx: another process that creates the key first wins, and this one reads its key below.
-    writeFileSync(file, randomBytes(32).toString("hex") + "\n", {
+    writeFileSync(file, `${randomBytes(32).toString("hex")}\n`, {
       flag: "wx",
       mode: 0o600,
     });

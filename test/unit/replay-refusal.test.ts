@@ -22,7 +22,7 @@ const outcome = (o: Awaited<ReturnType<typeof run>>) => ({
 });
 
 async function originalAndReplay(script: string, extra: Partial<RunOptions>) {
-  const runsDir = join(tmp, "runs" + Math.random());
+  const runsDir = join(tmp, `runs${Math.random()}`);
   const first = await run(
     opts(script, fakeAdapter("shop", [], { shop }), { runsDir, ...extra }),
   );

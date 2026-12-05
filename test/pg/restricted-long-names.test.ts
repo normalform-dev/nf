@@ -28,7 +28,7 @@ const LONG = "nf_restricted_long_name_for_secret_values_of_payment_cards_xxxx";
 const RAW = /SECRET-\d+/;
 
 async function attempt(mode: "observe" | "propose", body: string) {
-  const runsDir = join(tmp, "runs" + Math.random());
+  const runsDir = join(tmp, `runs${Math.random()}`);
   const out = await run({
     script: `export const meta = { name: "probe", description: "writes a long table name with a suffix" };\nexport default async () => ${body}`,
     sources: {

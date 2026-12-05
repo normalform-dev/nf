@@ -347,7 +347,7 @@ export function buildSurface(root: string, src: Sources): Surface {
 // The reference's regions.
 
 const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\n+/g, " ");
-const code = (s: string) => "`" + cell(s) + "`";
+const code = (s: string) => `\`${cell(s)}\``;
 const table = (head: string[], rows: string[][]) =>
   [
     `| ${head.join(" | ")} |`,
@@ -492,7 +492,7 @@ const ENTRY_WORDS = 60;
 const codeSpans = (s: string) =>
   s.replace(
     /nf adapter test|nf\.ya?ml|--[a-z][\w-]*|NF_[A-Z_]+(?:<[A-Z]+>)?|\b[a-z]+[A-Z]\w*\b|\b\w+\(\)|\bnf\b/g,
-    (m) => "`" + m + "`",
+    (m) => `\`${m}\``,
   );
 
 /**
@@ -661,7 +661,7 @@ export function generate(root: string, src: Sources): Map<string, string> {
   const files = new Map<string, string>();
   files.set(
     join(root, "src", "generated", "surface.json"),
-    JSON.stringify(surface, null, 2) + "\n",
+    `${JSON.stringify(surface, null, 2)}\n`,
   );
   const ref = join(root, "docs", "reference.md");
   files.set(

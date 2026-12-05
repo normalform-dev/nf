@@ -49,7 +49,7 @@ export class Ledger {
   append(line: Omit<LedgerLine, "at">) {
     appendFileSync(
       this.path,
-      JSON.stringify({ ...line, at: new Date().toISOString() }) + "\n",
+      `${JSON.stringify({ ...line, at: new Date().toISOString() })}\n`,
       { mode: 0o600 },
     );
   }

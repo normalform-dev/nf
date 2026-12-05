@@ -471,8 +471,8 @@ async function composer(input: GuideInput): Promise<Compose> {
   const sourceText = input.configPath
     ? await sourcesSection(input)
     : noConfigSection();
-  return (o) =>
-    [
+  return (o) => {
+    const sections = [
       `# NormalForm guide (nf ${surface().version})`,
       runSection(input.mcp),
       sourceText,
@@ -482,9 +482,9 @@ async function composer(input: GuideInput): Promise<Compose> {
       o.errors ? errorsSection(input.mcp) : "",
       topicsSection(input.mcp),
       o.skill === false ? "" : skillSection(),
-    ]
-      .filter(Boolean)
-      .join("\n\n") + "\n";
+    ];
+    return `${sections.filter(Boolean).join("\n\n")}\n`;
+  };
 }
 
 /** The widths the globals' lines are cut to, widest first, until the guide fits; 0 leaves the summaries out. */
@@ -817,7 +817,7 @@ export function topicText(words: string[], mcp?: boolean): string {
       throw new UsageError(
         "give one example's name: nf guide example <name>. nf guide examples lists them",
       );
-    return exampleTopic(rest[0]!, mcp) + "\n";
+    return `${exampleTopic(rest[0]!, mcp)}\n`;
   }
   if (rest.length || !first)
     throw new UsageError(`give one topic. Topics: ${topicNames().join(", ")}`);
@@ -847,7 +847,7 @@ export function topicText(words: string[], mcp?: boolean): string {
     throw new UsageError(
       `there is no topic ${first}. Topics: ${topicNames().join(", ")}`,
     );
-  return parts.join("\n\n") + "\n";
+  return `${parts.join("\n\n")}\n`;
 }
 
 /** The guide: the default, one topic, or with all, the default followed by every topic that is not part of another. */

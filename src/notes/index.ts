@@ -211,7 +211,7 @@ export function writeNote(path: string, note: Note): void {
   const problem = noteProblem(note);
   if (problem)
     throw new Error(`refusing to write an invalid note ${note.id}: ${problem}`);
-  writeFileSync(path, JSON.stringify(note, null, 2) + "\n");
+  writeFileSync(path, `${JSON.stringify(note, null, 2)}\n`);
 }
 
 /**
@@ -463,7 +463,7 @@ export function writeProposed(
       try {
         writeFileSync(
           notePath(dir, note),
-          JSON.stringify(note, null, 2) + "\n",
+          `${JSON.stringify(note, null, 2)}\n`,
           { flag: "wx" },
         );
         written.push(note.id);

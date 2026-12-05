@@ -300,7 +300,7 @@ describe("finding nf.yaml", () => {
       runsDir: join(home, ".nf", "runs"),
       runs: [],
     });
-    repo("i", { "nf.yaml": source("db") + "runsDir: kept-runs\n" });
+    repo("i", { "nf.yaml": `${source("db")}runsDir: kept-runs\n` });
     expect(nf(folder("i/sub/deeper"), ["runs"]).doc).toEqual({
       runsDir: join(real, "i", "kept-runs"),
       runs: [],
@@ -381,7 +381,7 @@ describe("finding nf.yaml", () => {
     const script =
       'export const meta = { name: "q", description: "q" };\nexport default async function () { return 1; }\n';
     const inside = repo("runs-in", {
-      "nf.yaml": source("db") + "runsDir: .nf/runs\n",
+      "nf.yaml": `${source("db")}runsDir: .nf/runs\n`,
       "src/q.ts": script,
     });
     // The run fails to sign on at port 1, after nf has made its runs folder.
@@ -391,7 +391,7 @@ describe("finding nf.yaml", () => {
       "# Created by nf automatically.\n*\n",
     );
     const outside = repo("runs-out", {
-      "nf.yaml": source("db") + "runsDir: kept-runs\n",
+      "nf.yaml": `${source("db")}runsDir: kept-runs\n`,
       "src/q.ts": script,
     });
     nf(join(outside, "src"), ["run", "q.ts", "--quiet"]);

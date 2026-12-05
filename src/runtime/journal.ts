@@ -40,7 +40,7 @@ export class RunFolder {
   append(entry: JournalEntry) {
     appendFileSync(
       join(this.dir, "journal.jsonl"),
-      JSON.stringify(entry) + "\n",
+      `${JSON.stringify(entry)}\n`,
       { mode: 0o600 },
     );
   }
@@ -58,7 +58,7 @@ export class RunFolder {
       rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : "");
     const bytes = Buffer.byteLength(text);
     allow(bytes);
-    const path = join(this.dir, "artifacts", name + ".ndjson");
+    const path = join(this.dir, "artifacts", `${name}.ndjson`);
     writeFileSync(path, text, { mode: 0o600 });
     return { path, bytes };
   }

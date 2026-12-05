@@ -22,7 +22,7 @@ import { run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts } from "./fake.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "nf-hints-"));
-const runsDir = () => join(tmp, "runs" + Math.random().toString(16).slice(2));
+const runsDir = () => join(tmp, `runs${Math.random().toString(16).slice(2)}`);
 
 const OWNERS: Record<Owner, string[]> = {
   script: [

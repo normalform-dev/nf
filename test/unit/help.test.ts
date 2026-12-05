@@ -22,7 +22,7 @@ describe("help", () => {
     for (const args of [["--help"], ["-h"], ["help"]]) {
       const r = nf(...args);
       expect(r.status, args.join(" ")).toBe(0);
-      expect(r.stdout).toBe(topHelp() + "\n");
+      expect(r.stdout).toBe(`${topHelp()}\n`);
       expect(r.stdout.split("\n")[0]).toBe(
         "Start here: nf guide prints your sources and everything a script can use.",
       );
@@ -32,7 +32,7 @@ describe("help", () => {
 
   it("prints each command's help on stdout for --help, -h and help <command>", () => {
     for (const cmd of [...TOP_COMMANDS, "help"]) {
-      const want = commandHelp(cmd) + "\n";
+      const want = `${commandHelp(cmd)}\n`;
       for (const args of [
         [cmd, "--help"],
         [cmd, "-h"],
@@ -55,7 +55,7 @@ describe("help", () => {
   it("prints help even beside an option the command does not take", () => {
     const r = nf("run", "--help", "--bogus");
     expect(r.status).toBe(0);
-    expect(r.stdout).toBe(commandHelp("run") + "\n");
+    expect(r.stdout).toBe(`${commandHelp("run")}\n`);
   });
 
   it("refuses help for a command that does not exist", () => {

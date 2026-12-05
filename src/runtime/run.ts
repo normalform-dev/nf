@@ -622,7 +622,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const mode: Mode = opts.mode ?? "observe";
   const approve = new Set(opts.approve ?? []);
   const progress = opts.progress ?? (() => {});
-  const runId = "run_" + randomBytes(6).toString("hex");
+  const runId = `run_${randomBytes(6).toString("hex")}`;
   const sha256 = sha(opts.script);
   const defaultLimit = opts.defaultLimit ?? 1000;
   const concurrency = opts.concurrency ?? 4;
@@ -2031,8 +2031,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       // with restricted columns it is keyed, so that it cannot confirm a guessed value; elsewhere it is plain.
       const binding = [ev.source, r.canonical, r.params, affected, pre, post];
       const keyed = restricted.get(ev.source);
-      const token =
-        "chg_" + (keyed ? keyed.digest(binding) : sha(binding)).slice(0, 16);
+      const token = `chg_${(keyed ? keyed.digest(binding) : sha(binding)).slice(0, 16)}`;
       let before = (
         verb === "UPDATE" && !pk.length ? [] : [...res.before].sort(order)
       ).slice(0, SAMPLE);

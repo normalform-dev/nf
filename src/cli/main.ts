@@ -70,8 +70,8 @@ import { tablesDts, tsconfig } from "./typesgen.js";
 // --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
 const COMPACT = process.argv.slice(2).includes("--compact");
 const out = (doc: unknown) =>
-  process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
-const err = (line: string) => process.stderr.write(line + "\n");
+  process.stdout.write(`${JSON.stringify(doc, null, COMPACT ? 0 : 2)}\n`);
+const err = (line: string) => process.stderr.write(`${line}\n`);
 
 const unknownCommand = (cmd: string) =>
   new UsageError(
@@ -251,7 +251,7 @@ function shortForms(args: string[]): string[] {
 
 /** Help prints text on stdout and exits 0, so that an agent whose shell tool keeps only stdout reads it. */
 function help(text: string): number {
-  process.stdout.write(text + "\n");
+  process.stdout.write(`${text}\n`);
   return EXIT.ok;
 }
 
@@ -661,7 +661,7 @@ async function main(argv: string[]): Promise<number> {
     try {
       ensureNfDir(join(dirname(cfg.path), ".nf"));
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
+      writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
     } catch (e) {
       throw new UsageError(
         `cannot write the conformance report to ${file}: ${(e as Error).message}`,

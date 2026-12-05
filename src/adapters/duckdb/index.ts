@@ -239,7 +239,7 @@ function isoOf(micros: bigint, zone: boolean): string | null {
   const d = new Date(Number(secs) * 1000);
   const y = d.getUTCFullYear();
   if (!Number.isFinite(d.getTime()) || y < 1 || y > 9999) return null;
-  const f = frac ? "." + String(frac).padStart(6, "0").replace(/0+$/, "") : "";
+  const f = frac ? `.${String(frac).padStart(6, "0").replace(/0+$/, "")}` : "";
   return `${d.toISOString().slice(0, 19)}${f}${zone ? "Z" : ""}`;
 }
 

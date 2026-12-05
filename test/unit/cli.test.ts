@@ -85,7 +85,7 @@ describe("nf command line", () => {
       config,
       "--no-journal",
       "--args",
-      "@" + join(tmp, "nope.json"),
+      `@${join(tmp, "nope.json")}`,
     ));
   it("reports a missing config as NO_CONFIG", () =>
     fails("NO_CONFIG", "run", script, "--config", join(tmp, "nope.yaml")));
@@ -227,7 +227,7 @@ describe("nf types", () => {
     const file = join(tmp, "tables.d.ts");
     const use = join(tmp, "use.ts");
     writeFileSync(file, dts);
-    writeFileSync(use, extra + "\nexport {};\n");
+    writeFileSync(use, `${extra}\nexport {};\n`);
     const program = ts.createProgram([file, use], {
       strict: true,
       noEmit: true,

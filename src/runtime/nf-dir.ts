@@ -38,6 +38,6 @@ export function ensureNfDirHolding(nfDir: string, dir: string): void {
   } catch {
     return;
   }
-  if (inside !== ".." && !inside.startsWith(".." + sep) && !isAbsolute(inside))
+  if (inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
     ensureNfDir(nfDir);
 }

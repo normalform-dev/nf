@@ -29,7 +29,7 @@ const META = `export const meta = { name: "probe", description: "proposes a dele
 let raw: string[] = [];
 
 async function attempt(text: string) {
-  const runsDir = join(tmp, "runs" + Math.random());
+  const runsDir = join(tmp, `runs${Math.random()}`);
   const out = await run({
     script: META + text,
     sources: {

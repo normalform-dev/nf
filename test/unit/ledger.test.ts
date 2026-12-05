@@ -157,16 +157,14 @@ describe("the ledger of applied tokens", () => {
 
   it("refuses a token whose applying line has nothing after it, because the change may have committed", async () => {
     const token = await tokenOf();
-    writeFileSync(
-      ledgerFile(),
-      JSON.stringify({
-        token,
-        run: "run_0123456789ab",
-        source: "db",
-        state: "applying",
-        at: "2026-12-01T00:00:00.000Z",
-      }) + "\n",
-    );
+    const applying = {
+      token,
+      run: "run_0123456789ab",
+      source: "db",
+      state: "applying",
+      at: "2026-12-01T00:00:00.000Z",
+    };
+    writeFileSync(ledgerFile(), `${JSON.stringify(applying)}\n`);
     const a = writer();
     const { exit, envelope } = await go(a, { approve: [token] });
     expect(exit).toBe(EXIT.approval);

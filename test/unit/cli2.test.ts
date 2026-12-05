@@ -96,9 +96,9 @@ describe("nf command line", () => {
 
     it("puts runs under $NF_RUNS_DIR ahead of runsDir in the config", () => {
       const dir = join(tmp, "runs-order");
-      writeFileSync(join(dir + ".yaml"), SOURCE + "runsDir: from-config\n");
+      writeFileSync(join(`${dir}.yaml`), `${SOURCE}runsDir: from-config\n`);
       const fromEnv = join(dir, "from-env");
-      const { doc } = nf(tmp, ["run", script, "--config", dir + ".yaml"], {
+      const { doc } = nf(tmp, ["run", script, "--config", `${dir}.yaml`], {
         NF_RUNS_DIR: fromEnv,
       });
       expect(doc.error.code).toBe("SIGN_ON_FAILED");

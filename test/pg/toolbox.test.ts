@@ -568,7 +568,7 @@ describe("the command line", () => {
       script,
       `${META}export default async () => (await tools.my_orders()).length;\n`,
     );
-    writeFileSync(tokenFile, token + "\n");
+    writeFileSync(tokenFile, `${token}\n`);
     // Asynchronously, so that this process's authorization server can answer the command.
     const r = await new Promise<{ status: number | null; stdout: string }>(
       (done) => {
