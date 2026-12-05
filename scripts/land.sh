@@ -108,6 +108,19 @@ for _ in 1 2 3; do
     # A merge, not a rebase: the landing squashes anyway, and a merge meets each conflict once, where a
     # rebase replays every commit of the branch and can meet the same conflict again and again.
     say "merging main at ${base:0:7} into $branch"
+    # A stacked pull request already holds its parent's commits, but its parent lands on main as one
+    # squash commit, so git sees the same changes twice and reports conflicts. When a commit on main has
+    # exactly the tree of a commit in this branch, everything main held up to it is already here: record
+    # it as merged without taking its content, so the real merge below starts after it.
+    mb=$(git -C "$WT" merge-base HEAD "$base")
+    trees=$(git -C "$WT" log --format=%T "$mb..HEAD")
+    for c in $(git -C "$WT" rev-list --first-parent "$mb..$base"); do
+      if printf '%s\n' "$trees" | grep -qx "$(git -C "$WT" rev-parse "$c^{tree}")"; then
+        say "main's ${c:0:7} has the tree of a commit already in $branch; recording it as merged"
+        git -C "$WT" merge -q --no-edit -s ours "$c"
+        break
+      fi
+    done
     if ! git -C "$WT" merge -q --no-edit "$base"; then
       KEEP_WT=1
       say "merging main conflicts; resolve it in $WT (git commit), push to $branch, then rerun"
