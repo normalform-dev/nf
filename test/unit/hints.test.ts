@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
@@ -66,7 +67,7 @@ const tellsToApply = (next: string) => /\bapply\b|--approve/i.test(next) && !/^S
  * the constants they name, when the test knows them.
  */
 function siteAdvice(): { file: string; next: string }[] {
-  const src = new URL("../../src/", import.meta.url).pathname;
+  const src = fileURLToPath(new URL("../../src/", import.meta.url));
   const known: Record<string, string> = { MORE_BUDGET, STOP: "Stop and tell the person what the message says:" };
   const textOf = (n: ts.Node, f: ts.SourceFile): string[] => {
     if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return [n.text];
@@ -407,7 +408,7 @@ describe("NO_CONFIG", () => {
   it("prints that advice, with the minimal nf.yaml, in the failure document of the built nf", () => {
     const { NF_CONFIG: _, ...env } = process.env;
     const empty = mkdtempSync(join(tmpdir(), "nf-hints-noconfig-cli-"));
-    const cli = new URL("../../dist/src/cli/main.js", import.meta.url).pathname;
+    const cli = fileURLToPath(new URL("../../dist/src/cli/main.js", import.meta.url));
     const r = spawnSync(process.execPath, [cli, "run", "x.ts"], { cwd: empty, encoding: "utf8", env });
     expect(r.status).toBe(2);
     const doc = JSON.parse(r.stdout) as { ok: boolean; error: { code: string; next: string; see: string } };

@@ -6,7 +6,6 @@ import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
 import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "../runtime/errors.js";
-import { hintOf } from "../runtime/hints.js";
 import type { Limits } from "../runtime/meta.js";
 import { ensureNfDir, ensureNfDirHolding } from "../runtime/nf-dir.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
@@ -19,6 +18,7 @@ import { listSavedScripts, loadSavedScript, saveScriptFromRun, scriptsDir } from
 import { listRuns, runsDirOf, showRun } from "./runs.js";
 import { listSources } from "./sources.js";
 import { serveStdio } from "../mcp/index.js";
+import { hintOf } from "../runtime/hints.js";
 
 const VERSION = "0.1.0";
 const HELP = `nf ${VERSION}: one script per question, one evidence envelope per run.
