@@ -10,7 +10,7 @@ This plan turns the design in [Normal Form: a universal agent language for SQL d
 | 3 · Workspace and catalog content | `local`, catalog search, samples and profiles, field notes that a person accepts, restricted columns, then the design's full benchmark | Done. One test per part passes, and the full benchmark's results are committed with their decision: arm C beat arm B on the private-schema set (p = 0.0625), so catalog content and field notes stay on by default |
 | 4 · Surfaces | An MCP server, the import of MCP Toolbox's `tools.yaml`, named tools, the remaining CLI commands and trace tags | Done. An unchanged fixture `tools.yaml` loads and runs, and an MCP client with only the server's three tools gets the oracle's revenue figures |
 | 4b · Self-explanation, usage docs and skills | Errors that say what to do next, help on every command, `nf guide` and an MCP `guide` tool, a reference generated from the contracts, tested examples and recovery pairs, one agent skill, a usage docs suite, and a fresh-agent evaluation | A drift test keeps every copy of the surface in step with its source, every example and recovery pair runs, every new docs page passes a cold reader, and an agent given only `nf`'s own output is evaluated against criteria fixed in advance, with the results committed |
-| 5 · Standard | The spec draft, the public benchmark, the proposal upstream | Two outside reviews are answered in the spec, a rerun of the published benchmark by someone outside the project is recorded, and so is the name check |
+| 5 · Standard | The spec draft, the public benchmark, the proposal upstream, and field notes that agents manage ([#65](https://github.com/normalform-dev/nf/issues/65)) kept in `.nf/` ([#66](https://github.com/normalform-dev/nf/issues/66)) | Two outside reviews are answered in the spec, a rerun of the published benchmark by someone outside the project is recorded, and so is the name check. Notes default to `.nf/notes/` with three overrides, and a source's notes are accepted automatically unless its `nf.yaml` asks for a person |
 
 ## Why PostgreSQL comes first
 
@@ -186,7 +186,7 @@ Every error carries a `next` sentence and a `see` command, written per cause, an
 
 ## Phase 5: standard
 
-Phase 5 publishes the benchmark of phase 3 so that others can rerun it, extended to Db2 for i and to the surfaces of phase 4. BIRD Mini-Dev has no Db2 for i questions, so the Db2 for i part uses the private-schema set, loaded on the IBM i. Phase 5 also writes the spec draft from the schemas of phases 1 and 2, checks that the names `normalform` and `nf` are free, and proposes `kind: script` to the MCP Toolbox maintainers.
+Phase 5 publishes the benchmark of phase 3 so that others can rerun it, extended to Db2 for i and to the surfaces of phase 4. BIRD Mini-Dev has no Db2 for i questions, so the Db2 for i part uses the private-schema set, loaded on the IBM i. Phase 5 also writes the spec draft from the schemas of phases 1 and 2, checks that the names `normalform` and `nf` are free, and proposes `kind: script` to the MCP Toolbox maintainers. It also makes field notes the agent's own working memory, accepted automatically by default with a person's acceptance as an option ([#65](https://github.com/normalform-dev/nf/issues/65)), and moves them into `.nf/` by default ([#66](https://github.com/normalform-dev/nf/issues/66)).
 
 The spec draft is [spec/README.md](spec/README.md).
 
@@ -195,6 +195,12 @@ The spec draft is [spec/README.md](spec/README.md).
 - Two reviewers from outside the project have reviewed the spec draft, one of them an MCP Toolbox maintainer, and each point they raised is either changed in the spec or answered in it.
 - Someone outside the project has rerun the published benchmark, and the rerun's results are committed beside the original.
 - The name check is recorded.
+- *Notes in `.nf/` (#66).* With no setting, `nf` writes a source's notes to `.nf/notes/<source>/` beside `nf.yaml`. `--notes-dir`, then `NF_NOTES_DIR`, then the `notes` field of `nf.yaml` move the folder, in the order runs already use, and a test covers each level. A project that already has a `notes/` folder beside `nf.yaml` and no `notes` setting keeps reading it, and `nf` warns once that the default has moved, so no accepted note disappears. The reference says that `.nf/` is not committed, so a team that shares notes through git sets `notes: notes`.
+- *Notes that agents manage (#65).* Each source takes `notes.accept: auto` or `manual` in `nf.yaml`, and `auto` is the default. Under `auto`, a note that a run writes is accepted when the run returns, with `accepted_by: "auto:<run id>"`. Under `manual`, `nf` behaves as it does today, and the existing notes tests pass unchanged with `accept: manual`. Tests show that the policy never replaces or retires a note a person accepted, and never accepts again a note a person rejected. A script can list, update and retire notes through calls added to `spec/script.d.ts`, each recording its run and evidence. `docs/security.md`, the skill, the reference and the guides change in the same pull request as the behaviour, because they describe notes as what a person has accepted.
+
+#66 comes before #65, because agents that manage their own notes write more of them, and both come before the spec draft goes to its reviewers, because #65 adds calls to the script API.
+
+**How #65 relates to phase 3's kill criterion.** The criterion was met: arm C beat arm B, so catalog content and field notes stay on by default, and #65 does not reopen that decision. Its `auto` policy is the benchmark's own notes policy, which accepted every note whose evidence checked out, made a supported setting. Against the `nf` arm, which has no catalog content or notes, arm C showed no measurable gain, so the spec draft keeps field notes an optional feature set of a host, whichever policy is the default.
 
 ## Not scheduled
 

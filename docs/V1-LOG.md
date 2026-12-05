@@ -667,3 +667,11 @@ Adam asked for a type checker on src/ and for the code to follow one consistent 
 After these commits `npm run lint` reports no error, warning or note. It fails only on errors, so a later warning would not stop CI.
 
 **The type check** now covers scripts/**/*.ts through the root tsconfig, and `npm run typecheck` also runs packages/adapter-kit/tsconfig.json, which compiles the kit with its own rootDir and declaration output. Both were checked before only because tests import them. Neither revealed an error, and dist/ is unchanged because tsconfig.build.json sets its own include. The .mjs files stay unchecked.
+
+## Phase 5 gains #65 and #66 (field notes)
+
+Adam asked for issues #65 and #66 to be part of phase 5. #65 makes field notes the agent's own working memory: a per-source `notes.accept` setting in `nf.yaml`, `auto` by default and `manual` as today, and script calls to list, update and retire notes. #66 moves notes to `.nf/notes/<source>/` by default, with `--notes-dir`, `NF_NOTES_DIR` and the `notes` field of `nf.yaml` as overrides. Both are in the roadmap's phase 5 row and gate, and in a GitHub milestone named "Phase 5". Nothing is built yet.
+
+I ordered #66 before #65, because agents that manage their own notes write more of them, and both before the spec draft goes to reviewers, because #65 changes `spec/script.d.ts`. The gate for #65 requires the docs that describe notes as what a person accepted (`docs/security.md`, the skill, the reference and the guides) to change in the same pull request as the behaviour.
+
+#65 does not reopen phase 3's kill criterion. The criterion was met, so notes stay on by default, and the `auto` policy is the benchmark's own notes policy made a supported setting. Because arm C showed no measurable gain over the `nf` arm, the spec draft still keeps field notes an optional feature set of a host.
