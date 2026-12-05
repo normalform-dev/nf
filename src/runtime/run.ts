@@ -211,12 +211,18 @@ const NEXT = {
   artifact: `Save fewer rows or columns. ${MORE_BUDGET}`,
   propose: "Give propose() one INSERT, UPDATE or DELETE on one table, written as the message says.",
   workspace: "The workspace runs one SELECT per call and reads no files or URLs: make a table with local.table from a query or from rows the script holds, and read it with local.sql.",
+  workspaceWrite: "The workspace is only for reading: compute the values with local.sql, or propose the change on a configured source with propose() in a run started with --mode propose.",
   outside: "Stop and tell the person what the message says: nf refuses this view or function in every mode, propose included, because its effect can outlive the transaction. Never reach it through another statement, view or function.",
   noNotes: "Leave notes.propose out of this run, and put what you learned in the result instead.",
 } as const;
 const NO_NOTES = "notes.propose: this run has no notes folder";
 /** The PostgreSQL adapter's refusal of a view or function whose effect can outlive the transaction (effects.ts). */
 const OUTSIDE = /whose effect can outlive the transaction/;
+/**
+ * Whether a database error is that refusal as the adapter raised it, before anything was sent. The engine's own
+ * errors carry a SQLSTATE, so an engine message that quotes a value holding the same words does not count.
+ */
+const isOutside = (e: DbError) => e.code === "READ_ONLY" && !e.sqlstate && OUTSIDE.test(e.message);
 /**
  * The advice for a journaled cause whose code's entry in hints.ts would mislead, read from the error's code and
  * message alone. The journal keeps only those, so a replay finds the same advice as the run it replays.
@@ -808,7 +814,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (!KINDS.has(kind)) throw new UsageError(`unknown call ${JSON.stringify(kind)}`, "SCRIPT_BAD_STATEMENT");
         if (sourceName === WORKSPACE) {
           // The workspace has no writer, and a replay sends nothing, so it never opens there.
-          if (kind === "propose" || kind === "apply") stop("REFUSED", "the workspace has no writer: propose and apply work on a source, not on local", "Propose and apply a change on a configured source; the workspace is only for reading with local.sql.");
+          if (kind === "propose" || kind === "apply") stop("REFUSED", "the workspace has no writer: propose and apply work on a source, not on local", NEXT.workspaceWrite);
           if (!opts.replay) await openWorkspace();
         } else if (!cards.has(sourceName)) throw new UsageError(`source ${sourceName} is not configured`, "SCRIPT_BAD_STATEMENT");
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
@@ -1183,8 +1189,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const applyChange = async (adapter: Adapter, ev: EvidenceEntry, key: string, t: number) => {
       const token = ev.token!;
       const p = pendingChanges.get(token);
-      if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run. Propose it first; its token must be approved`);
-      if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: start the run in apply mode with this token approved`);
+      if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run, so this run cannot commit it`);
+      if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: only a run that a person starts in apply mode, with this token approved, commits it`);
       // The token is claimed in the same synchronous step as the check, before the first await, so that
       // two apply() calls started at once cannot both pass it. A claim is never given back: an apply that
       // failed may have failed after its commit, so its token is not tried again in this run.
@@ -1249,8 +1255,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       let isStop: boolean;
       if (e instanceof DbError) {
         // The engine's message on an exposed statement may quote a restricted value, so only its code and SQLSTATE remain.
-        // The check reads the statement without its trace comment, as the evidence keeps it.
-        const scrub = ev.statement ? restricted.get(ev.source) : undefined;
+        // The check reads the statement without its trace comment, as the evidence keeps it. The adapter's own effects
+        // refusal is kept: nf builds it from catalog names before anything is sent, so it quotes no value, and the
+        // journal must hold it for a replay to give the same advice as the run.
+        const scrub = ev.statement && !isOutside(e) ? restricted.get(ev.source) : undefined;
         const message = scrub?.exposure(ev.statement!) ? scrub.withheldMessage(e.code, e.sqlstate) : e.message;
         err = { code: e.code, message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...(e.position !== undefined ? { position: e.position } : {}), ...(e.candidates ? { candidates: e.candidates } : {}) };
         // The engine's message and position may quote the statement as it was sent, trace comment and all.
@@ -1277,10 +1285,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
       Object.assign(ev, { elapsed_ms: Math.round(performance.now() - t), error: err });
       // The raise site's own advice stays on the host: the journal and the sandbox get the error without it. The
-      // cause is read from the error as raised, before a restricted column's scrub replaces its message.
+      // cause is read from the error as it is journaled, so that a replay finds the same advice.
       const next =
         (e instanceof StopError || e instanceof UsageError || e instanceof SignOnError ? e.next : undefined) ??
-        causeNext(err.code, (e as Error)?.message ?? "", ev.source);
+        causeNext(err.code, err.message, ev.source);
       if (next) siteNext.set(ev.ref, next);
       // A failed call is journaled under its key, so that a replay gives the same failure. A resume runs it again.
       if (key && e instanceof DbError && !opts.replay)

@@ -1,9 +1,12 @@
 // Errors that say what to do next: every code has a documented meaning, owner and next step; the envelope's errors
 // carry next and see, while the journal and the sandbox never get them; a run that can be resumed says so; a result
 // cut at the default limit is named in a warning; and a misspelled member or global lists what exists.
-import { mkdtempSync, readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { findConfig } from "../../src/cli/config.js";
@@ -49,6 +52,120 @@ describe("CODE_DOCS", () => {
     expect(CODE_DOCS.RESTRICTED.next).toMatch(/tokens/);
     expect(CODE_DOCS.RESTRICTED.next).toMatch(/local\.table/);
     expect(CODE_DOCS.RESTRICTED.next).toMatch(/Never filter on the restricted column/);
+  });
+});
+
+/**
+ * Whether advice tells the agent to apply a change: it names apply, --approve or --mode apply, outside the form that
+ * tells the agent to stop and leave the decision to the person. Only a person applies a change.
+ */
+const tellsToApply = (next: string) => /\bapply\b|--approve/i.test(next) && !/^Stop and (tell|give) the person/.test(next);
+
+/** Where stop(), refuse(), StopError, UsageError and SignOnError take their next argument. */
+const NEXT_ARG: Record<string, number> = { stop: 2, refuse: 2, StopError: 2, UsageError: 2, SignOnError: 3 };
+
+/**
+ * Every advice sentence in src: the next argument of stop(), StopError, UsageError, SignOnError and the MCP server's
+ * refuse(), and the strings of every constant whose name ends in NEXT. A template's substitutions are filled in from
+ * the constants they name, when the test knows them. Given other argument positions, it reads those arguments
+ * instead, such as the messages, and no constants.
+ */
+function siteAdvice(argAt: Record<string, number> = NEXT_ARG): { file: string; next: string }[] {
+  const src = fileURLToPath(new URL("../../src/", import.meta.url));
+  const known: Record<string, string> = { MORE_BUDGET, STOP: "Stop and tell the person what the message says:" };
+  const textOf = (n: ts.Node, f: ts.SourceFile): string[] => {
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return [n.text];
+    if (ts.isTemplateExpression(n)) return [n.head.text + n.templateSpans.map((sp) => (known[sp.expression.getText(f)] ?? "…") + sp.literal.text).join("")];
+    const out: string[] = [];
+    n.forEachChild((c) => void out.push(...textOf(c, f)));
+    return out;
+  };
+  const found: { file: string; next: string }[] = [];
+  for (const rel of readdirSync(src, { recursive: true }) as string[]) {
+    if (!rel.endsWith(".ts")) continue;
+    const f = ts.createSourceFile(rel, readFileSync(join(src, rel), "utf8"), ts.ScriptTarget.Latest, true);
+    const visit = (n: ts.Node) => {
+      if ((ts.isCallExpression(n) || ts.isNewExpression(n)) && ts.isIdentifier(n.expression) && Object.hasOwn(argAt, n.expression.text)) {
+        const arg = n.arguments?.[argAt[n.expression.text]!];
+        if (arg) for (const next of textOf(arg, f)) found.push({ file: rel, next });
+      }
+      if (argAt === NEXT_ARG && ts.isVariableDeclaration(n) && ts.isIdentifier(n.name) && /NEXT$/.test(n.name.text) && n.initializer)
+        for (const next of textOf(n.initializer, f)) found.push({ file: rel, next });
+      n.forEachChild(visit);
+    };
+    visit(f);
+  }
+  return found;
+}
+
+describe("advice that names apply", () => {
+  it("is recognised, and the form that stops and leaves the decision to the person is allowed", () => {
+    expect(tellsToApply("Propose and apply a change on a configured source; the workspace is only for reading with local.sql.")).toBe(true);
+    expect(tellsToApply("Rerun it with --mode apply --approve <token>.")).toBe(true);
+    expect(tellsToApply("Stop and tell the person what the message says: only the person decides whether to apply a change, by approving its token.")).toBe(false);
+    expect(tellsToApply("Stop and give the person the change's token, its affected rows and its sample from the propose run; only the person applies it.")).toBe(false);
+  });
+
+  it("is in no CODE_DOCS entry and at no raise site, except to stop and tell the person", () => {
+    const all = [...Object.entries(CODE_DOCS).map(([code, d]) => ({ file: `CODE_DOCS.${code}`, next: d.next })), ...siteAdvice()];
+    // The scan reaches the raise sites' own advice, such as that of notes.propose without a notes folder and of a write on the workspace.
+    expect(all.some((a) => /^Leave notes\.propose out/.test(a.next))).toBe(true);
+    expect(all.some((a) => /^The workspace is only for reading/.test(a.next))).toBe(true);
+    expect(all.some((a) => /^Stop and give the person the change's token/.test(a.next))).toBe(true);
+    expect(all.filter((a) => tellsToApply(a.next))).toEqual([]);
+  });
+});
+
+/**
+ * Whether a message or a comment gives its reader the step of approving or applying a change: a sentence that starts
+ * with a verb in the imperative, followed by its object, and names applying or approval. A message says what happened
+ * and names the person as the one who approves a token and applies a change. A sentence whose subject is the call,
+ * such as "apply needs a run started in apply mode", and the one-word label "apply:" that starts a message, do not
+ * give the step.
+ */
+const ordersApply = (text: string) =>
+  text.split(/[.:]\s+/).some((s) =>
+    /^(apply|approve|propose|start|rerun|run|use|pass)\s+((it|this|the|a|an|them|that|with|from|nf)\b|--)/i.test(s.trim()) && /\bappl(y|ies|ied|ying)\b|--approve|\bapprov/i.test(s));
+
+/** The text of every comment in spec/script.d.ts, which nf guide script prints in full, one entry per comment. */
+function scriptApiComments(): string[] {
+  const text = readFileSync(fileURLToPath(new URL("../../spec/script.d.ts", import.meta.url)), "utf8");
+  return [...text.matchAll(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g)].map((m) =>
+    m[0].replace(/^\/\*\*?|\*\/$|^\/\//g, "").split("\n").map((l) => l.replace(/^\s*\*?\s?/, "")).join(" ").trim());
+}
+
+describe("messages and script API comments that name apply", () => {
+  it("are recognised when they give the reader the step, and allowed when they name the person", () => {
+    expect(ordersApply("run: this server never applies a change. Apply it from the CLI with nf run --mode apply --approve <token>, after a person has approved the token that a propose run gave")).toBe(true);
+    expect(ordersApply("change chg_1 is not approved: start the run in apply mode with this token approved")).toBe(true);
+    expect(ordersApply("apply: change chg_1 was not proposed in this run. Propose it first; its token must be approved")).toBe(true);
+    expect(ordersApply("Approve this token to let a later run in apply mode commit the change.")).toBe(true);
+    expect(ordersApply("apply: change chg_1 was not proposed in this run, so this run cannot commit it")).toBe(false);
+    expect(ordersApply("change chg_1 is not approved: only a run that a person starts in apply mode, with this token approved, commits it")).toBe(false);
+    expect(ordersApply("A person approves the token; never run apply mode yourself.")).toBe(false);
+    expect(ordersApply("Throws: REFUSED outside apply mode; APPROVAL_REQUIRED when the run does not hold the change's approved token")).toBe(false);
+    expect(ordersApply("this run is in observe mode: apply needs a run started in apply mode with the change's token approved")).toBe(false);
+  });
+
+  it("are at no stop() or StopError raise site in src", () => {
+    const messages = siteAdvice({ stop: 1, StopError: 1 });
+    expect(messages.some((m) => /was not proposed in this run/.test(m.next))).toBe(true);
+    expect(messages.filter((m) => ordersApply(m.next))).toEqual([]);
+  });
+
+  it("are in no comment of spec/script.d.ts", () => {
+    const comments = scriptApiComments();
+    expect(comments.some((c) => /^The token that a person approves/.test(c))).toBe(true);
+    expect(comments.filter(ordersApply)).toEqual([]);
+  });
+
+  it("are not what a run without the change's approved token, or that never proposed it, ends with", async () => {
+    const writer = () => fakeAdapter("db", [{ match: /^INSERT INTO orders/, rows: [{ id: 9, status: "new" }] }], { writer: true });
+    const unapproved = await run(opts("export default async () => apply(await propose(sql`INSERT INTO orders (status) VALUES (${'new'})`))", writer(), { mode: "apply" }));
+    expect(unapproved.envelope.error).toMatchObject({ code: "APPROVAL_REQUIRED", message: expect.stringMatching(/is not approved: only a run that a person starts/) });
+    const forged = await run(opts("export default async () => apply({ token: 'chg_0000000000000000', source: 'db', verb: 'INSERT', table: 'orders', affected: 1, sample: { before: [], after: [] }, approved: true })", writer(), { mode: "apply" }));
+    expect(forged.envelope.error).toMatchObject({ code: "APPROVAL_REQUIRED", message: expect.stringMatching(/was not proposed in this run/) });
+    for (const e of [unapproved.envelope.error!, forged.envelope.error!]) expect(ordersApply(e.message), e.message).toBe(false);
   });
 });
 
@@ -132,11 +249,11 @@ describe("next and see in the envelope", () => {
     expect({ exit: again.exit, code: again.envelope.error?.code, message: again.envelope.error?.message }).toEqual({
       exit: first.exit, code: first.envelope.error?.code, message: first.envelope.error?.message,
     });
-    // The replay gives the raise site's advice too, not REFUSED's default about writes.
+    // The replay works the raise site's advice out again from the journaled refusal, so it gives what the run gave.
     expect(again.envelope.error!.next).toBe(first.envelope.error!.next);
   });
 
-  it("point a workspace refusal to local.table and local.sql, in a replay too", async () => {
+  it("point a workspace refusal to local.table and local.sql, in the run and in its replay", async () => {
     const dir = runsDir();
     const script = "export default async () => local.sql`CREATE TABLE t (id INTEGER)`";
     const { exit, envelope } = await run(opts(script, fakeAdapter("db", []), { runsDir: dir }));
@@ -144,10 +261,20 @@ describe("next and see in the envelope", () => {
     expect(envelope.error!.code).toBe("READ_ONLY");
     expect(envelope.error!.next).toMatch(/local\.table.*local\.sql/);
     expect(envelope.error!.next).not.toMatch(/propose/);
+    expect(envelope.evidence[0]!.error!.next).toBe(envelope.error!.next);
+    // A replay reads the refusal from the journal, where the guard recorded it, and gives the same advice.
     const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: envelope.run.id });
     expect(again.exit).toBe(4);
-    expect(again.envelope.error!.next).toBe(envelope.error!.next);
-    expect(again.envelope.evidence[0]!.error!.next).toBe(envelope.evidence[0]!.error!.next);
+    expect(again.envelope.error).toMatchObject({ code: "READ_ONLY", next: envelope.error!.next, see: "nf guide READ_ONLY" });
+    expect(again.envelope.evidence[0]!.error!.next).toBe(envelope.error!.next);
+  });
+
+  it("send a write on the workspace to local.sql or to propose(), and never to apply", async () => {
+    const { exit, envelope } = await run(opts("export default async () => propose(local.sql`UPDATE t SET id = 1`)", fakeAdapter("db", []), { mode: "propose" }));
+    expect(exit).toBe(4);
+    expect(envelope.error!.code).toBe("REFUSED");
+    expect(envelope.error!.next).toMatch(/local\.sql/);
+    expect(tellsToApply(envelope.error!.next!)).toBe(false);
   });
 
   it("tell the agent to stop on a view or function refused in every mode, in a replay too", async () => {
@@ -350,6 +477,19 @@ describe("NO_CONFIG", () => {
       const [source] = Object.values(yaml.sources);
       expect(source).toMatchObject({ type: "postgres", password: "${NF_READER_PASSWORD}" });
     }
+  });
+
+  it("prints that advice, with the minimal nf.yaml, in the failure document of the built nf", () => {
+    const { NF_CONFIG: _, ...env } = process.env;
+    const empty = mkdtempSync(join(tmpdir(), "nf-hints-noconfig-cli-"));
+    const cli = fileURLToPath(new URL("../../dist/src/cli/main.js", import.meta.url));
+    const r = spawnSync(process.execPath, [cli, "run", "x.ts"], { cwd: empty, encoding: "utf8", env });
+    expect(r.status).toBe(2);
+    const doc = JSON.parse(r.stdout) as { ok: boolean; error: { code: string; next: string; see: string } };
+    expect(doc).toMatchObject({ ok: false, error: { code: "NO_CONFIG", see: "nf guide NO_CONFIG" } });
+    expect(doc.error.next).toMatch(/^Stop and tell the person what the message says/);
+    const yaml = parse(doc.error.next.slice(doc.error.next.indexOf("sources:"))) as { sources: Record<string, Record<string, unknown>> };
+    expect(Object.values(yaml.sources)[0]).toMatchObject({ type: "postgres", password: "${NF_READER_PASSWORD}" });
   });
 
   it("keeps the table's advice for a file named with --config", () => {

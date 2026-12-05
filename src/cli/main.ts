@@ -18,6 +18,7 @@ import { listSavedScripts, loadSavedScript, saveScriptFromRun, scriptsDir } from
 import { listRuns, runsDirOf, showRun } from "./runs.js";
 import { listSources } from "./sources.js";
 import { serveStdio } from "../mcp/index.js";
+import { hintOf } from "../runtime/hints.js";
 
 const VERSION = "0.1.0";
 const HELP = `nf ${VERSION}: one script per question, one evidence envelope per run.
@@ -438,7 +439,7 @@ async function main(argv: string[]): Promise<number> {
       const nfDir = join(dirname(cfg.path), ".nf");
       const dir = resolve(values.out ?? join(nfDir, "types"));
       const scripts = resolve(values.scripts ?? join(dirname(cfg.path), "scripts"));
-      const tables = await tablesDts(adapter, values.schema);
+      const tables = await tablesDts(adapter, values.schema, { notesDir: cfg.notesDir ?? null, ...(s.restricted ? { restricted: s.restricted } : {}) });
       try {
         mkdirSync(dir, { recursive: true });
         ensureNfDirHolding(nfDir, dir);
@@ -468,9 +469,14 @@ main(process.argv.slice(2)).then(
     else if (e instanceof SignOnError) [code, exit] = [e.code, EXIT.signOn];
     else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
     else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.script];
+    const message = (e as Error).message;
+    // A raise site may carry its own advice in next; otherwise the code's entry gives it.
+    const { next, see } = hintOf(code, (e as { next?: unknown }).next as string | undefined);
     // stdout of nf mcp carries only the protocol, so its failures go to stderr.
-    if (process.argv[2] === "mcp") err(`nf mcp: ${code}: ${(e as Error).message}`);
-    else out({ ok: false, error: { code, message: (e as Error).message } });
+    if (process.argv[2] === "mcp") {
+      err(`nf mcp: ${code}: ${message}`);
+      err(`nf mcp: next: ${next}`);
+    } else out({ ok: false, error: { code, message, next, see } });
     process.exit(exit);
   },
 );

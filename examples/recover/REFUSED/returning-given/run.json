@@ -1,0 +1,4 @@
+{
+  "cause": "The statement gives its own RETURNING clause, which propose() adds itself.",
+  "mode": "propose"
+}

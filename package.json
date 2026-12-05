@@ -20,7 +20,9 @@
   },
   "files": [
     "dist",
-    "spec"
+    "spec",
+    "examples/scripts",
+    "examples/recover"
   ],
   "engines": {
     "node": ">=22.18"

@@ -143,6 +143,8 @@ export default async function (args) { return { n: (await sql\`SELECT id FROM re
     const r = await call(c, "run", { script: SCRIPT, mode: "apply" });
     expect(r).toMatchObject({ isError: true });
     expect(r.content[0]!.text).toMatch(/never applies a change\. Apply it from the CLI with nf run --mode apply --approve <token>/);
+    // The refusal is JSON with the code, the next step and the guide topic, as an envelope's error is.
+    expect(json(r)).toEqual({ error: { code: "REFUSED", message: expect.stringMatching(/never applies a change/), next: expect.stringMatching(/^Stop and give the person/), see: "nf guide REFUSED" } });
     expect(listRuns(runsDir)).toEqual([]);
   });
 
@@ -168,6 +170,8 @@ export default async function (args) { return { n: (await sql\`SELECT id FROM re
       expect(r.isError, JSON.stringify(args)).toBe(true);
       expect(r.content[0]!.text).toMatch(pattern);
     }
+    expect(json(await call(c, "run", { script: "  " })).error).toMatchObject({ code: "BAD_ARGS", next: expect.any(String), see: "nf guide BAD_ARGS" });
+    expect(json(await call(c, "run", { script: SCRIPT, source: "nope" })).error).toMatchObject({ code: "NO_SOURCE", next: "Pick one of these sources: shop.", see: "nf guide NO_SOURCE" });
     expect(listRuns(runsDir)).toEqual([]);
   });
 

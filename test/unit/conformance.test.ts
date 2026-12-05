@@ -279,7 +279,7 @@ export default async function connect() {
     for (const args of [["catalog"], ["types", "--out", join(dir, "types")]]) {
       const { exit, doc } = nf(dir, ...args, "--config", join(dir, "nf.yaml"));
       expect(exit, args[0]).toBe(EXIT.usage);
-      expect(doc, args[0]).toEqual({ ok: false, error: { code: "ADAPTER_CONTRACT", message: "source db: the adapter implements contract 2.0, and nf supports contract 1.x" } });
+      expect(doc, args[0]).toEqual({ ok: false, error: { code: "ADAPTER_CONTRACT", message: "source db: the adapter implements contract 2.0, and nf supports contract 1.x", next: expect.any(String), see: "nf guide ADAPTER_CONTRACT" } });
     }
     expect(existsSync(join(dir, "types"))).toBe(false);
   });

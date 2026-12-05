@@ -2,7 +2,7 @@
 // exit code, --budget refuses values the envelope cannot carry, and nf types gives every table a distinct,
 // valid interface name. The CLI tests spawn the built CLI; no database is needed.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { Adapter, CatalogColumn, CatalogTable } from "../../spec/adapter.js";
 import { rowInterface, tablesDts } from "../../src/cli/typesgen.js";
+import { columnsDigest, type Note, noteId, notePath, writeNote } from "../../src/notes/index.js";
 import { type Code, CODES } from "../../src/runtime/errors.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -136,8 +137,8 @@ describe("nf types", () => {
 
   it("keeps each table's own columns under its own name, with the original name in the doc comment", async () => {
     const dts = await tablesDts(fake);
-    expect(dts).toContain("/** public.OrderLines */\ninterface PublicOrderLinesRow {");
-    expect(dts).toContain("/** public.order_lines */\ninterface PublicOrderLinesRow2 {");
+    expect(dts).toContain("/** public.OrderLines, table, row count unknown */\ninterface PublicOrderLinesRow {");
+    expect(dts).toContain("/** public.order_lines, table, row count unknown */\ninterface PublicOrderLinesRow2 {");
     // public.OrderLines has a text id in the fake; a merged interface would give a type error here instead.
     expect(check(dts, 'const a: PublicOrderLinesRow = { id: "x", "2nd value": "y" };\nconst b: PublicOrderLinesRow2 = { id: 1, "2nd value": "y" };\nvoid a; void b;')).toEqual([]);
   });
@@ -149,5 +150,76 @@ describe("nf types", () => {
 
   it("makes a valid name of a table that starts with a digit or is a reserved word", () => {
     for (const t of ["2024_sales", "class", "interface", "123", "!!!"]) expect(check(rowInterface(t, [col("id")]))).toEqual([]);
+  });
+
+  it("comments each table with its keys and accepted notes, and each column with how its value arrives", async () => {
+    const c = (name: string, position: number, type: CatalogColumn["type"], nativeType: string, extra: Partial<CatalogColumn> = {}): CatalogColumn =>
+      ({ schema: "public", table: "orders", name, position, type, nativeType, scale: null, nullable: false, default: null, primaryKey: false, ...extra });
+    const columns = [
+      c("id", 1, "integer", "integer", { primaryKey: true }),
+      c("customer_id", 2, "integer", "integer"),
+      c("total", 3, "decimal", "numeric(12,2)", { scale: 2, nullable: true }),
+      c("email", 4, "text", "character varying(80)"),
+      c("big", 5, "integer", "bigint", { nullable: true }),
+    ];
+    const notesDir = join(tmp, "types-notes");
+    mkdirSync(join(notesDir, "pg"), { recursive: true });
+    const note = (text: string, column: string | undefined, status: Note["status"], digest = columnsDigest(columns, column)) => {
+      const subject = { schema: "public", table: "orders", ...(column ? { column } : {}) };
+      const n: Note = {
+        id: noteId("pg", subject, text, digest), source: "pg", subject, text, evidence: ["q1"], status, run: "run_0123456789ab",
+        accepted_by: status === "accepted" ? "adam" : null, accepted_at: status === "accepted" ? "2026-12-01T00:00:00.000Z" : null, columns_digest: digest,
+      };
+      writeNote(notePath(notesDir, n), n);
+    };
+    note("Orders before 2024 were migrated */ and may lack lines.\nCheck before summing.", undefined, "accepted");
+    note("total includes tax.", "total", "accepted");
+    note("A proposed note that no person has accepted.", undefined, "proposed");
+    note("A note whose columns have changed since.", "id", "accepted", "0".repeat(64));
+    const adapter = {
+      name: "pg",
+      card: { engine: "fake", version: "1" },
+      catalog: {
+        tables: async () => [{ schema: "public", name: "orders", kind: "table", rows: 20000 }],
+        columns: async () => columns,
+        keys: async () => [
+          { schema: "public", table: "orders", kind: "primary", name: "orders_pkey", columns: ["id"], references: null },
+          { schema: "public", table: "orders", kind: "foreign", name: "orders_customer_id_fkey", columns: ["customer_id"], references: { schema: "public", table: "customers", columns: ["id"] } },
+        ],
+      },
+    } as unknown as Adapter;
+    const dts = await tablesDts(adapter, undefined, { notesDir, restricted: ["public.orders.email", "public.other.email"] });
+    expect(dts).toContain(
+      [
+        "/**",
+        " * public.orders, table, about 20000 rows",
+        " * Primary key: id",
+        " * Foreign key: customer_id -> public.customers.id",
+        " * Note: Orders before 2024 were migrated *\\/ and may lack lines. Check before summing.",
+        " */",
+        "interface OrdersRow {",
+        "  /** integer -> a number, not null, primary key */",
+        "  id: number;",
+        "  /** integer -> a number, not null */",
+        "  customer_id: number;",
+        "  /**",
+        '   * numeric(12,2) -> a decimal string such as "10.10", may be null',
+        "   * Note: total includes tax.",
+        "   */",
+        "  total: string | null;",
+        "  /** character varying(80) -> restricted: arrives as a keyed token, not null */",
+        "  email: string;",
+        "  /** bigint -> a number, or a decimal string above 2^53 - 1, may be null */",
+        "  big: number | string | null;",
+        "}",
+      ].join("\n"),
+    );
+    expect(dts).not.toContain("proposed note");
+    expect(dts).not.toContain("columns have changed");
+    expect(check(dts)).toEqual([]);
+    // Without a notes folder or restricted columns, the types carry neither.
+    const plain = await tablesDts(adapter);
+    expect(plain).not.toContain("Note:");
+    expect(plain).toContain("  /** character varying(80) -> a string, not null */\n  email: string;");
   });
 });

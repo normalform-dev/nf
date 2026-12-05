@@ -17,7 +17,7 @@ The server talks to the client over its standard input and output, so you do not
 node dist/src/cli/main.js mcp --config examples/nf.yaml
 ```
 
-It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client. Press Ctrl-D to stop it. If the configuration has a problem, it prints the error on stderr instead, such as `nf mcp: NO_CONFIG: config examples/nf.yaml not found`, and exits with the exit code of that error.
+It prints `nf mcp: serving shop on stdio` on stderr and then waits for a client. Press Ctrl-D to stop it. If the configuration has a problem, it prints the error on stderr instead, such as `nf mcp: NO_CONFIG: config examples/nf.yaml not found`, followed by a line that starts with `nf mcp: next:` and says what to do, and exits with the exit code of that error.
 
 ## Add it to the client
 
@@ -64,6 +64,8 @@ Every call is one run with its own run folder, so `nf runs` lists the calls the 
 | A saved script | Its `@param` arguments | The envelope of a run of the [saved script](reference.md#saved-scripts) in `scripts/` beside `nf.yaml`, in `observe` mode |
 
 `run` uses `observe` mode unless the call asks for `propose`, which the server allows only when you start it with `--mode propose`. A propose run rolls its change back and gives the change's token in the envelope. The server never applies a change: to apply one, a person approves the token and runs the script from the command line with `nf run --mode apply --approve <token>`. [Security](security.md#the-mcp-server) explains why.
+
+When the server refuses a call before any run starts, such as `apply` or an unknown source, the tool result is marked as an error and its text is JSON of the shape `{ "error": { "code", "message", "next", "see" } }`, where `next` says what to do and `see` names the command that explains the code.
 
 The default source of `run` and `describe` is the first source of the configuration, and `source` picks another. A script whose `meta` sets `sources: "many"` also gets every other source, through `source(name)`.
 
