@@ -258,7 +258,7 @@ interface Source {
 
 /** A write that ran in a transaction and was rolled back. */
 interface Change {
-  /** Approve this token to let a later run in apply mode commit the change. */
+  /** The token that a person approves, with --approve, so that a later run in apply mode may commit the change. */
   token: string;
   source: string;
   verb: "INSERT" | "UPDATE" | "DELETE";
