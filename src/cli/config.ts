@@ -6,6 +6,7 @@ import { parse } from "yaml";
 import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
 import { budgetProblem } from "../runtime/meta.js";
+import { parseRestricted } from "../runtime/restricted.js";
 import { loadToolbox, postgresConfig, type Toolbox } from "../toolbox/load.js";
 
 /**
@@ -30,6 +31,8 @@ export interface SourceConfig extends PostgresConfig {
   module?: string;
   /** For type: module, a statement that the source's account may only read. A level 1 connector is refused without it. */
   readOnlyAccount?: boolean;
+  /** Columns whose values leave the host only as keyed tokens, each "schema.table.column" as the catalog stores the names. */
+  restricted?: string[];
   /** For a source from an MCP Toolbox file: that file. Its variables were filled in when the file was read. */
   toolbox?: string;
 }
@@ -120,6 +123,11 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = 
     if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
     // Only the fields this source uses are interpolated, so an unrelated source's variables need not be set.
     const v = s as Record<string, unknown>;
+    if (v.restricted !== undefined) {
+      if (!Array.isArray(v.restricted)) throw new UsageError(`${path}: sources.${name}.restricted must be a list of schema.table.column`, "BAD_CONFIG");
+      for (const e of v.restricted)
+        if (!parseRestricted(e)) throw new UsageError(`${path}: sources.${name}.restricted: ${JSON.stringify(e)} is not schema.table.column`, "BAD_CONFIG");
+    }
     // The runtime refuses an identity that can bypass read-only mode. Only a Db2 for i source may accept one,
     // because no Db2 for i profile is provably read-only (see docs/security.md); a PostgreSQL superuser never is.
     if (v.allowSpecialAuthorities !== undefined && (v.type !== "mapepire" || v.engine !== "db2i" || typeof v.allowSpecialAuthorities !== "boolean"))
@@ -164,7 +172,10 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
   if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
   // A Toolbox source's variables were filled in, Toolbox's way, when its file was read.
   if (s.toolbox) return { ...s };
-  const out = interpolate(s, `sources.${name}`) as SourceConfig;
+  // The restricted columns are used exactly as written, so that a variable cannot change which columns are protected.
+  const { restricted, ...fields } = s;
+  const out = interpolate(fields, `sources.${name}`) as SourceConfig;
+  if (restricted !== undefined) out.restricted = restricted;
   // A connector checks its own fields. Only readOnlyAccount belongs to the runtime, and it must be a real
   // boolean, so that a value from a variable cannot change the check by accident.
   if (out.type === "module") {

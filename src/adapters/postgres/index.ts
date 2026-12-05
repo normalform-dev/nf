@@ -50,7 +50,8 @@ const OID: Record<number, [PortableType, string]> = {
   114: ["json", "json"], 3802: ["json", "jsonb"], 17: ["bytes", "bytea"], 2950: ["text", "uuid"],
 };
 
-interface Field { name: string; dataTypeID: number; dataTypeModifier: number }
+/** A column of PostgreSQL's row description. tableID and columnID are zero when the column is not a plain reference to a table's column. */
+interface Field { name: string; dataTypeID: number; dataTypeModifier: number; tableID?: number; columnID?: number }
 function columnOf(f: Field): Column {
   const [type, nativeType] = OID[f.dataTypeID] ?? (["unknown", `oid ${f.dataTypeID}`] as [PortableType, string]);
   const col: Column = { name: f.name, type, nativeType };
@@ -187,6 +188,33 @@ export const SIDE_EFFECT_ROUTINES = [
   "brin_summarize_new_values", "brin_summarize_range", "brin_desummarize_range", "gin_clean_pending_list",
 ];
 
+/**
+ * The routines and relations that make a statement exposed on a source with restricted columns (the card's
+ * `exposing`), checked against the PostgreSQL 17 documentation. The routines run SQL text or read a table
+ * named in a string: the XML mappings of tables, queries, cursors, schemas and databases (section 9.15.4),
+ * ts_stat and ts_rewrite, which run a query given as text, tablefunc's crosstab and connectby, and dblink's
+ * calls, among them dblink_build_sql_insert and dblink_build_sql_update, which read a local row by its key.
+ * The others read a whole row or many values as one: row_to_json, to_json, to_jsonb, hstore and the
+ * aggregates. A statement that reads a whole row of a restricted table names that table, so the rule on
+ * tables already covers them; they are listed as the design asks. The relations are the statistics views,
+ * whose most common values and histogram bounds are stored values of a column.
+ */
+const EXPOSING_ROUTINES = [
+  "query_to_xml", "query_to_xmlschema", "query_to_xml_and_xmlschema", "cursor_to_xml", "cursor_to_xmlschema",
+  "table_to_xml", "table_to_xmlschema", "table_to_xml_and_xmlschema", "schema_to_xml", "schema_to_xmlschema", "schema_to_xml_and_xmlschema",
+  "database_to_xml", "database_to_xmlschema", "database_to_xml_and_xmlschema",
+  "ts_stat", "ts_rewrite", "crosstab", "crosstab2", "crosstab3", "crosstab4", "connectby",
+  "dblink", "dblink_exec", "dblink_open", "dblink_fetch", "dblink_send_query", "dblink_get_result",
+  "dblink_build_sql_insert", "dblink_build_sql_update", "dblink_build_sql_delete",
+  "row_to_json", "to_json", "to_jsonb", "hstore", "json_agg", "jsonb_agg", "json_object_agg", "jsonb_object_agg", "array_agg", "string_agg", "xmlagg",
+];
+const EXPOSING_RELATIONS = ["pg_stats", "pg_stats_ext", "pg_stats_ext_exprs", "pg_statistic", "pg_statistic_ext_data"];
+/**
+ * A prepared statement outlives the transaction that is rolled back after each statement, so EXECUTE runs SQL
+ * that an earlier statement named, and a DO block runs code in a string, whose errors can quote any value.
+ */
+const EXPOSING_STATEMENTS = ["EXECUTE", "DO"];
+
 const splitName = (table: string) => {
   const parts = table.split(".");
   return parts.length > 1 ? { schema: parts[0]!, table: parts.slice(1).join(".") } : { schema: null, table: parts[0]! };
@@ -275,6 +303,40 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       return (v) => (v === null || v === undefined ? null : arrayParser.create(String(v), (s) => wire(parse(s), ecol)).parse());
     });
   }
+  /**
+   * The columns of each table, by the table's OID, read from pg_attribute, pg_class and pg_namespace the
+   * first time a result names the OID and kept for the life of the adapter, because an OID names the same
+   * relation for as long as it exists. Null: the relation is not a table (a view, a materialized view or a
+   * composite type), so its columns get no origin.
+   */
+  const tableColumns = new Map<number, Map<number, { schema: string; table: string; column: string }> | null>();
+  /** Fill each column's origin from the row description, on the client that ran the statement. */
+  async function addOrigins(client: pg.PoolClient, fields: Field[], columns: Column[]): Promise<void> {
+    const missing = [...new Set(fields.map((f) => f.tableID ?? 0).filter((id) => id > 0 && !tableColumns.has(id)))];
+    if (missing.length) {
+      const { rows } = await client.query(
+        `SELECT c.oid, n.nspname, c.relname, c.relkind, a.attnum, a.attname
+         FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+         WHERE c.oid = ANY($1::oid[])`, [missing]);
+      for (const id of missing) tableColumns.set(id, null);
+      for (const r of rows) {
+        // Ordinary, partitioned and foreign tables. A view's or a materialized view's column is not a stored
+        // column of a table, so it gets no origin, and a statement exposed to a restricted column refuses it.
+        if (!["r", "p", "f"].includes(String(r.relkind)) || r.attnum === null) continue;
+        const oid = Number(r.oid);
+        let cols = tableColumns.get(oid);
+        if (!cols) tableColumns.set(oid, (cols = new Map()));
+        cols.set(Number(r.attnum), { schema: String(r.nspname), table: String(r.relname), column: String(r.attname) });
+      }
+    }
+    fields.forEach((f, i) => {
+      // Column number 0 is a whole row, which has no origin.
+      const origin = f.columnID ? tableColumns.get(f.tableID ?? 0)?.get(f.columnID) : undefined;
+      if (origin) columns[i]!.origin = { ...origin };
+    });
+  }
+
   /** Rows as objects keyed by column name, read by position. */
   function shape(fields: Field[], rows: unknown[][]): { columns: Column[]; rows: Record<string, unknown>[] } {
     const columns = columnsOf(fields);
@@ -335,18 +397,22 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     }
   }
 
-  const read = (text: string, params: unknown[], maxRows: number, timeoutMs: number, callId?: string): Promise<ExecuteResult> =>
+  /** A read on the read path. With `origins`, each column's origin is filled after the cursor is closed, on the same client. */
+  const read = (text: string, params: unknown[], maxRows: number, timeoutMs: number, callId?: string, origins = false): Promise<ExecuteResult> =>
     onReader(timeoutMs, async (client) => {
       const cursor = client.query(new Cursor(text, params as unknown[], { types: TYPES, rowMode: "array" } as never));
+      let got: { rows: unknown[][]; fields: Field[] };
       try {
-        const { rows, fields } = await new Promise<{ rows: unknown[][]; fields: Field[] }>((ok, no) =>
+        got = await new Promise<{ rows: unknown[][]; fields: Field[] }>((ok, no) =>
           cursor.read(Number.isFinite(maxRows) ? maxRows + 1 : 1_000_000_000, (err, rows, result) => (err ? no(err) : ok({ rows: rows as unknown as unknown[][], fields: (result as unknown as { fields: Field[] })?.fields ?? [] }))),
         );
-        const truncated = rows.length > maxRows;
-        return { ...shape(fields, truncated ? rows.slice(0, maxRows) : rows), truncated };
       } finally {
         await cursor.close().catch(() => {});
       }
+      const truncated = got.rows.length > maxRows;
+      const shaped = shape(got.fields, truncated ? got.rows.slice(0, maxRows) : got.rows);
+      if (origins) await addOrigins(client, got.fields, shaped.columns);
+      return { ...shaped, truncated };
     }, callId);
   const all = async (text: string, params: unknown[] = []) => (await read(text, params, Infinity, cap)).rows;
 
@@ -386,7 +452,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   const version = String(who.version);
 
   const card: DialectCard = {
-    contract: "1.0",
+    contract: "1.1",
     engine: "postgresql",
     version,
     level: writer ? 3 : 2,
@@ -396,12 +462,13 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     catalog: "pg_catalog and information_schema",
     features: {
       describe: true, describeExpressionTypes: true, exactDecimal: true, rowEstimate: true, returning: true,
-      readOnly: "transaction", concurrentStatements: false,
+      readOnly: "transaction", concurrentStatements: false, columnOrigin: true,
     },
     // Each statement runs alone in a read-only transaction that is rolled back, which undoes any setting
     // it changes, so no SET statement needs refusing. DO is listed because its body is a string that the
     // guard does not read, so a listed routine could run inside it.
     guard: { sideEffectRoutines: SIDE_EFFECT_ROUTINES, sessionStatements: ["DO"] },
+    exposing: { routines: EXPOSING_ROUTINES, relations: EXPOSING_RELATIONS, statements: EXPOSING_STATEMENTS },
     notes: [
       "Unquoted names fold to lower case; a quoted name must match the stored case.",
       "A WITH clause can hold INSERT, UPDATE or DELETE. Only the read-only transaction refuses it.",
@@ -483,7 +550,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
         client.release();
       }
     },
-    execute: (text, params, { maxRows, timeoutMs, callId }) => read(text, params, maxRows, timeoutMs, callId),
+    execute: (text, params, { maxRows, timeoutMs, callId }) => read(text, params, maxRows, timeoutMs, callId, true),
     async explain(text, params) {
       const rows = (await read(`EXPLAIN (FORMAT JSON) ${text}`, params, 1, cap)).rows;
       const raw = rows[0]?.["QUERY PLAN"];

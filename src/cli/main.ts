@@ -126,6 +126,7 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
       allowWritableReader: s.allowWritableReader === true,
       // loadConfig accepts allowSpecialAuthorities only on a Db2 for i source.
       allowUnsafeIdentity: s.type === "mapepire" && s.engine === "db2i" && s.allowSpecialAuthorities === true,
+      ...(s.restricted ? { restricted: s.restricted } : {}),
     };
   }
   return specs;
@@ -272,6 +273,7 @@ async function main(argv: string[]): Promise<number> {
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
       progress: values.quiet ? () => {} : err,
+      tokenKeyFile: join(dirname(cfg.path), ".nf", "token.key"),
       traceTags: values["sql-commenter"] === true || cfg.traceTags === true,
       ...(saved?.argsSchema ? { argsSchema: saved.argsSchema } : {}),
       ...(cfg.toolbox ? { toolbox: cfg.toolbox, identity, ...(values.toolset !== undefined ? { toolset: values.toolset } : {}) } : {}),
