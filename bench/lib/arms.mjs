@@ -216,8 +216,8 @@ export const nfSource = (database) => ({ name: database, host: HOST, port: PORT,
 const C_TOOLS = `Inside a script, these calls help you find your way in a database you do not know:
 
 - \`catalog.search(text)\` finds \`text\`, ignoring case, in the names of tables and columns and in the text of the field notes that a reviewer accepted, and returns at most 50 rows of \`{ source, kind, schema, table, column, text }\`, where kind is "table", "column" or "note", tables first. It sends nothing to the database.
-- \`catalog.sample(table, n)\` returns up to n rows of a table (at most 100), so that you can see what its values look like.
-- \`catalog.profile(table)\` describes each column of a table from its data: how many distinct values it has, its share of nulls, its smallest and largest values, and its five most common values with their counts.
+- \`catalog.sample(table, n)\` returns n rows of a table (10 when n is left out, at most 100), so that you can see what its values look like.
+- \`catalog.profile(table)\` returns one row per column of a table, measured from its data: how many distinct values it has, its share of nulls, its smallest and largest values, and its five most common values with their counts. Each row's \`ref\` is the evidence ref of the statement that measured it.
 - \`catalog.notes(table)\` returns the accepted field notes about a table and its columns. A field note says what an earlier run learned about this database and a reviewer accepted, such as what a code means, which column joins two tables, or the format a value is stored in.
 - \`local\` is the run's workspace, an in-memory DuckDB database of its own. \`await local.table(name, sql\\\`...\\\`)\` copies a query's rows into a new workspace table without passing them through your script, and \`local.sql\\\`...\\\`\` queries the workspace's tables in DuckDB's dialect. Use it to join or reshape large intermediate results. A workspace table lasts only for its run.`;
 
