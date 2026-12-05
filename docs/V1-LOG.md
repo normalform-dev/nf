@@ -425,7 +425,7 @@ The eval ran in two rounds. The first had 79 cases; main passed 74, and a first 
 - *Send the gold request* in docs/drafts/bird-gold-request.md, which asks the BIRD team for the LiveSQLBench, BIRD-Interact and BIRD-CRITIC solutions.
 - *Whether the claims eval runs in CI.* It needs a few minutes and a PostgreSQL server with `dblink`, which the official image has.
 
-### Evaluations: the build session's conditions on the effects check (PR FOLLOWPR)
+### Evaluations: the build session's conditions on the effects check (PR #48)
 
 The build session agreed to the fix of PR #42 on three conditions, and this follow-up meets two of them and hands the third back.
 
