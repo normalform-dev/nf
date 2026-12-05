@@ -6,7 +6,7 @@ An agent writes one TypeScript script per question; `nf` runs it in a QuickJS sa
 
 | Path | What it holds |
 |---|---|
-| `spec/` | The contracts: `script.d.ts` (what a script sees), `adapter.d.ts` (what a database implements), `envelope.schema.json` |
+| `spec/` | The contracts: `script.d.ts` (what a script sees), `adapter.d.ts` (what a database implements), `envelope.schema.json` (what `nf` prints), `card.schema.json` (an adapter's dialect card), `bridge.schema.json` (every message between the script's prelude and the host) and `note.schema.json` (a field note) |
 | `src/runtime/` | Sandbox, bridge (`run.ts`), budgets, journal, errors and exit codes (`errors.ts`) |
 | `src/adapters/postgres/` | The PostgreSQL adapter, level 3 |
 | `src/cli/` | The `nf` command and `nf.yaml` loading |
