@@ -241,3 +241,14 @@ export function freshCounts(questions, arms, reused) {
   }
   return out;
 }
+
+/**
+ * The warm-up questions that have no finished arm C record among `records`: none at all, or only one that ended in a
+ * harness or API error. The policy step runs only when this list is empty, and the measure phase refuses a warm-up
+ * results file for which it is not, so that a warm-up that --limit, --questions or --max-spend cut short never
+ * supplies the notes that the measured runs are served.
+ */
+export function unansweredWarmup(warmup, records) {
+  const finished = new Set(records.filter((r) => r.arm === "C" && !RETRY_STOPS.has(r.stop)).map((r) => r.id));
+  return warmup.filter((q) => !finished.has(q.id));
+}

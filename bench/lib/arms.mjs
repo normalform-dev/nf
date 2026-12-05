@@ -202,12 +202,15 @@ const WORKSPACE = "local";
  * before it checks the call, so a write it refuses in observe mode (propose or apply, or a routine on the
  * guard's list) has an entry and counts as a refused statement, as the same write does in arms A and B.
  * A statement on the workspace (local, in arm C) never reaches the database, so it does not count, and neither does
- * catalog.search, which spec/script.d.ts says sends no statement of its own.
+ * catalog.search, which spec/script.d.ts says sends no statement of its own. Nor does the catalog entry that
+ * catalog.profile adds for the profile as a whole: it sends nothing itself, and each statement it sends for a column
+ * has an sql entry of its own, which counts.
  */
+const UNSENT_CATALOG = ["catalog.search(", "catalog.profile("];
 export function countEvidence(stats, envelope) {
   for (const e of envelope.evidence) {
     if (!NF_STATEMENTS.has(e.kind) || e.source === WORKSPACE) continue;
-    if (e.kind === "catalog" && typeof e.statement === "string" && e.statement.startsWith("catalog.search(")) continue;
+    if (e.kind === "catalog" && typeof e.statement === "string" && UNSENT_CATALOG.some((p) => e.statement.startsWith(p))) continue;
     stats.statements++;
     if (e.error && NF_REFUSED.has(e.error.code)) stats.refused++;
     else if (e.error) stats.errors++;
@@ -226,6 +229,38 @@ const C_TOOLS = `Inside a script, these calls help you find your way in a databa
 - \`catalog.notes(table)\` returns the accepted field notes about a table and its columns. A field note says what an earlier run learned about this database and a reviewer accepted, such as what a code means, which column joins two tables, or the format a value is stored in.
 - \`local\` is the run's workspace, an in-memory DuckDB database of its own. \`await local.table(name, sql\\\`...\\\`)\` copies a query's rows into a new workspace table without passing them through your script, and \`local.sql\\\`...\\\`\` queries the workspace's tables in DuckDB's dialect. Use it to join or reshape large intermediate results. A workspace table lasts only for its run.`;
 
+/** The build's run() and connectPostgres(), from dist/. */
+async function loadRuntime(arm) {
+  try {
+    return {
+      run: (await import(join(ROOT, "dist/src/runtime/run.js"))).run,
+      connectPostgres: (await import(join(ROOT, "dist/src/adapters/postgres/index.js"))).connectPostgres,
+    };
+  } catch {
+    throw new Error(`the ${arm} arm needs the build in dist/: run npm run build first`);
+  }
+}
+
+/** The calls that C_TOOLS promises a script beyond the nf arm's API. */
+export const C_CALLS = ["search", "sample", "profile"];
+const PROBE = `export const meta = { name: "bench-probe", description: "Which catalog calls this build offers a script" };
+export default async function () {
+  return Object.fromEntries(${JSON.stringify(C_CALLS)}.map((n) => [n, typeof (catalog as any)[n]]));
+}`;
+
+/**
+ * The calls of C_CALLS that the runtime does not offer a script, found by one script that sends nothing to the
+ * database. Arm C's instructions promise them, so run.mjs refuses to ask arm C while any is missing, as it is on a
+ * build without phase 3's catalog content. Throws when the probe itself fails, such as when the database is down.
+ * runtime stands in for the build's in the unit tests.
+ */
+export async function missingCatalogCalls(database, { runtime } = {}) {
+  runtime ??= await loadRuntime("C");
+  const { envelope } = await runtime.run({ script: PROBE, sources: { [database]: { connect: () => runtime.connectPostgres(nfSource(database)) } }, runsDir: null, mode: "observe" });
+  if (!envelope.ok) throw new Error(`the probe of arm C's catalog calls failed on ${database}: ${envelope.error?.code ?? "no code"}: ${envelope.error?.message ?? "no message"}`);
+  return C_CALLS.filter((n) => envelope.result?.[n] !== "function");
+}
+
 /** Arm C in the warm-up: it is asked to leave field notes for later runs. */
 const C_PROPOSE = `When a script learns something about this database that the next agent would need and that the names alone do not say, such as what a code or a flag means, which column joins two tables, the unit or format of a value, or a trap in the data, propose a field note with \`notes.propose({ table, column, text, evidence })\`. \`evidence\` lists the refs of this run's evidence entries whose results show it, such as ["q2"], and each of those calls must have finished without an error before the proposal. A note is kept only when its evidence refs are entries of the run that proposed it, and later runs see it only once it is accepted. Proposing a note does not answer the question, so still submit your answer.`;
 
@@ -239,16 +274,7 @@ const C_READ = `Earlier runs on this database left field notes, and the accepted
  * the envelope's evidence, so that the host policy can check a note's evidence after the warm-up.
  */
 async function armNf(database, stats, keep, { runtime, c } = {}) {
-  if (!runtime) {
-    try {
-      runtime = {
-        run: (await import(join(ROOT, "dist/src/runtime/run.js"))).run,
-        connectPostgres: (await import(join(ROOT, "dist/src/adapters/postgres/index.js"))).connectPostgres,
-      };
-    } catch {
-      throw new Error(`the ${c ? "C" : "nf"} arm needs the build in dist/: run npm run build first`);
-    }
-  }
+  runtime ??= await loadRuntime(c ? "C" : "nf");
   const cfg = nfSource(database);
   // catalog and describe use one adapter for the question; each run_script call connects its own, as nf run does.
   let adapter;

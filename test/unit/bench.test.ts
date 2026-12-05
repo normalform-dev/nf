@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CatalogColumn } from "../../spec/adapter.js";
-import { countEvidence, createArm } from "../../bench/lib/arms.mjs";
+import { C_CALLS, countEvidence, createArm, missingCatalogCalls } from "../../bench/lib/arms.mjs";
 import { filterDump, lex } from "../../bench/lib/dump.mjs";
 import {
   applyPolicy,
@@ -22,6 +22,7 @@ import {
   reusePlan,
   reuseRecord,
   splitWarmup,
+  unansweredWarmup,
 } from "../../bench/lib/full.mjs";
 import { applyGoldFixes } from "../../bench/lib/gold-fixes.mjs";
 import { runSql, splitLines } from "../../bench/lib/run-sql.mjs";
@@ -390,6 +391,19 @@ const QUESTIONS = [
 ];
 
 describe("the warm-up split", () => {
+  it("lists the warm-up questions without a finished arm C record, so a narrowed warm-up supplies no notes", () => {
+    const { warmup } = splitWarmup(QUESTIONS, 1);
+    const rec = (id: string, arm: string, stop: string): BenchRecord => ({ id, dataset: "x", arm, stop, correct: false });
+    const all = warmup.map((q) => rec(q.id, "C", "answered"));
+    expect(unansweredWarmup(warmup, all)).toEqual([]);
+    // A --limit 1 warm-up: one question answered.
+    expect(unansweredWarmup(warmup, all.slice(0, 1))).toHaveLength(warmup.length - 1);
+    // A run that ended in a harness or API error, and a record of another arm, do not count.
+    const [first, second] = warmup;
+    const mixed = [...all.slice(2), rec(first!.id, "C", "api_error"), rec(second!.id, "B", "answered")];
+    expect(unansweredWarmup(warmup, mixed).map((q) => q.id)).toEqual([first!.id, second!.id]);
+  });
+
   it("is the same for the same seed, whatever the input order, and changes with the seed", () => {
     const one = splitWarmup(QUESTIONS, 1).warmup.map((q) => q.id);
     expect(splitWarmup(QUESTIONS, 1).warmup.map((q) => q.id)).toEqual(one);
@@ -578,10 +592,37 @@ describe("arm C and the nf arm", () => {
         { kind: "sql", source: "local" },
         { kind: "load", source: "local" },
         { kind: "catalog", source: "db", statement: 'catalog.search("building")' },
-        { kind: "catalog", source: "db", statement: 'catalog.profile("public.orders")' },
+      ],
+    });
+    expect(s.statements).toBe(1);
+  });
+
+  it("counts a profile's statements per column, and not the catalog entry of the profile as a whole", () => {
+    // The shape of a catalog.profile envelope on a two-column table: one catalog entry, then one sql entry per column.
+    const s = { statements: 0, refused: 0, errors: 0, toolCalls: 0 };
+    countEvidence(s, {
+      evidence: [
+        { kind: "catalog", source: "db", statement: 'catalog.profile("public.regions")' },
+        { kind: "sql", source: "db", statement: "SELECT ... regions.id" },
+        { kind: "sql", source: "db", statement: "SELECT ... regions.name" },
       ],
     });
     expect(s.statements).toBe(2);
+  });
+
+  it("finds the catalog calls a build lacks, and fails loudly when the probe itself fails", async () => {
+    const answering = (result: unknown) => ({ run: async () => ({ envelope: { ok: true, result } }), connectPostgres: async () => fakeAdapter("db", []) });
+    expect(await missingCatalogCalls("db", { runtime: answering({ search: "function", sample: "function", profile: "function" }) })).toEqual([]);
+    expect(await missingCatalogCalls("db", { runtime: answering({ search: "function", sample: "undefined", profile: "undefined" }) })).toEqual(["sample", "profile"]);
+    const failing = { run: async () => ({ envelope: { ok: false, error: { code: "CONNECT", message: "refused" } } }), connectPostgres: async () => fakeAdapter("db", []) };
+    await expect(missingCatalogCalls("db", { runtime: failing })).rejects.toThrow(/probe .* failed on db: CONNECT: refused/);
+  });
+
+  it("probes the runtime with a script it runs, and finds the calls that spec/script.d.ts, which arm C is shown, declares", async () => {
+    const missing = await missingCatalogCalls("db", { runtime: { run, connectPostgres: async () => fakeAdapter("db", []) } });
+    const spec = readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8");
+    const declared = C_CALLS.filter((n) => new RegExp(`^\\s*${n}(<[^>]*>)?\\(`, "m").test(spec));
+    expect(C_CALLS.filter((n) => !missing.includes(n))).toEqual(declared);
   });
 });
 

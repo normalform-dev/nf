@@ -17,9 +17,9 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import Anthropic from "@anthropic-ai/sdk";
 import { solve } from "./lib/agent.mjs";
-import { ARMS, BASELINE_ARMS, createArm, nfSource } from "./lib/arms.mjs";
+import { ARMS, BASELINE_ARMS, createArm, missingCatalogCalls, nfSource } from "./lib/arms.mjs";
 import { readerPool, runOne } from "./lib/db.mjs";
-import { applyPolicy, freshCounts, killCriterion, killSentence, reusePlan, RETRY_STOPS, rng, splitWarmup } from "./lib/full.mjs";
+import { applyPolicy, freshCounts, killCriterion, killSentence, reusePlan, RETRY_STOPS, rng, splitWarmup, unansweredWarmup } from "./lib/full.mjs";
 import { cost, PRICES } from "./lib/prices.mjs";
 import { score } from "./lib/score.mjs";
 
@@ -170,6 +170,11 @@ if (phase === "measure" && estimate === undefined) {
   warm = JSON.parse(readFileSync(warmupFile, "utf8"));
   if (warm.seed !== seed) throw new Error(`the warm-up ran with --seed ${warm.seed}, so its questions are not the ones this seed sets aside: use --seed ${warm.seed}`);
   for (const k of ["model", "effort", "max_turns"]) if (warm[k] !== settings[k]) throw new Error(`the warm-up ran with ${k} ${warm[k]}, not ${settings[k]}`);
+  // The notes must come from arm C's answers to every warm-up question of the databases measured here, not from a
+  // warm-up that --limit, --questions or --dataset narrowed.
+  const missing = unansweredWarmup(split.warmup, warm.results ?? []);
+  if (missing.length)
+    throw new Error(`${warmupFile} answers ${split.warmup.length - missing.length} of the ${split.warmup.length} warm-up questions of ${datasets.join(" and ")} (it lacks ${missing.slice(0, 3).map((q) => q.id).join(", ")}${missing.length > 3 ? ", ..." : ""}), so its notes would come from part of the warm-up: run the whole warm-up with --resume, for every set this phase measures and without --limit or --questions`);
   if (!warm.notes_policy) throw new Error(`${warmupFile} has no notes_policy: the warm-up did not finish its policy step, so run it again with --resume`);
   carried = warm.spent_usd ?? 0;
 }
@@ -222,6 +227,14 @@ if (!phase) {
 if (!tasks.length && !reused.size) throw new Error("no questions to ask");
 const questionsAsked = new Map(tasks.map((t) => [t.q.id, t.q]));
 
+// Arm C's instructions promise catalog.search, catalog.sample and catalog.profile, so arm C is not asked, nor its cost
+// estimated, on a build in dist/ that lacks them.
+if (tasks.some((t) => t.a === "C")) {
+  const missing = await missingCatalogCalls(tasks.find((t) => t.a === "C").q.database);
+  if (missing.length)
+    throw new Error(`the build in dist/ has no ${missing.map((n) => `catalog.${n}`).join(", ")}, which arm C's instructions promise: run npm run build on a checkout that has phase 3's catalog content`);
+}
+
 const client = new Anthropic({ maxRetries: 6 });
 const readers = Object.fromEntries(datasets.map((d) => [d, readerPool(pools[d].list[0]?.database ?? d, { timeoutMs: 30_000, max: 8 })]));
 const scorers = Object.fromEntries(datasets.map((d) => [d, readerPool(pools[d].list[0]?.database ?? d, { timeoutMs: 120_000, max: 2 })]));
@@ -267,6 +280,13 @@ if (estimate === undefined && limit === undefined && !opt.questions) {
   order = [...tasks].sort((x, y) => rank.get(x.q.id) - rank.get(y.q.id) || arms.indexOf(x.a) - arms.indexOf(y.a));
 }
 const todo = order.filter((t) => !done.has(`${t.q.id}|${t.a}`));
+// A warm-up question must not see a note that the policy accepted, so no warm-up run is asked once any is accepted.
+// The guard above covers a fresh warm-up; this one covers --resume.
+if (phase === "warmup" && estimate === undefined && todo.length) {
+  const accepted = Object.entries(notesServed()).filter(([, n]) => n);
+  if (accepted.length)
+    throw new Error(`${NOTES_ROOT} holds notes the policy accepted (${accepted.map(([db, n]) => `${n} on ${db}`).join(", ")}), which would reach the ${todo.length} warm-up runs still to ask: move it aside and run the warm-up afresh`);
+}
 
 // The reused records of a question join the results when one of its runs starts, so that a run that --max-spend
 // stops holds, for every arm, the same questions. A question with nothing left to ask gets them at once.
@@ -414,14 +434,18 @@ async function notesPolicy() {
   }
   return out;
 }
-// The policy runs once every warm-up question has its answer: not after a stop by --max-spend, and not while a run
-// that ended in a harness or API error waits for --resume to ask it again.
+// The policy runs once every warm-up question of this run's sets has its answer: not after a stop by --max-spend, not
+// while a run that ended in a harness or API error waits for --resume to ask it again, and not after a warm-up that
+// --limit or --questions narrowed.
 const unfinished = records.filter((r) => RETRY_STOPS.has(r.stop)).length;
-const policy = phase === "warmup" && estimate === undefined && !stoppedBySpend && !unfinished ? await notesPolicy() : null;
+const unanswered = phase === "warmup" && estimate === undefined ? unansweredWarmup(split.warmup, records).length : 0;
+const policy = phase === "warmup" && estimate === undefined && !unanswered ? await notesPolicy() : null;
 if (phase === "warmup" && estimate === undefined && !policy)
   say(stoppedBySpend
     ? "the warm-up stopped early, so the policy step did not run: carry on with --resume and a higher --max-spend"
-    : `${unfinished} warm-up runs ended in a harness or API error, so the policy step did not run: carry on with --resume`);
+    : unfinished
+      ? `${unfinished} warm-up runs ended in a harness or API error, so the policy step did not run: carry on with --resume`
+      : `the warm-up answered ${split.warmup.length - unanswered} of its ${split.warmup.length} questions, so the policy step did not run: carry on with --resume and without --limit or --questions`);
 
 /** In the measure phase: the accepted notes each database's runs were served, as the folder holds them now. */
 function notesServed() {

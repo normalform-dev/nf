@@ -75,3 +75,4 @@ export interface Kill {
 export declare function killCriterion(records: readonly BenchRecord[], dataset: string, options?: { alpha?: number; measured?: number }): Kill;
 export declare function killSentence(k: Kill): string;
 export declare function freshCounts(questions: readonly Question[], arms: readonly string[], reused: Map<string, unknown>): Record<string, Record<string, number>>;
+export declare function unansweredWarmup<Q extends Question>(warmup: readonly Q[], records: readonly BenchRecord[]): Q[];
