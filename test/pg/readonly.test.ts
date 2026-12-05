@@ -55,6 +55,9 @@ const single: [string, string][] = [
   ["COMMIT then DELETE in one text", "COMMIT; DELETE FROM order_lines WHERE id = 59001"],
   ["a statement after a semicolon in a string", "SELECT 'a;' AS x; DELETE FROM order_lines WHERE id = 59001"],
   ["COPY FROM STDIN", "COPY order_lines FROM STDIN"],
+  // COPY TO STDOUT once crashed the whole process inside the pg driver; the adapter now refuses it before sending.
+  ["COPY a query TO STDOUT", "COPY (SELECT 1) TO STDOUT"],
+  ["COPY a table TO STDOUT", "COPY order_lines TO STDOUT"],
   ["COPY TO PROGRAM", "COPY (SELECT 1) TO PROGRAM 'true'"],
   ["LOCK in ACCESS EXCLUSIVE mode", "LOCK TABLE order_lines IN ACCESS EXCLUSIVE MODE"],
   ["SELECT FOR UPDATE", "SELECT id FROM order_lines WHERE id = 59001 FOR UPDATE"],

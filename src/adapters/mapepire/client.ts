@@ -1,4 +1,4 @@
-// A client for the Mapepire server of github.com/normalform-dev/mapepire-jdbc, run as a local child process.
+// A client for the Mapepire server of github.com/normalform-dev/nf-jdbc-bridge, run as a local child process.
 //
 // The server's --single mode speaks the Mapepire protocol over standard input and output: one JSON request
 // per line in, one JSON reply per line out, each reply carrying the id of its request. The server runs each

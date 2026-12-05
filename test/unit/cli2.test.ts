@@ -54,7 +54,7 @@ describe("nf command line", () => {
   describe("help", () => {
     it("lists the --config and --runs-dir defaults in the order the code applies them", () => {
       const { stderr } = nf(empty, ["help"]);
-      expect(stderr).toContain("--config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)");
+      expect(stderr).toContain("--config <file>        nf.yaml (default: $NF_CONFIG; without it the nearest nf.yaml or nf.yml from here up to the\n                         repository root)");
       expect(stderr).toContain("(default: $NF_RUNS_DIR, then runsDir in the config, then ~/.nf/runs)");
     });
 
