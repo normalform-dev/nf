@@ -1,13 +1,17 @@
 // The benchmark's scorer (execution match between a model's answer and the gold SQL's rows), the filter
 // that stands between the BIRD dump and psql, the load over a connection, the BEAVER gold fixes, the nf
 // arm's counts, and the full benchmark's warm-up split, reuse of the baseline, notes policy, kill criterion
-// and arm C. No network, no database.
+// and arm C, and the comparison of a rerun with the original and the harness version a results file records. No
+// network, no database.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import type { CatalogColumn } from "../../spec/adapter.js";
 import { C_CALLS, countEvidence, createArm, missingCatalogCalls } from "../../bench/lib/arms.mjs";
+import { compareResults, formatComparison, verdict } from "../../bench/lib/compare.mjs";
+import { harnessVersion } from "../../bench/lib/version.mjs";
 import { filterDump, lex } from "../../bench/lib/dump.mjs";
 import {
   applyPolicy,
@@ -681,5 +685,133 @@ describe("the kill criterion", () => {
     rs.push({ id: "beaver-y", dataset: "beaver", arm: "C", stop: "harness_error", correct: false }, { id: "beaver-y", dataset: "beaver", arm: "B", stop: "answered", correct: true });
     expect(killCriterion(rs, "beaver")).toMatchObject({ pairs: 5, excluded: 2, c_only: 5, b_only: 0, c_beats_b: true });
     expect(killCriterion(rs, "bird")).toMatchObject({ pairs: 9, c_only: 0, b_only: 9, p: 1, c_beats_b: false });
+  });
+});
+
+describe("comparing a rerun with the original", () => {
+  /** A record of one question and arm; correct_set follows correct unless given. */
+  const rec = (id: string, arm: string, correct: boolean, extra: Record<string, unknown> = {}) => ({
+    id,
+    dataset: id.startsWith("bird") ? "bird" : "beaver",
+    arm,
+    stop: "answered",
+    correct,
+    correct_set: correct,
+    ...extra,
+  });
+  const original = {
+    name: "full-x-measure",
+    mode: "run",
+    phase: "measure",
+    model: "claude-sonnet-5-5",
+    effort: "medium",
+    max_turns: 20,
+    seed: 1,
+    results: [
+      rec("bird-1", "A", true),
+      rec("bird-2", "A", false, { correct_set: true }),
+      rec("bird-3", "A", true, { reused: "baseline-2026-12-05" }),
+      rec("beaver-dw-0", "A", true),
+      rec("beaver-dw-1", "A", false, { stop: "harness_error" }),
+      rec("bird-1", "C", true),
+      rec("beaver-dw-0", "C", false),
+    ],
+    kill_criterion: {
+      bird: { complete: true, c_beats_b: false, p: 0.5 },
+      beaver: { complete: true, c_beats_b: true, p: 0.031 },
+    },
+  };
+  const rerun = {
+    name: "rerun-x-measure",
+    mode: "run",
+    phase: "measure",
+    model: "claude-sonnet-5-5",
+    effort: "medium",
+    max_turns: 20,
+    seed: 1,
+    harness: { commit: "abc", modified: false, package_version: "0.1.0" },
+    results: [rec("bird-1", "A", true), rec("bird-2", "A", true), rec("bird-4", "A", false), rec("beaver-dw-0", "A", false), rec("beaver-dw-1", "A", true)],
+    kill_criterion: { beaver: { complete: false, c_beats_b: false, p: 0.2 } },
+  };
+
+  it("scores each arm on the questions both files answered, and counts the others apart", () => {
+    const cmp = compareResults(original, rerun);
+    const row = (arm: string, dataset: string) => cmp.rows.find((r) => r.arm === arm && r.dataset === dataset);
+    expect(row("A", "all")).toMatchObject({ questions: 3, only_first: 1, only_second: 1, errors: 1, first: { accuracy: 2 / 3, accuracy_set: 1, reused: 0 }, second: { accuracy: 2 / 3, accuracy_set: 2 / 3 } });
+    expect(row("A", "all")?.diff).toBe(0);
+    expect(row("A", "all")?.diff_set).toBeCloseTo(-1 / 3, 12);
+    expect(row("A", "bird")).toMatchObject({ questions: 2, only_first: 1, only_second: 1, errors: 0, first: { accuracy: 0.5 }, second: { accuracy: 1 }, diff: 0.5 });
+    expect(row("A", "beaver")).toMatchObject({ questions: 1, errors: 1, first: { accuracy: 1 }, second: { accuracy: 0 }, diff: -1 });
+    // An arm that only one file asked has no question in common, so it has no accuracy and no difference.
+    expect(row("C", "all")).toMatchObject({ questions: 0, only_first: 2, only_second: 0, first: { accuracy: null }, diff: null });
+  });
+
+  it("counts the reused records among the questions compared", () => {
+    const withReuse = { ...rerun, results: [...rerun.results.filter((r) => r.id !== "bird-1"), rec("bird-1", "A", true, { reused: "baseline-2026-12-05" })] };
+    expect(compareResults(original, withReuse).rows.find((r) => r.arm === "A" && r.dataset === "all")?.second.reused).toBe(1);
+  });
+
+  it("says whether the kill-criterion verdicts agree, and never calls a missing verdict agreement", () => {
+    expect(verdict(undefined)).toBe(null);
+    expect(verdict({ complete: false, c_beats_b: false })).toBe("partial");
+    expect(verdict({ complete: true, c_beats_b: true })).toBe("C beats B");
+    expect(verdict({ complete: true, c_beats_b: false })).toBe("C does not beat B");
+    const cmp = compareResults(original, rerun);
+    expect(cmp.kill).toEqual([
+      { dataset: "beaver", first: "C beats B", second: "partial", p_first: 0.031, p_second: 0.2, agrees: false },
+      { dataset: "bird", first: "C does not beat B", second: null, p_first: 0.5, p_second: null, agrees: null },
+    ]);
+    const same = compareResults(original, { ...rerun, kill_criterion: { beaver: { complete: true, c_beats_b: true, p: 0.08 } } });
+    expect(same.kill[0]).toMatchObject({ dataset: "beaver", agrees: true });
+    expect(compareResults({ results: [] }, { results: [] }).kill).toEqual([]);
+  });
+
+  it("shows the settings side by side and marks what differs or is not recorded", () => {
+    const cmp = compareResults(original, rerun);
+    const s = (key: string) => cmp.settings.find((x) => x.key === key);
+    expect(s("model")).toMatchObject({ first: "claude-sonnet-5-5", second: "claude-sonnet-5-5", same: true });
+    expect(s("seed")).toMatchObject({ first: 1, second: 1, same: true });
+    expect(s("mode")).toMatchObject({ first: "run, phase measure", same: true });
+    expect(s("harness commit")).toMatchObject({ first: null, second: "abc", same: false });
+    const text = formatComparison(cmp, ["original", "rerun"]);
+    expect(text).toMatch(/\*\s+harness commit\s+not recorded\s+abc/);
+    expect(text).toMatch(/beaver: original C beats B \(p = 0\.0310\); rerun partial \(p = 0\.200\); the verdicts DISAGREE\./);
+    expect(text).toMatch(/bird: original C does not beat B \(p = 0\.500\); rerun not recorded; cannot compare/);
+    expect(text).toMatch(/^A\s+bird\s+2\s+1\s+1\s+0\s+50\.0%\s+100\.0%\s+\+50\.0/m);
+  });
+
+  it("refuses a file that holds no results", () => {
+    expect(() => compareResults(original, { name: "beaver-check" })).toThrow(/second file has no results/);
+  });
+
+  it("runs as a script on two results files, and stops with a usage line when given one", () => {
+    const script = new URL("../../bench/compare.mjs", import.meta.url).pathname;
+    const a = join(tmp, "original.json");
+    const b = join(tmp, "rerun.json");
+    writeFileSync(a, JSON.stringify(original));
+    writeFileSync(b, JSON.stringify(rerun));
+    const ok = spawnSync(process.execPath, [script, a, b], { encoding: "utf8" });
+    expect(ok.status).toBe(0);
+    expect(ok.stdout).toMatch(/^original: .*original\.json \(full-x-measure\)/);
+    expect(ok.stdout).toMatch(/the verdicts DISAGREE/);
+    const bad = spawnSync(process.execPath, [script, a], { encoding: "utf8" });
+    expect(bad.status).toBe(2);
+    expect(bad.stderr).toMatch(/^usage: node bench\/compare\.mjs/);
+  });
+});
+
+describe("the harness version in a results file", () => {
+  it("names the commit and whether a tracked file differed from it, and only the package version outside a checkout", () => {
+    const here = harnessVersion(new URL("../..", import.meta.url).pathname);
+    expect(here.commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(typeof here.modified).toBe("boolean");
+    expect(here.package_version).toBe(JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")).version);
+    const outside = mkdtempSync(join(tmpdir(), "nf-bench-nocheckout-"));
+    try {
+      writeFileSync(join(outside, "package.json"), JSON.stringify({ version: "9.9.9" }));
+      expect(harnessVersion(outside)).toEqual({ commit: null, modified: null, package_version: "9.9.9" });
+    } finally {
+      rmSync(outside, { recursive: true, force: true });
+    }
   });
 });

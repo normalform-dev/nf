@@ -269,4 +269,4 @@ The integration tests need the compose database, and they reseed it:
 npm run test:pg
 ```
 
-The baseline benchmark in [bench/](bench/README.md) compares how a model answers database questions with one SQL statement per tool call, with generic code mode, and with `nf`. It needs its own datasets and an Anthropic API key, and its README explains how to load the data and run it.
+The baseline benchmark in [bench/](bench/README.md) compares how a model answers database questions with one SQL statement per tool call, with generic code mode, and with `nf`. It needs its own datasets and an Anthropic API key, and its README explains how to load the data and run it. [bench/RERUN.md](bench/RERUN.md) walks someone outside the project through a rerun from a fresh clone, a comparison with the committed results, and the pull request that submits them.
