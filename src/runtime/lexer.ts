@@ -31,6 +31,10 @@ export interface LexOptions {
 // PostgreSQL lets a name start with a letter, an underscore or any character above 0x7F, and continue with
 // digits and $ too. Both halves of a surrogate pair are above 0x7F, so a character outside the BMP is a name character.
 const NAME_START = /[A-Za-z_]|[^\x00-\x7f]/;
+// PostgreSQL's white space, and nothing more. JavaScript's \s also matches characters above 0x7F, such as
+// U+00A0, which PostgreSQL reads as name characters: skipping one would let a "$" after it open a dollar
+// quote here where PostgreSQL reads a name, and the "string" could then hide a real call.
+const WHITE_SPACE = /[ \t\n\r\f\v]/;
 const NAME_PART = /[A-Za-z0-9_$]|[^\x00-\x7f]/;
 // A dollar quote's tag is a name without $.
 const DOLLAR_TAG = /\$(?:(?:[A-Za-z_]|[^\x00-\x7f])(?:[A-Za-z0-9_]|[^\x00-\x7f])*)?\$/y;
@@ -71,7 +75,7 @@ export function lex(text: string, options: LexOptions): Token[] {
 
   while (i < text.length) {
     const ch = text[i]!;
-    if (/\s/.test(ch)) {
+    if (WHITE_SPACE.test(ch)) {
       i++;
     } else if (text.startsWith("--", i)) {
       while (i < text.length && text[i] !== "\n" && text[i] !== "\r") i++;
@@ -187,26 +191,32 @@ function decodeEscapes(raw: string, escape: string): string {
   return out;
 }
 
-/** A routine call: a name, optionally qualified, followed by "(" after optional white space or comments. */
+/**
+ * A routine call: a name, optionally qualified, followed by "(" after optional white space or comments; or
+ * any name after a ".", because PostgreSQL reads "(arg).fname" as the call "fname(arg)" when fname is a
+ * function of one argument (attribute notation), with no parenthesis after the name.
+ */
 export interface RoutineCall {
   /** The parts of the name, the routine's own name last. */
   parts: { text: string; quoted: boolean }[];
 }
 
-/** Every routine call in a list of tokens, in order. */
+/**
+ * Every routine call in a list of tokens, in order. A qualified name counts at each of its parts after the
+ * first, so "a.b.f(" gives "a.b" and "a.b.f": a column or table that shares a listed routine's name is
+ * refused too, which costs little and closes attribute notation whatever stands before the dot.
+ */
 export function routineCalls(tokens: Token[]): RoutineCall[] {
   const calls: RoutineCall[] = [];
-  for (let k = 1; k < tokens.length; k++) {
-    const t = tokens[k]!;
-    if (t.kind !== "punct" || t.text !== "(") continue;
-    let j = k - 1;
-    const last = tokens[j]!;
-    if (last.kind !== "word") continue;
+  const isPunct = (t: Token | undefined, text: string) => t?.kind === "punct" && t.text === text;
+  for (let k = 0; k < tokens.length; k++) {
+    const last = tokens[k]!;
+    if (last.kind !== "word" || !(isPunct(tokens[k + 1], "(") || isPunct(tokens[k - 1], "."))) continue;
     const parts = [{ text: last.text, quoted: last.quoted }];
+    let j = k;
     while (j >= 2) {
-      const dot = tokens[j - 1]!;
       const prev = tokens[j - 2]!;
-      if (dot.kind !== "punct" || dot.text !== "." || prev.kind !== "word") break;
+      if (!isPunct(tokens[j - 1], ".") || prev.kind !== "word") break;
       parts.unshift({ text: prev.text, quoted: prev.quoted });
       j -= 2;
     }

@@ -167,6 +167,8 @@ const SIDE_EFFECT_ROUTINES = [
   "dblink", "dblink_exec", "dblink_connect", "dblink_connect_u",
   // Run SQL text that the guard cannot read, so a listed routine could hide in it.
   "query_to_xml", "query_to_xmlschema", "query_to_xml_and_xmlschema", "ts_stat", "ts_rewrite", "crosstab", "crosstab2", "crosstab3", "crosstab4",
+  // connectby pastes its text arguments unquoted into a query, so a subquery given as the table name runs.
+  "connectby",
   // Signal another session or the server.
   "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf", "pg_rotate_logfile", "pg_log_backend_memory_contexts",
   // Take a session lock that outlives the transaction.

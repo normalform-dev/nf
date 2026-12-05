@@ -171,14 +171,14 @@ An `applying` line with no line after it means that the run stopped between the 
 
 In `observe` mode, `nf` reads the text of each `sql` statement before it sends it, and refuses a statement that calls a routine on the source's list of routines with side effects, or that is a statement on its list of session statements. The refusal ends the run with `READ_ONLY` and exit 4, and the statement's evidence entry records the refusal with no rows, because nothing was sent. `describe()`, `explain()`, `catalog` calls and runs in `propose` or `apply` mode are not checked.
 
-`nf` skips string literals, quoted names, comments and dollar-quoted strings while it reads, so a routine's name in a string such as `'pg_advisory_lock(1)'` is not refused. A call counts with or without a schema, with white space or comments before its parenthesis, and in any case of letters, because PostgreSQL folds an unquoted name to lower case. A quoted name counts only when it matches exactly, as in `"pg_advisory_lock"(1)`. The values of parameters are never read, because they cannot call anything.
+`nf` skips string literals, quoted names, comments and dollar-quoted strings while it reads, so a routine's name in a string such as `'pg_advisory_lock(1)'` is not refused. A call counts with or without a schema, with white space or comments before its parenthesis, and in any case of letters, because PostgreSQL folds an unquoted name to lower case. A listed name after a dot counts too, with or without a parenthesis, because PostgreSQL reads `(777::bigint).pg_advisory_lock` as the call `pg_advisory_lock(777::bigint)`; this also refuses a column or table that happens to share a listed routine's name, such as `t.dblink`. `nf` treats only the white space characters that PostgreSQL treats as white space (space, tab, line feed, carriage return, form feed and vertical tab) as white space, and reads any other character above code point 127, such as a non-breaking space, as part of a name, as PostgreSQL does. A quoted name counts only when it matches exactly, as in `"pg_advisory_lock"(1)`. The values of parameters are never read, because they cannot call anything.
 
 On PostgreSQL the list holds the routines whose effect outlives the read-only transaction that is rolled back after each statement, and the routines that run SQL text given to them as a string, which `nf` does not read:
 
 | Kind | Routines |
 |---|---|
 | Reach another server | `dblink`, `dblink_exec`, `dblink_connect`, `dblink_connect_u` |
-| Run SQL text | `query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `ts_stat`, `ts_rewrite`, `crosstab`, `crosstab2`, `crosstab3`, `crosstab4` |
+| Run SQL text | `query_to_xml`, `query_to_xmlschema`, `query_to_xml_and_xmlschema`, `ts_stat`, `ts_rewrite`, `crosstab`, `crosstab2`, `crosstab3`, `crosstab4`, `connectby` |
 | Signal another session or the server | `pg_terminate_backend`, `pg_cancel_backend`, `pg_reload_conf`, `pg_rotate_logfile`, `pg_log_backend_memory_contexts` |
 | Take a lock that outlives the transaction | `pg_advisory_lock`, `pg_advisory_lock_shared`, `pg_try_advisory_lock`, `pg_try_advisory_lock_shared` |
 | Write a file on the server | `lo_export` |

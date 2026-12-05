@@ -100,6 +100,64 @@ describe("the guard refuses the card's side-effect routines in observe mode", ()
     expect(await advisoryLocks(424203)).toBe(0);
   });
 
+  it("refuses a listed routine in attribute notation, which the server runs as a call", async () => {
+    const text = "SELECT (424204::bigint).pg_advisory_lock AS x";
+    // The adapter alone shows that the server reads this as pg_advisory_lock(424204).
+    const b = await connectPostgres(reader);
+    try {
+      await b.execute(text, [], { maxRows: 1, timeoutMs: 5000 });
+      expect(await advisoryLocks(424204)).toBe(1);
+    } finally {
+      await b.close();
+    }
+    await sleep(200);
+    const { exit, envelope } = await go(`export default async () => sql\`${text}\``);
+    expect(exit).toBe(EXIT.refused);
+    expect(envelope.error?.message).toBe("pg_advisory_lock is on the source's list of routines with side effects, which observe mode refuses");
+    expect(envelope.budget.statements.spent).toBe(0);
+    expect(await advisoryLocks(424204)).toBe(0);
+  });
+
+  it("refuses a call after a non-breaking space and a $, which the server reads as a name, not a dollar quote", async () => {
+    const text = "SELECT 1 AS \u00a0$q$, pg_advisory_lock(424205) AS b$q$";
+    // The adapter alone shows that the server runs the call between the two names.
+    const b = await connectPostgres(reader);
+    try {
+      const r = await b.execute(text, [], { maxRows: 1, timeoutMs: 5000 });
+      expect(r.columns.map((c) => c.name)).toEqual(["\u00a0$q$", "b$q$"]);
+      expect(await advisoryLocks(424205)).toBe(1);
+    } finally {
+      await b.close();
+    }
+    await sleep(200);
+    const { exit, envelope } = await go(`export default async () => sql\`${text.replace(/\$/g, "\\$")}\``);
+    expect(exit).toBe(EXIT.refused);
+    expect(envelope.error?.message).toBe("pg_advisory_lock is on the source's list of routines with side effects, which observe mode refuses");
+    expect(await advisoryLocks(424205)).toBe(0);
+  });
+
+  it("refuses tablefunc's connectby, which runs a subquery given as its table name", async () => {
+    const text = "SELECT * FROM connectby($$(SELECT pg_advisory_lock(424206)::text AS k, '1'::text AS p) s$$, 'k', 'p', '1', 0) AS t(k text, p text, level int)";
+    await admin.query("CREATE EXTENSION IF NOT EXISTS tablefunc");
+    try {
+      // The adapter alone shows that the hidden call runs.
+      const b = await connectPostgres(reader);
+      try {
+        await b.execute(text, [], { maxRows: 10, timeoutMs: 5000 });
+        expect(await advisoryLocks(424206)).toBe(1);
+      } finally {
+        await b.close();
+      }
+      await sleep(200);
+      const { exit, envelope } = await go(`export default async () => sql\`${text.replace(/\$/g, "\\$")}\``);
+      expect(exit).toBe(EXIT.refused);
+      expect(envelope.error?.message).toBe("connectby is on the source's list of routines with side effects, which observe mode refuses");
+      expect(await advisoryLocks(424206)).toBe(0);
+    } finally {
+      await admin.query("DROP EXTENSION IF EXISTS tablefunc");
+    }
+  });
+
   it("still runs a statement that only mentions a listed routine in a string", async () => {
     const { exit, envelope } = await go("export default async () => sql`SELECT 'pg_advisory_lock(1)' AS note, $$pg_terminate_backend(1)$$ AS other`");
     expect(exit).toBe(EXIT.ok);

@@ -30,7 +30,24 @@ describe("the lexer finds routine calls", () => {
     expect(calls("SELECT pg_catalog.pg_sleep(1)")).toEqual(["pg_catalog.pg_sleep"]);
     expect(calls("SELECT pg_catalog . /* x */ pg_sleep(1)")).toEqual(["pg_catalog.pg_sleep"]);
     expect(calls('SELECT "pg_catalog"."pg_sleep"(1)')).toEqual(['"pg_catalog"."pg_sleep"']);
-    expect(calls("SELECT shop.pg_catalog.pg_sleep(1)")).toEqual(["shop.pg_catalog.pg_sleep"]);
+    // Every part after the first counts, so the middle part of a three-part name is read as well.
+    expect(calls("SELECT shop.pg_catalog.pg_sleep(1)")).toEqual(["shop.pg_catalog", "shop.pg_catalog.pg_sleep"]);
+  });
+
+  it("finds a call in attribute notation, (arg).fname, which has no parenthesis after the name", () => {
+    expect(calls("SELECT 0, (777::bigint).pg_advisory_lock AS x")).toEqual(["pg_advisory_lock"]);
+    expect(calls("SELECT 0, ( 1 ) . /* x */ \"pg_advisory_lock\"")).toEqual(['"pg_advisory_lock"']);
+    expect(calls("SELECT t.pg_advisory_lock FROM t")).toEqual(["t.pg_advisory_lock"]);
+    // A name before a dot is not a call on its own.
+    expect(calls("SELECT pg_advisory_lock.x FROM t")).toEqual(["pg_advisory_lock.x"]);
+  });
+
+  it("skips only PostgreSQL's white space, and reads other white space characters as name characters", () => {
+    // PostgreSQL reads U+00A0$q$ and b$q$ as two names with a real call between them.
+    expect(calls("SELECT 1 AS \u00a0$q$, pg_advisory_lock(1) AS b$q$")).toEqual(["pg_advisory_lock"]);
+    for (const ws of ["\u1680", "\u2000", "\u200a", "\u2028", "\u2029", "\u202f", "\u205f", "\u3000", "\ufeff"])
+      expect(calls(`SELECT 1 AS ${ws}$q$, pg_advisory_lock(1) AS b$q$`), JSON.stringify(ws)).toEqual(["pg_advisory_lock"]);
+    expect(lex("SELECT\t1\n,\r2\f,\v3", PG).map((t) => t.kind)).toEqual(["word", "number", "punct", "number", "punct", "number"]);
   });
 
   it("skips single-quoted strings, with '' for a quote", () => {
@@ -145,6 +162,12 @@ describe("the guard", () => {
     expect(refuses(sleepy, "SELECT $$pg_sleep(1)$$")).toBeNull();
     expect(refuses(sleepy, "SELECT pg_sleep FROM t")).toBeNull();
     expect(refuses(sleepy, "SELECT pg_sleeping(1)")).toBeNull();
+  });
+
+  it("refuses a listed routine in attribute notation, and one hidden behind a $ after non-ASCII white space", () => {
+    const locks = card({ sideEffectRoutines: ["pg_advisory_lock"] });
+    expect(refuses(locks, "SELECT (777004::bigint).pg_advisory_lock AS x")).toBe("pg_advisory_lock");
+    expect(refuses(locks, "SELECT 1 AS \u00a0$q$, pg_advisory_lock(777001) AS b$q$")).toBe("pg_advisory_lock");
   });
 
   it("matches a qualified entry only on that qualified call", () => {
