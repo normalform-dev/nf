@@ -27,9 +27,14 @@ import { DbError } from "../../runtime/errors.js";
  * the working directory) even with external access disabled. The path given to DuckDBInstance.create is
  * left out on purpose, because ":memory:" puts `<cwd>/:memory:` on `allowed_paths`. DuckDB applies the settings
  * in this order, and refuses to change the temporary directory once external access is off, so it comes first.
+ * `home_directory` is a fixed path that does not exist, because DuckDB derives the secret and extension
+ * directories from it, and a script could otherwise read the `nf` user's home path from `duckdb_settings()`
+ * or from the error of `duckdb_extensions()`. No secret is ever written, so persistent secrets are off too.
  */
 export const DUCKDB_SETTINGS: Record<string, string> = {
   temp_directory: "",
+  home_directory: "/nonexistent/nf-workspace",
+  allow_persistent_secrets: "false",
   enable_external_access: "false",
   autoload_known_extensions: "false",
   autoinstall_known_extensions: "false",

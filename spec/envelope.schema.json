@@ -186,7 +186,7 @@
         "token": { "type": "string" },
         "committed": { "type": "boolean" },
         "table": { "type": "string", "description": "For load: the workspace table it filled" },
-        "from": { "type": "string", "pattern": "^q[0-9]+$", "description": "For load: the ref of the statement whose rows filled the table, or of the call that returned the rows the script passed. Absent when the script built the rows itself" },
+        "from": { "type": "string", "pattern": "^q[0-9]+$", "description": "For load: the ref of the statement whose rows filled the table, or of the call whose result equals the rows the script passed, as the host compared them. Absent when the rows equal no call's result, because the script built or changed them; such a load says nothing about where its values came from" },
         "elapsed_ms": { "type": "integer", "minimum": 0 },
         "cached": { "type": "boolean" },
         "ran_at": { "type": "string", "description": "When the database answered. On a cached call, the time of the first run" },

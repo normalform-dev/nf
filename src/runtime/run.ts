@@ -511,9 +511,29 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
     };
 
-    const reply = (ev: EvidenceEntry, res: ExecuteResult, cached: boolean, elapsedMs: number) => ({
-      ref: ev.ref, label: ev.label, columns: res.columns, rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached,
-    });
+    /**
+     * What each call that returned rows returned, by its ref, kept on the host so that a load of rows the script
+     * holds is traced to its call by the rows themselves, never by what the sandbox says about them. The digest
+     * is computed only when a load needs it.
+     */
+    const returned = new Map<string, { rows: unknown[]; columns: Column[]; truncated: boolean; digest?: string }>();
+    const reply = (ev: EvidenceEntry, res: ExecuteResult, cached: boolean, elapsedMs: number) => {
+      returned.set(ev.ref, { rows: res.rows, columns: res.columns, truncated: res.truncated });
+      return { ref: ev.ref, label: ev.label, columns: res.columns, rows: res.rows, truncated: res.truncated, source: ev.source, elapsedMs, cached };
+    };
+    /**
+     * The call whose result the rows are, unchanged: the call the script names, when its rows are these, and
+     * otherwise the first call that returned these rows. An empty array matches only the call the script names.
+     */
+    const originOf = (rows: unknown[], hint: unknown) => {
+      const digest = sha(rows);
+      const same = (r: { rows: unknown[]; digest?: string }) => r.rows.length === rows.length && (r.digest ??= sha(r.rows)) === digest;
+      const named = typeof hint === "string" ? returned.get(hint) : undefined;
+      if (named && same(named)) return { ref: hint as string, ...named };
+      if (!rows.length) return undefined;
+      for (const [ref, r] of returned) if (same(r)) return { ref, ...r };
+      return undefined;
+    };
 
     /** Open the workspace on its first use and register it like a source, so that the bridge answers local.sql through it. */
     let openingWorkspace: Promise<void> | undefined;
@@ -955,11 +975,26 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       }
     };
     /**
+     * Charge rows copied into the workspace to the rows meter, once the rows that calls in flight hold leave room
+     * for them. A replay charges nothing, as for any call.
+     */
+    const charge = async (name: string, n: number) => {
+      if (opts.replay) return;
+      for (;;) {
+        if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+        const free = limits.rows - spent.rows;
+        if (n > free) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: local.table ${name} has ${n} rows and ${Math.max(0, free)} are left`);
+        if (free - reservedRows >= n) break;
+        await new Promise<void>((resolve) => rowWaiters.push(resolve));
+      }
+      spent.rows += n;
+    };
+    /**
      * local.table(name, from): fill a workspace table. With a query the script has not awaited, the query runs on
      * its own source through the sql path above, with its guard, budgets, journal and evidence, and its rows stay
      * here: the script gets only the table's name, row count and columns. With rows the script holds, those rows
      * are loaded and charged to the rows meter. Either way a second evidence entry, of kind load, names the table
-     * and the ref whose rows filled it.
+     * and, when the host can tell, the ref whose rows filled it.
      */
     const load = async (c: Record<string, unknown>): Promise<unknown> => {
       const options = (c.options && typeof c.options === "object" ? c.options : {}) as { phase?: unknown; label?: unknown };
@@ -985,32 +1020,27 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (Array.isArray(c.parts)) {
           const answer = (await call({ kind: "sql", source: c.source, parts: c.parts, options: c.options ?? {} }, { load: true })) as
             | { error: unknown }
-            | { ref: string; rows: Record<string, unknown>[]; columns: Column[]; truncated: boolean };
+            | { ref: string; rows: Record<string, unknown>[]; columns: Column[]; truncated: boolean; cached: boolean };
           if ("error" in answer) {
             workspace.release(name);
             return answer;
           }
           if (answer.truncated) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${answer.ref} had more rows than were left, and a workspace table never holds a cut result`);
           ({ rows, columns, ref: from } = answer);
+          // The rows of a query the journal answered on --resume were not charged by the call, so the load charges them.
+          if (answer.cached) await charge(name, rows.length);
         } else {
           if (!Array.isArray(c.rows)) throw new UsageError("local.table: pass a query that has not been awaited, such as sql`SELECT ...`, or an array of rows", "BAD_ARGS");
-          if (c.truncated === true)
-            throw new UsageError(`local.table: the rows of ${typeof c.ref === "string" ? c.ref : "this call"} were cut at the call's limit, and a workspace table never holds a cut result. Pass the query itself, without awaiting it, so that every row is loaded`, "BAD_ARGS");
           if (c.rows.some((r) => r === null || typeof r !== "object" || Array.isArray(r))) throw new UsageError("local.table: every row must be an object", "BAD_ARGS");
           rows = c.rows as Record<string, unknown>[];
-          columns = Array.isArray(c.columns) ? (c.columns as Column[]) : undefined;
-          from = typeof c.ref === "string" && evidence.some((e) => e.ref === c.ref) ? c.ref : undefined;
-          // Every row copied into the workspace is charged to the rows meter. A replay charges nothing, as for any call.
-          if (!opts.replay) {
-            for (;;) {
-              if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
-              const free = limits.rows - spent.rows;
-              if (rows.length > free) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: local.table ${name} has ${rows.length} rows and ${Math.max(0, free)} are left`);
-              if (free - reservedRows >= rows.length) break;
-              await new Promise<void>((resolve) => rowWaiters.push(resolve));
-            }
-            spent.rows += rows.length;
-          }
+          // The host decides where the rows came from by comparing them with what each call returned. Rows the
+          // script changed, or built itself, have no origin: their types are read off their values.
+          const origin = originOf(rows, c.ref);
+          if (origin?.truncated)
+            throw new UsageError(`local.table: these are the rows of ${origin.ref}, which were cut at the call's limit, and a workspace table never holds a cut result. Pass the query itself, without awaiting it, so that every row is loaded`, "BAD_ARGS");
+          columns = origin?.columns;
+          from = origin?.ref;
+          await charge(name, rows.length);
         }
         ev = entry();
         ev.table = name;
@@ -1019,7 +1049,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // TODO(restricted columns): route the rows through the restricted-columns part's tokenizer here, the one
         // place loaded rows pass before insertion, once it is on main; a restricted column becomes VARCHAR.
         const planned = workspace.plan(columns, rows);
-        if (!opts.replay) await workspace.fill(name, planned);
+        // Opened through the bridge, like local.sql, so that the run cancels and closes it with the sources.
+        if (!opts.replay) {
+          await openWorkspace();
+          await workspace.fill(name, planned);
+        }
         Object.assign(ev, { rows: rows.length, columns: planned.columns.length, elapsed_ms: Math.round(performance.now() - t) });
         group(ev.phase);
         progress(`  ${ev.ref} · local.table ${name}${from ? ` from ${from}` : ""} · ${rows.length} rows`);

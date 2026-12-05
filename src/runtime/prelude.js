@@ -152,9 +152,9 @@
       table: (name, from) => {
         if (isQuery(from)) return send({ kind: "load", name, source: from.__source, parts: from.__parts }, from.__options);
         if (!Array.isArray(from)) throw new TypeError("local.table: pass a query that has not been awaited, such as sql`SELECT ...`, or an array of rows");
-        // Rows a call returned carry their provenance: their columns and types, their ref, and whether they were cut.
-        const prov = from.ref === undefined ? {} : { ref: from.ref, columns: from.columns, truncated: from.truncated };
-        return send({ kind: "load", name, rows: from, ...prov });
+        // Rows a call returned carry its ref. The host takes it only as a hint: it compares the rows with what that
+        // call returned before it trusts the ref, the call's columns or whether the call was cut.
+        return send({ kind: "load", name, rows: from, ...(typeof from.ref === "string" ? { ref: from.ref } : {}) });
       },
     }),
     source: (name) => {

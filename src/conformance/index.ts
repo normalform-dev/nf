@@ -459,12 +459,14 @@ const CASES: Case[] = [
   {
     id: "errors.position", level: 2, title: "An error's position counts Unicode code points", behind: "AdapterError.position",
     async run({ q }) {
-      const text = "SELECT '😀😀' AS a, FROM order_lines";
+      // The second FROM is a syntax error on every engine. A trailing comma before FROM is not: DuckDB accepts it.
+      const text = "SELECT '😀😀' AS a FROM FROM order_lines";
+      const at = text.lastIndexOf("FROM");
       const e = await rejection(q(text), "a statement with a syntax error");
       check(e.code === "SYNTAX", `the statement failed with ${show(e.code)} (${String(e.message)})`);
       if (e.position === undefined) return "the adapter gave no position, which the contract allows";
-      const expected = [...text.slice(0, text.indexOf("FROM"))].length + 1;
-      check(e.position === expected, `the error's position is ${show(e.position)}; FROM is at code point ${expected} (UTF-16 offset ${text.indexOf("FROM") + 1})`);
+      const expected = [...text.slice(0, at)].length + 1;
+      check(e.position === expected, `the error's position is ${show(e.position)}; the second FROM is at code point ${expected} (UTF-16 offset ${at + 1})`);
     },
   },
 

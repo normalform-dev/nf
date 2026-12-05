@@ -73,13 +73,6 @@ export class Workspace {
     return this.opening.then((o) => o.adapter);
   }
 
-  /** The adapter, when the workspace has been opened: the run closes it at its end. */
-  async close(): Promise<void> {
-    if (!this.opening) return;
-    const o = await this.opening.catch(() => undefined);
-    await o?.adapter.close().catch(() => {});
-  }
-
   /**
    * Claim a table name before the load's first await, so that two loads started at once cannot both take it.
    * Refuses a name that is not a plain name, or one that is already taken, with BAD_ARGS.
@@ -125,7 +118,7 @@ export class Workspace {
     return { columns, load, values };
   }
 
-  /** Create the table and fill it. */
+  /** Create the table and fill it. The bridge opens the workspace first, so that the run closes it with the sources. */
   async fill(name: string, planned: Planned): Promise<void> {
     await this.open();
     const o = await this.opening!;

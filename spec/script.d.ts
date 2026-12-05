@@ -188,7 +188,8 @@ interface Workspace {
    * Fill a new table. With a query that has not been awaited, the query runs on its own source and its rows go
    * straight to the workspace, never into the script; the load has no row limit but the rows budget left, and
    * stops with the budget error rather than load a cut result. With rows the script holds, those rows are
-   * loaded; rows that were cut at a call's limit are refused. Every loaded row counts against the rows budget.
+   * loaded; rows that are, unchanged, the result of a call that was cut at its limit are refused. Every loaded
+   * row counts against the rows budget.
    * The name is letters, digits and _, and a name the workspace already has is refused.
    */
   table(name: string, from: Query<any> | readonly object[]): Promise<LoadedTable>;

@@ -158,7 +158,7 @@
     },
     "loadRequest": {
       "type": "object",
-      "description": "A call of kind load: the script called local.table(name, from) to fill a table of the run's workspace. When from is a query the script has not awaited, the request carries its source and parts: the host runs it on that source as a call of kind sql with no row limit but the rows budget left, keeps its rows on the host and loads them. When from is an array of rows, the request carries the rows, and the ref, columns and truncated flag of the call that returned them when the array still carries them. The host answers with loadAnswer or errorAnswer; it refuses a name that is not a plain name, a name the workspace already has, and rows that were cut, with BAD_ARGS.",
+      "description": "A call of kind load: the script called local.table(name, from) to fill a table of the run's workspace. When from is a query the script has not awaited, the request carries its source and parts: the host runs it on that source as a call of kind sql with no row limit but the rows budget left, keeps its rows on the host and loads them. When from is an array of rows, the request carries the rows, and the ref of the call that returned them when the array still carries it. The host compares the rows with what each call returned, and takes their origin, columns and truncated flag from its own record of the call whose result they equal. The host answers with loadAnswer or errorAnswer; it refuses a name that is not a plain name, a name the workspace already has, and rows that equal the result of a call that was cut, with BAD_ARGS.",
       "required": ["kind", "name", "options"],
       "additionalProperties": false,
       "properties": {
@@ -167,9 +167,7 @@
         "source": { "type": "string", "description": "For a query: the source it runs on, which may be local itself for a derived table." },
         "parts": { "$ref": "#/$defs/parts", "description": "For a query: the statement as the sql tag built it." },
         "rows": { "type": "array", "description": "For rows: the rows the script passed." },
-        "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "For rows: the evidence ref of the call that returned them, when the array still carries it." },
-        "columns": { "type": "array", "items": { "$ref": "#/$defs/column" }, "description": "For rows: the columns of the call that returned them, which give each column its type in the workspace." },
-        "truncated": { "type": "boolean", "description": "For rows: whether the call that returned them was cut at its limit." },
+        "ref": { "type": "string", "pattern": "^q[0-9]+$", "description": "For rows: the evidence ref of the call that returned them, when the array still carries it. The host takes it only as a hint, and names a call as the rows' origin only when the rows equal what that call returned." },
         "options": { "$ref": "#/$defs/options" }
       },
       "oneOf": [{ "required": ["source", "parts"] }, { "required": ["rows"] }]

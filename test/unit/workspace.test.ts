@@ -2,11 +2,11 @@
 // conformance kit) and through run() with fake sources (loads, evidence, budgets, the read-only rule, replay
 // and resume). workspace.secret.csv beside this file is a real file that no statement may read.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import type { DuckDBInstance } from "@duckdb/node-api";
+import { DuckDBInstance } from "@duckdb/node-api";
 import { Ajv2020 } from "ajv/dist/2020.js";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createLockedInstance, DUCKDB_SETTINGS, openDuckdb } from "../../src/adapters/duckdb/index.js";
 import { runConformance } from "../../src/conformance/index.js";
 import { EXIT } from "../../src/runtime/errors.js";
@@ -69,8 +69,25 @@ describe("the DuckDB adapter", () => {
     const got = Object.fromEntries(rows.map((r) => [r.name, r.value]));
     expect(got).toEqual({
       enable_external_access: "false", autoload_known_extensions: "false", autoinstall_known_extensions: "false", allow_community_extensions: "false",
-      allow_unsigned_extensions: "false", temp_directory: "", lock_configuration: "true", allowed_paths: "[]", allowed_directories: "[]", TimeZone: "UTC",
+      allow_unsigned_extensions: "false", temp_directory: "", home_directory: "/nonexistent/nf-workspace", allow_persistent_secrets: "false",
+      lock_configuration: "true", allowed_paths: "[]", allowed_directories: "[]", TimeZone: "UTC",
     });
+  });
+
+  it("shows no path of the host, such as the home directory or the working directory, in a setting or an error", async () => {
+    const c = await instance.connect();
+    try {
+      const values = (await c.runAndReadAll("SELECT value FROM duckdb_settings()")).getRowObjectsJson().map((r) => String(r.value));
+      const errors: string[] = [];
+      for (const q of ["SELECT * FROM duckdb_extensions()", "SELECT * FROM duckdb_secrets()"]) await c.runAndReadAll(q).catch((e: Error) => errors.push(e.message));
+      expect(errors.length).toBeGreaterThan(0);
+      for (const text of [...values, ...errors]) {
+        expect(text).not.toContain(homedir());
+        expect(text).not.toContain(process.cwd());
+      }
+    } finally {
+      c.closeSync();
+    }
   });
 
   // Each statement on a raw connection, past the adapter's own SELECT-only rule: DuckDB itself must refuse it.
@@ -83,7 +100,7 @@ describe("the DuckDB adapter", () => {
   const ESCAPES = [
     `ATTACH '${join(tmp, "x.duckdb")}' AS x`, `COPY (SELECT 1 AS a) TO '${join(tmp, "out.csv")}'`, `EXPORT DATABASE '${join(tmp, "export")}'`,
     "INSTALL httpfs", "LOAD httpfs", "FORCE INSTALL httpfs",
-    ...[...Object.keys(DUCKDB_SETTINGS), "lock_configuration", "allowed_paths", "allowed_directories"].flatMap((n) => [`SET ${n} = ${n === "temp_directory" ? `'${tmp}'` : n.startsWith("allowed") ? `['${tmp}']` : n === "lock_configuration" ? "false" : "true"}`, `RESET ${n}`]),
+    ...[...Object.keys(DUCKDB_SETTINGS), "lock_configuration", "allowed_paths", "allowed_directories"].flatMap((n) => [`SET ${n} = ${n === "temp_directory" || n === "home_directory" ? `'${tmp}'` : n.startsWith("allowed") ? `['${tmp}']` : n === "lock_configuration" ? "false" : "true"}`, `RESET ${n}`]),
     "SET GLOBAL enable_external_access = true", "SET TimeZone = 'America/Chicago'",
   ];
   it("refuses every read of a file, in the engine itself", async () => {
@@ -165,12 +182,9 @@ describe("the DuckDB adapter", () => {
 });
 
 describe("the conformance kit on a seeded DuckDB", () => {
-  // Two of the kit's statements are not what they are meant to be on DuckDB, so the instance and the expectation
-  // allow for them. The slow statement's filter, a.amount + b.amount + c.id < 0, is false for every row, and
+  // The kit's slow statement is not what it is meant to be on DuckDB, so the instance allows for it. Its filter, a.amount + b.amount + c.id < 0, is false for every row, and
   // DuckDB's statistics prove it without running the join, so statistics propagation is off on this instance.
-  // The position case's statement, SELECT '😀😀' AS a, FROM order_lines, is valid on DuckDB, which accepts a
-  // trailing comma; the adapter's error codes are tested above with a statement DuckDB does refuse.
-  it("passes every case of levels 1 and 2 except the position case, whose statement DuckDB accepts", async () => {
+  it("passes every case of levels 1 and 2, so the card's level 2 holds", async () => {
     const instance = await createLockedInstance({ disabledOptimizers: "statistics_propagation" });
     const c = await instance.connect();
     for (const d of DDL as string[]) await c.run(d);
@@ -185,8 +199,8 @@ describe("the conformance kit on a seeded DuckDB", () => {
     c.closeSync();
     try {
       const report = await runConformance({ connect: async () => (await openDuckdb("duckdb", instance)).adapter });
-      expect(report.cases.filter((x) => x.status === "fail").map((x) => [x.id, x.message])).toEqual([["errors.position", "a statement with a syntax error succeeded, and it should have failed"]]);
-      expect(report).toMatchObject({ engine: "duckdb", contract: "1.0", declared: 2, tested: 2, reached: 1 });
+      expect(report.cases.filter((x) => x.status === "fail").map((x) => [x.id, x.message])).toEqual([]);
+      expect(report).toMatchObject({ engine: "duckdb", contract: "1.0", declared: 2, tested: 2, reached: 2 });
       expect(report.cases.filter((x) => x.level === 3).every((x) => x.status === "skipped")).toBe(true);
       expect(report.cases.filter((x) => x.status === "pass").map((x) => x.id)).toEqual(expect.arrayContaining(["execute.deadline", "cancel.byCall", "readOnly.writes", "guard.routines", "guard.sessionStatements", "run.revenue"]));
     } finally {
@@ -274,6 +288,56 @@ describe("local through run()", () => {
     expect([bad.exit, bad.envelope.error?.code]).toEqual([EXIT.usage, "BAD_ARGS"]);
     const none = await go(opts(`export default async () => local.table("c", "SELECT 1")`, fakeAdapter("db", [])));
     expect(none.envelope.error?.code).toBe("SCRIPT_ERROR");
+    // A copy of a cut result is still that result: the host recognises the rows, not the array.
+    const copied = await go(opts(`export default async () => local.table("c", (await sql\`SELECT * FROM customers\`.opts({ limit: 2 })).slice())`, fakeAdapter("db", [CUSTOMERS])));
+    expect([copied.exit, copied.envelope.error?.code]).toEqual([EXIT.usage, "BAD_ARGS"]);
+    // A cut result that claims otherwise is refused too: the flag comes from the host's record, not the script.
+    const claimed = await go(opts(`export default async () => { const r = (await sql\`SELECT * FROM customers\`.opts({ limit: 2 })).slice(); r.ref = "q1"; r.truncated = false; return local.table("c", r); }`, fakeAdapter("db", [CUSTOMERS])));
+    expect([claimed.exit, claimed.envelope.error?.code]).toEqual([EXIT.usage, "BAD_ARGS"]);
+  });
+
+  it("names a call as the origin of held rows only when the rows are what that call returned", async () => {
+    const script = (body: string) => opts(`export default async () => { const r = await sql\`SELECT id, revenue FROM orders\`; ${body} }`, fakeAdapter("db", [REVENUE]));
+    const loadOf = (envelope: { evidence: { kind: string; from?: string; rows?: number }[] }) => envelope.evidence.find((e) => e.kind === "load")!;
+    // The unchanged result, and a copy of it, name the call and keep its types.
+    for (const rows of ["r", "r.slice()"]) {
+      const { exit, envelope } = await go(script(`return local.table("t", ${rows});`));
+      expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+      expect(loadOf(envelope).from, rows).toBe("q1");
+      expect((envelope.result as { columns: { name: string; type: string }[] }).columns.find((c) => c.name === "revenue")?.type).toBe("decimal");
+    }
+    // A changed value makes the rows the script's own: no origin, and types read off the values.
+    const changed = await go(script(`r[0].revenue = "999999.00"; return local.table("t", r);`));
+    expect(changed.exit, JSON.stringify(changed.envelope.error)).toBe(EXIT.ok);
+    expect(loadOf(changed.envelope).from).toBeUndefined();
+    expect((changed.envelope.result as { columns: { name: string; type: string }[] }).columns.find((c) => c.name === "revenue")?.type).toBe("text");
+    // Rows the script built that carry a call's ref name nothing.
+    const forged = await go(script(`const fake = [{ id: 7, revenue: "123.45" }]; fake.ref = "q1"; return local.table("t", fake);`));
+    expect(forged.exit, JSON.stringify(forged.envelope.error)).toBe(EXIT.ok);
+    expect(loadOf(forged.envelope)).toMatchObject({ rows: 1 });
+    expect(loadOf(forged.envelope).from).toBeUndefined();
+  });
+
+  it("closes the workspace at the end of a run that loaded only rows the script held", async () => {
+    let created = 0;
+    let closed = 0;
+    const create = vi.spyOn(DuckDBInstance, "create").mockImplementation(async function (this: unknown, ...a) {
+      created++;
+      create.mockRestore();
+      const i = await DuckDBInstance.create(...a);
+      vi.spyOn(i, "closeSync").mockImplementation(function (this: DuckDBInstance) {
+        closed++;
+        return DuckDBInstance.prototype.closeSync.call(this);
+      });
+      return i;
+    });
+    try {
+      const { exit, envelope } = await go(opts(`export default async () => (await local.table("t", [{ a: 1 }])).rows`, fakeAdapter("db", [])));
+      expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+      expect([created, closed]).toEqual([1, 1]);
+    } finally {
+      create.mockRestore();
+    }
   });
 
   it("charges every loaded row to the rows meter, and stops a load that the budget cannot hold", async () => {
@@ -290,6 +354,18 @@ describe("local through run()", () => {
     const many: Rule = { match: /FROM many/, rows: Array.from({ length: 2500 }, (_, i) => ({ id: i })) };
     const whole = await go(opts(`export default async () => (await local.table("m", sql\`SELECT id FROM many\`)).rows`, fakeAdapter("db", [many])));
     expect(whole.envelope.result).toBe(2500);
+  });
+
+  it("charges the rows of a load that the journal answers on --resume", async () => {
+    const thirty: Rule = { match: /FROM big/, rows: Array.from({ length: 30 }, (_, i) => ({ id: i })) };
+    const script = `export default async () => { const t = await local.table("b", sql\`SELECT id FROM big\`); return [t.rows, budget.rows.spent()]; }`;
+    const first = await go(opts(script, fakeAdapter("db", [thirty]), { runsDir: tmp, budget: { rows: 40 } }));
+    expect(first.envelope.result).toEqual([30, 30]);
+    const resumed = await go(opts(script, fakeAdapter("db", [thirty]), { runsDir: tmp, resume: first.envelope.run.id, budget: { rows: 40 } }));
+    expect(resumed.envelope.result).toEqual([30, 30]);
+    expect(resumed.envelope.evidence[0]).toMatchObject({ kind: "sql", cached: true });
+    const short = await go(opts(script, fakeAdapter("db", [thirty]), { runsDir: tmp, resume: first.envelope.run.id, budget: { rows: 10 } }));
+    expect([short.exit, short.envelope.error?.code]).toEqual([EXIT.budget, "BUDGET_EXCEEDED"]);
   });
 
   it("refuses a write or DDL in local.sql in every mode, and propose and apply on the workspace", async () => {

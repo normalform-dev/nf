@@ -33,6 +33,8 @@ The workspace, `local`, is an in-memory DuckDB database that `nf` opens inside i
 |---|---|---|
 | `enable_external_access` | `false` | DuckDB refuses every read or write of a file or URL, and `ATTACH`, `COPY` and `EXPORT` with it |
 | `temp_directory` | empty | DuckDB spills nothing to disk. This also empties `allowed_directories`, which DuckDB otherwise lets a query read even with external access off |
+| `home_directory` | `/nonexistent/nf-workspace` | DuckDB derives its secret and extension directories from the home directory, and shows them in `duckdb_settings()` and in the error of `duckdb_extensions()`. A fixed path that does not exist keeps the home path of the user who runs `nf` out of every result and error |
+| `allow_persistent_secrets` | `false` | DuckDB writes no secret to disk |
 | `autoload_known_extensions`, `autoinstall_known_extensions` | `false` | A query cannot make DuckDB load or download an extension such as `httpfs` |
 | `allow_community_extensions`, `allow_unsigned_extensions` | `false` | `INSTALL` and `LOAD` of an extension from outside DuckDB's own set are refused |
 | `lock_configuration` | `true` | No statement can change any setting after the workspace opens, with `SET` or `RESET` alike |
