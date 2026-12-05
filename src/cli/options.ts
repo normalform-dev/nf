@@ -182,7 +182,7 @@ export const COMMANDS: CommandDoc[] = [
   {
     name: "--version",
     usage: "nf --version",
-    summary: "Prints the version. `nf -V` does the same",
+    summary: "Prints the version. `nf -V` and `nf -v` do the same",
     prints: '`{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact`',
     example: "nf --version",
   },

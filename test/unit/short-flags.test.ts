@@ -74,13 +74,42 @@ describe("short forms on the command line", () => {
   });
 
   it("refuses combined or glued short forms with USAGE, next and see, rather than misread them", () => {
-    for (const args of [["run", "-", "-qV"], ["run", "-", "-qc", "nf.yaml"], ["check", script, "-cq"], ["sources", "-cnf.yaml"], ["run", "-", "-q=1"]]) {
+    for (const args of [["run", "-", "-qV"], ["run", "-", "-qc", "nf.yaml"], ["check", script, "-cq"], ["sources", "-cnf.yaml"]]) {
       const r = nf(...args);
       expect(r.status, args.join(" ")).toBe(2);
       const { error } = JSON.parse(r.stdout);
       expect(error, args.join(" ")).toMatchObject({ code: "USAGE", see: "nf guide USAGE", next: expect.any(String) });
       expect(error.message).toMatch(/give each short option as a word of its own/);
     }
+  });
+
+  const usage = (...args: string[]) => {
+    const r = nf(...args);
+    expect(r.status, args.join(" ")).toBe(2);
+    if (args[0] === "mcp") return r.stderr;
+    const { error } = JSON.parse(r.stdout);
+    expect(error.code, args.join(" ")).toBe("USAGE");
+    return error.message as string;
+  };
+
+  it("leaves the value of a string option to the parser, as the long form did before short forms", () => {
+    // -custom.yaml starts with -c, a short letter, so only the value slot keeps it from the bundle message.
+    for (const args of [["--config", "-prod.yaml"], ["--config", "-custom.yaml"], ["-c", "-custom.yaml"]]) {
+      const message = usage("run", script, "--quiet", ...args);
+      expect(message, args.join(" ")).toMatch(/argument is ambiguous/);
+      expect(message, args.join(" ")).not.toMatch(/give each short option/);
+    }
+  });
+
+  it("passes a word whose letter no option has to the parser, which names it", () => {
+    expect(usage("run", "--quiet", "--args", '{"year": 2025}', "-rev.ts")).toMatch(/^nf run takes no -r\. It takes /);
+    expect(usage("check", script, "-x=1")).toMatch(/^nf check takes no -x\. It takes /);
+  });
+
+  it("reads -X=value as the long form, whatever the option's type or command", () => {
+    expect(usage("check", script, "-c=nf.yaml")).toMatch(/^nf check takes no --config\. It takes /);
+    expect(usage("mcp", "-s=shop")).toMatch(/nf mcp takes no --source: it serves every source/);
+    expect(usage("run", "-", "-q=1")).toMatch(/'-q, --quiet' does not take an argument/);
   });
 
   it("names the long form of a short option the command does not take", () => {
@@ -91,10 +120,14 @@ describe("short forms on the command line", () => {
     expect(mcp.stderr).toMatch(/nf mcp takes no --source: it serves every source/);
   });
 
-  it("prints the version for -V, and help for -h", () => {
+  it("prints the version for -V and -v, and help for -h", () => {
     const r = nf("-V");
     expect(r.status).toBe(0);
     expect(JSON.parse(r.stdout)).toEqual({ version: VERSION });
+    // nf -v printed the version before -V existed, and still does.
+    const v = nf("-v");
+    expect(v.status).toBe(0);
+    expect(JSON.parse(v.stdout)).toEqual({ version: VERSION });
     expect(nf("run", "-h").status).toBe(0);
   });
 
