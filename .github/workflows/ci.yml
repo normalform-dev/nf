@@ -1,0 +1,38 @@
+# Type check, unit tests and the PostgreSQL integration tests, on every push and pull request.
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: shop
+          POSTGRES_PASSWORD: nf-admin-dev
+        ports:
+          - 54329:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d shop"
+          --health-interval 2s --health-timeout 3s --health-retries 30
+    env:
+      PGPASSWORD: nf-admin-dev
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm test
+      # The service container cannot mount a file from the checkout, so the roles are created here.
+      - run: psql -h 127.0.0.1 -p 54329 -U postgres -d shop -v ON_ERROR_STOP=1 -f examples/db/roles.sql
+      - run: npm run db:seed
+      - run: npm run test:pg

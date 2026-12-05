@@ -7,7 +7,7 @@
 // JSON text that functions captured before the script ran produce, under a slice.
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { newQuickJSWASMModuleFromVariant, type QuickJSContext, type QuickJSDeferredPromise, type QuickJSHandle, type QuickJSWASMModule } from "quickjs-emscripten-core";
+import { type CustomizeVariantOptions, newQuickJSWASMModuleFromVariant, newVariant, type QuickJSContext, type QuickJSDeferredPromise, type QuickJSHandle, type QuickJSSyncVariant, type QuickJSWASMModule } from "quickjs-emscripten-core";
 import { UsageError } from "./errors.js";
 
 const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
@@ -21,7 +21,18 @@ const STACK = 64 * 1024;
 export const CPU_SLICE_MS = 2000;
 
 let modulePromise: Promise<QuickJSWASMModule> | undefined;
-const quickjs = () => (modulePromise ??= newQuickJSWASMModuleFromVariant(import("@jitl/quickjs-wasmfile-release-sync")));
+// Emscripten prints "Aborted(...)" on stderr before it throws, and QuickJS aborts when a runtime is freed
+// that still holds objects, as it does after the memory limit cut a chain of jobs short with no error the
+// host can see. Throwing from onAbort skips the print; the error still carries the message to the caller.
+const onAbort = (what: unknown) => {
+  throw new Error(`QuickJS aborted: ${String(what)}`);
+};
+// The variant's types describe its CommonJS build; imported as ESM, its default export is the variant itself.
+// onAbort is an Emscripten module option that quickjs-emscripten passes through but does not declare.
+const quickjs = () =>
+  (modulePromise ??= import("@jitl/quickjs-wasmfile-release-sync").then(({ default: base }) =>
+    newQuickJSWASMModuleFromVariant(newVariant(base as unknown as QuickJSSyncVariant, { emscriptenModule: { onAbort } as CustomizeVariantOptions["emscriptenModule"] })),
+  ));
 
 // Made inside the VM before the prelude and the script run, and never put on the global object, so the
 // script can neither reach these functions nor replace what they use. `error` reads a thrown value as
@@ -143,7 +154,9 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
   let sliceDeadline = Infinity;
   /** Whether the last slice was cut short. An interrupt can end inside a job as a rejected promise, so no error says so. */
   let interrupted = false;
-  runtime.setInterruptHandler(() => Date.now() > sliceDeadline && (interrupted = true));
+  /** Whether any slice was cut short. A cut can leave objects QuickJS cannot free, so dispose() skips the frees. */
+  let everInterrupted = false;
+  runtime.setInterruptHandler(() => Date.now() > sliceDeadline && (interrupted = everInterrupted = true));
   const vm: QuickJSContext = runtime.newContext();
   const pending = new Set<QuickJSDeferredPromise>();
   const owned: QuickJSHandle[] = [];
@@ -218,7 +231,7 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       }
       const json = vm.typeof(r.value) === "string" ? vm.getString(r.value) : undefined;
       r.value.dispose();
-      if (json === undefined) return { ok: false, failure: resultFailure(`the return value is a ${kind}, which has no JSON form`) };
+      if (json === undefined) return { ok: false, failure: resultFailure(`the return value is ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}, which has no JSON form`) };
       return { ok: true, value: JSON.parse(json) };
     } catch (e) {
       if (e instanceof Stopped) return { ok: false, failure: e.failure };
@@ -296,13 +309,22 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
   let mod: QuickJSHandle | undefined;
   let main: QuickJSHandle | undefined;
 
+  /**
+   * A CPU limit hit while the module loads or while nf reads meta is the same failure as one hit while
+   * the script runs, so it has the same code and exit, not the usage code of a bad script or bad meta.
+   */
+  const cpuLimit = (f: ScriptFailure) => {
+    if (isInterrupt(f)) throw new UsageError(`the script ran ${CPU_SLICE_MS / 1000} s without awaiting a call while it loaded${f.line ? ` (line ${f.line})` : ""}`, "SCRIPT_CPU_LIMIT");
+    return f;
+  };
+
   const loadModule = (): Evaluation => {
     const pr = slice(() => vm.evalCode(PRELUDE, "prelude.js", { type: "global", strict: true }));
     if (pr.error) throw new Error(`prelude failed: ${failureOf(pr.error, interrupted).message}`);
     pr.value.dispose();
     const r = slice(() => vm.evalCode(js, "script.ts", { type: "module" }));
     if (r.error) {
-      const f = failureOf(r.error, interrupted);
+      const f = cpuLimit(failureOf(r.error, interrupted));
       const code = f.name === "SyntaxError" ? "SCRIPT_SYNTAX" : "SCRIPT_ERROR";
       throw new UsageError(`${f.name}: ${f.message}${f.line ? ` (line ${f.line})` : ""}`, code);
     }
@@ -311,7 +333,7 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
     const state = vm.getPromiseState(mod);
     if (state.type === "pending") throw new UsageError("the script's module did not finish loading: top-level await is not allowed", "SCRIPT_ERROR");
     if (state.type === "rejected") {
-      const f = failureOf(state.error, false);
+      const f = cpuLimit(failureOf(state.error, false));
       throw new UsageError(`${f.name}: ${f.message}`, "SCRIPT_ERROR");
     }
     if (!state.notAPromise) {
@@ -324,7 +346,7 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       if (vm.typeof(metaH) !== "undefined") {
         const r = slice(() => vm.callFunction(jsonStringify, jsonObj, metaH));
         if (r.error) {
-          const f = failureOf(r.error, interrupted);
+          const f = cpuLimit(failureOf(r.error, interrupted));
           throw new UsageError(`meta: it has no JSON form: ${f.name}: ${f.message}`, "BAD_META");
         }
         // A meta with no JSON form at all, such as a function, reads as missing.
@@ -402,9 +424,9 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       if (disposed) return;
       disposed = true;
       // A failed teardown must not replace the run's outcome. QuickJS asserts when the runtime still holds
-      // objects, as it does after the CPU limit cut a chain of jobs short, and after V8's stack ran out the
-      // module's state is unknown. Either way the next sandbox gets a fresh module.
-      if (wrecked) {
+      // objects, as it can after the CPU limit cut a slice short, so a cut run is not freed at all; after
+      // V8's stack ran out the module's state is unknown. Either way the next sandbox gets a fresh module.
+      if (wrecked || everInterrupted) {
         pending.clear();
         modulePromise = undefined;
         return;

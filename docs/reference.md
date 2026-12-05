@@ -11,12 +11,12 @@ This page lists every command, option, setting, limit and code of `nf` 0.1.0. Fo
 | `nf catalog` | Signs on to one source and reads its catalog | `source`, `card`, `identity`, `schemas`, and the `tables` of one schema |
 | `nf catalog <table>` | Reads the columns and keys of one table. Write the table as `schema.table` to name a schema; `--schema` does not apply here | `source`, `columns`, `keys` |
 | `nf types` | Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder | `{"ok": true, "wrote": [<three paths>]}` |
-| `nf --version`, `nf -v` | Prints the version | `{"version": "0.1.0"}`, indented over three lines |
+| `nf --version`, `nf -v` | Prints the version | `{"version": "0.1.0"}`, indented over three lines, or on one line with `--compact` |
 | `nf --help`, `nf -h`, `nf help` | Prints the usage to stderr and exits 0 | Nothing |
 
-Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2.
+Apart from `--help`, every command prints exactly one JSON document on stdout, and progress lines go to stderr. Running `nf` with no command prints the usage to stderr and a `USAGE` failure document on stdout, and exits 2. The command must come first: `nf` stops with `USAGE` and exit 2 on an unknown command, or on an option placed before the command, and it does so before it looks for a configuration file. The message lists the four commands.
 
-When `check`, `catalog` or `types` fails, or `run` fails before it reads the script's `meta` (a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
+When `check`, `catalog` or `types` fails, or `run` fails before it reads the script's `meta` (an unknown command, a bad option, the configuration file, a script file that cannot be read, `--args` that are not JSON, or a runs folder that cannot be created), stdout carries a failure document of this shape:
 
 ```json
 { "ok": false, "error": { "code": "USAGE", "message": "..." } }
@@ -28,7 +28,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 
 | Option | Commands | Default | Meaning |
 |---|---|---|---|
-| `--config <file>` | `run`, `catalog`, `types` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three |
+| `--config <file>` | `run`, `catalog`, `types` | `$NF_CONFIG`, then `./nf.yaml`, then `./nf.yml` | The configuration file. `--config` wins over all three. When `--config` or a non-empty `NF_CONFIG` names a file, `nf` uses only that file: if it does not exist, the command stops with `NO_CONFIG` instead of falling back to `./nf.yaml` |
 | `--source <a,b>` | `run`, `catalog`, `types` | The first source in the file | The sources the run may use. The first is the one `sql` and `catalog` use. `catalog` and `types` take exactly one |
 | `--args <json \| @file>` | `run`, `check` | `{}` | The script's arguments as JSON, or `@` and a file that holds them. They are checked against `meta.args` before anything is sent |
 | `--mode <mode>` | `run` | `observe` | `observe`, `propose` or `apply` |
@@ -39,7 +39,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--runs-dir <dir>` | `run` | `$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `~/.nf/runs` | Where run folders are kept. `--runs-dir` wins over all three |
 | `--no-journal` | `run` | Off | Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused |
 | `--quiet` | `run` | Off | Prints no progress lines |
-| `--compact` | `run`, `catalog` | Off | Prints the JSON document on one line |
+| `--compact` | All | Off | Prints the JSON document on one line. It applies to every document `nf` prints: the envelope, the output of `check`, `catalog`, `types` and `--version`, and the failure document, including a failure in the options themselves |
 | `--schema <s>` | `catalog`, `types` | The source's default schema | The schema whose tables `nf catalog` lists and `nf types` writes |
 | `--out <dir>` | `types` | `.nf/types` | Where `nf types` writes its three files |
 | `--scripts <dir>` | `types` | `scripts` | The folder of scripts that the generated `tsconfig.json` checks |
@@ -52,10 +52,10 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 |---|---|---|---|
 | `sources.<name>` | None | | One source. The name may hold letters, digits, `_` and `-`, and starts with a letter or `_` |
 | `sources.<name>.type` | None | No | `postgres`, the only type in 0.1.0 |
-| `sources.<name>.url` | None | Yes | A PostgreSQL connection URL. The separate fields below win over the matching parts of the URL, and the parts they leave out come from the URL. A URL that cannot be parsed stops the command with `SIGN_ON_FAILED` |
+| `sources.<name>.url` | None | Yes | A PostgreSQL connection URL. After its variables are filled in, it must start with `postgres://` or `postgresql://` in any letter case, or the command stops with `BAD_CONFIG` before it signs on. An empty value, such as one that `${URL:-}` gives, counts as no URL, and a socket path is not accepted. The separate fields below win over the matching parts of the URL, and the parts they leave out come from the URL. A URL with the right scheme that cannot be parsed stops the command with `SIGN_ON_FAILED` |
 | `sources.<name>.host`, `port`, `database` | None | Yes | Where the database is |
 | `sources.<name>.user`, `password` | None | Yes | The reading identity. The user and password in `url` belong to this identity only |
-| `sources.<name>.ssl` | Off | Yes | `true`, or the TLS options node-postgres takes |
+| `sources.<name>.ssl` | Off | Yes | `true`, `false`, or a map of the TLS options node-postgres takes. A string, such as a value from a variable, must be `true` or `false`, which `nf` turns into the boolean, and any other string stops the command with `BAD_CONFIG`. `nf` passes a map to node-postgres as written |
 | `sources.<name>.writer.user`, `writer.password` | None | Yes | The identity for `propose` and `apply`. It signs on the first time a run proposes or applies a change, never in a run that only reads. Without it the source is read-only (conformance level 2) |
 | `sources.<name>.statementTimeoutMs` | 30000 | Yes | The longest one statement may run. The run's `seconds` budget can make it shorter |
 | `sources.<name>.poolSize` | 4 | Yes | Connections on the read path |
@@ -64,7 +64,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `runsDir` | None | No | Where run folders are kept, relative to the file |
 | `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
 
-A value under `sources.<name>` other than `type` and `allowWritableReader` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string, and `nf` converts only `port` to a number, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
+A value under `sources.<name>` other than `type` and `allowWritableReader` can name an environment variable as `${NAME}`, or as `${NAME:-default}` with a default. A value that comes from a variable is a string. `nf` converts `port` to a number and turns the strings `true` and `false` in `ssl` into booleans, but it converts no other field, so write the other numeric fields as literal numbers. `nf` fills in only the sources the command uses, so another source's variables need not be set. A variable that is unset or empty and has no default stops the command with `BAD_CONFIG`. `runsDir` and `budget` are used exactly as written.
 
 ## Script meta
 
@@ -85,14 +85,16 @@ A value under `sources.<name>` other than `type` and `allowWritableReader` can n
 
 | Key | Default | What it counts |
 |---|---|---|
-| `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`. A call answered from the journal costs nothing |
-| `rows` | 100000 | Rows read across the run. A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. A call can therefore be refused while other calls still hold the last rows. Rows that `propose` and `apply` touch are not counted |
+| `statements` | 200 | Every statement sent to a source: each `sql` and `catalog` call, each `describe()` and `explain()`, and the `EXPLAIN` that runs before each `sql` call when `estimatedRows` is set, so such a call costs 2. `propose` costs 1, except for an `UPDATE` that touches rows of a table with a primary key, which costs 2 + ⌈affected rows / 1000⌉ because it writes, reads the rows by key and writes again. `apply` costs the same as its `propose`, except when the `propose` warned that the `UPDATE` alters the primary key: `apply` then costs 1, because it does not read the rows by key. A call answered from the journal costs nothing |
+| `rows` | 100000 | Rows read across the run by `sql` and `catalog` calls. A `sql` call holds the most rows it may return (its limit, or the rows left if fewer) while it runs, so calls running in parallel cannot read past the budget together. When the rows that other calls hold leave a call less than that, it waits for those calls to finish and checks again. A call stops with `BUDGET_EXCEEDED` only when the rows already read leave none, or when its statement has more rows than were left. Rows that `propose` and `apply` touch are not counted |
 | `seconds` | 120 | Wall-clock time of the run. Reaching it cancels the statements in flight on the server |
 | `estimatedRows` | None | Refuses a `sql` call whose optimizer estimate is larger, before it runs |
 | `resultBytes` | 1000000 | The size of the returned value as JSON |
 | `artifactBytes` | 100000000 | Bytes that `save()` writes across the run. A save that would pass the budget writes nothing and ends the run |
 
-The limits come from three places. `budget` in `nf.yaml` replaces the defaults. `--budget` sets a limit too, but where `nf.yaml` sets the same key the lower value applies. `meta.budget` can then only lower a limit. Inside a script, `budget.statements`, `budget.rows` and `budget.seconds` report the total, the amount spent and the amount remaining.
+The limits come from three places. `budget` in `nf.yaml` replaces the defaults. `--budget` sets a limit too, but where `nf.yaml` sets the same key the lower value applies. `meta.budget` can then only lower a limit.
+
+A script reads three of the meters through the global `budget`. For `budget.statements` and `budget.rows`, the property `total` gives the limit, and the functions `spent()` and `remaining()` give what the run has spent so far and what is left. `budget.seconds` gives only its `total`, because the time spent would be a clock: `budget.seconds.spent()` and `budget.seconds.remaining()` throw an error, as `Date.now()` does. A script cannot read the `estimatedRows`, `resultBytes` and `artifactBytes` limits. The envelope's `budget` reports every limit, the seconds spent included.
 
 Each `sql` call returns at most 1000 rows unless it sets `.opts({ limit })`. A result cut by that limit has `truncated` set to `true`. A result cut by the `rows` budget ends the run instead.
 
@@ -101,12 +103,12 @@ Each `sql` call returns at most 1000 rows unless it sets `.opts({ limit })`. A r
 | Limit | Value | When it is reached |
 |---|---|---|
 | Memory | 64 MB | `SCRIPT_MEMORY_LIMIT` |
-| CPU | 2 seconds of script code between two awaited calls. This includes code that `nf` runs while it reads the script's values, such as getters, `toJSON` and `Proxy` traps | `SCRIPT_CPU_LIMIT` |
-| Stack | 64 KB | `SCRIPT_STACK_LIMIT` |
-| Clock and randomness | None. `Date.now()`, `Date()`, `new Date()` with no argument, and `Math.random()` throw. `new Date(value)` works | The call throws an `Error`, which ends the run with `SCRIPT_ERROR` unless the script catches it |
+| CPU | 2 seconds of script code between two awaited calls. This includes code that `nf` runs while it reads the script's values, such as getters, `toJSON` and `Proxy` traps, and code that runs while the module loads or while `nf` reads `meta` | `SCRIPT_CPU_LIMIT` |
+| Stack | 64 KB, which allows roughly 340 nested calls of a simple function. A script that walks a deep tree or hierarchy by recursion can reach it, so such a walk should use a loop | `SCRIPT_STACK_LIMIT` |
+| Clock and randomness | None. `Date.now()`, `Date()`, `new Date()` with no argument, `Math.random()`, `budget.seconds.spent()` and `budget.seconds.remaining()` throw. `new Date(value)` works | The call throws an `Error`, which ends the run with `SCRIPT_ERROR` unless the script catches it |
 | Network, files, imports | None | |
 
-A script's return value must have a JSON form. Inside objects and arrays, `nf` follows JSON's rules: a function or `undefined` is dropped from an object and becomes `null` in an array, and a date becomes an ISO string. A return value that has no JSON form at all, such as a cyclic object, a `BigInt`, a `toJSON` that throws, or a function, ends the run with `SCRIPT_ERROR` and a message that starts with `ResultError:`. Returning `undefined` gives a `result` of `null`.
+A script's return value must have a JSON form. Inside objects and arrays, `nf` follows JSON's rules: a function or `undefined` is dropped from an object and becomes `null` in an array, and a date becomes an ISO string. A return value that has no JSON form at all, such as a cyclic object, a `BigInt`, a `toJSON` that throws, or a function, ends the run with `RESULT_INVALID` and exit 1. When `JSON.stringify` throws on the value, the message starts with `the return value has no JSON form:` and quotes the error. When it returns nothing, as it does for a function, the message names the kind of value, as in `the return value is a function, which has no JSON form`. Returning `undefined` gives a `result` of `null`.
 
 ## Values in rows
 
@@ -121,7 +123,7 @@ A script's return value must have a JSON form. Inside objects and arrays, `nf` f
 | `timestamp` | An ISO 8601 string, with `Z` for `timestamptz`. A PostgreSQL `infinity`, `-infinity` or BC timestamp arrives as PostgreSQL's own text |
 | `json` | The parsed value |
 | `bytes` | A base64 string |
-| `unknown` | Any other type. A PostgreSQL array arrives as a JSON array, nested for more dimensions, whose elements follow the rules above |
+| `unknown` | Any other type. A PostgreSQL array arrives as a JSON array, nested for more dimensions, whose elements follow the rules above. An array of `box`, or of any other type whose array delimiter is not a comma, arrives instead as PostgreSQL's own array text, such as `"{(1,1),(0,0);(3,3),(2,2)}"` |
 
 `NULL` arrives as `null`. A statement whose result has two columns with the same name, such as `SELECT 1, 2` or `SELECT a.id, b.id`, fails with `OTHER` and a message that asks for distinct aliases. Reading a column that a row does not have throws an error, which ends the run with `SCRIPT_UNKNOWN_COLUMN` unless the script catches it. Every `catalog.columns()` row has every key, and `scale` is `null` for a column with no declared scale.
 
@@ -142,30 +144,32 @@ The canonical form is the statement with each fragment written as above and each
 
 | Rule | Detail |
 |---|---|
-| The statement | One `INSERT`, `UPDATE` or `DELETE` that starts with its verb. `propose` refuses a statement that has its own `RETURNING` clause or anything other than white space and comments after a semicolon. One trailing semicolon is allowed |
-| What runs | The writer runs the statement in a transaction with `RETURNING *` added on a new line, and rolls the transaction back |
-| What the token is bound to | An `UPDATE` of a table with a primary key is bound to its rows before and after the change. A `DELETE` is bound to the rows it removes. An `UPDATE` of a table with no primary key is bound only to the rows as it leaves them, and the envelope carries a warning. An `INSERT` is bound only to the statement, its parameters and the number of rows it inserts |
-| The sample | Up to three rows before and three after the change, sorted by primary key when the table has one. An `UPDATE` of a table with no primary key has no before sample |
-| Applying | `apply` runs the change again in a transaction. It commits only a change that was proposed earlier in the same run, whose token was approved, and whose rows match the proposal. Otherwise it rolls back with `CHANGE_DRIFTED`. An approved token applies once per run |
+| The statement | One `INSERT`, `UPDATE` or `DELETE` that starts with its verb. `propose` refuses a statement that has its own `RETURNING` clause, because it adds one itself, and a statement with anything other than white space and comments after a semicolon. One trailing semicolon is allowed |
+| What runs | The writer runs the statement in a transaction with `RETURNING <target>.*` added on a line of its own, and rolls the transaction back. `<target>` is the alias the statement gives its table, as in `UPDATE orders o` or `INSERT INTO orders AS o`, and otherwise the table name exactly as written, schema included, as in `RETURNING public.order_lines.*`. The change therefore reports only the target table's columns, even for an `UPDATE ... FROM` or a `DELETE ... USING` whose other table has columns of the same names. An `UPDATE` that touches rows of a table with a primary key runs twice in the transaction, so that `nf` can read its rows by key in between |
+| What the token is bound to | Every token is bound to the statement, its parameters and the number of rows it touches, and an `INSERT` is bound to nothing more. A `DELETE` is also bound to the rows it removes. An `UPDATE` of a table with a primary key is also bound to its rows before and after the change, and `nf` finds the rows before the change by the key values the `UPDATE` leaves them with. An `UPDATE` that changes primary key values therefore cannot be bound to its own rows as they were. When some row it leaves has a key that no row held before, the token is bound only to the rows as the `UPDATE` leaves them, the change has no before sample, and the envelope carries a warning. When every key the `UPDATE` leaves was held by some row before the change, `nf` cannot tell that the keys changed, so it binds the token, with no warning, to the rows that held those keys before, which may be rows the `UPDATE` did not touch. An `UPDATE` that touches rows of a table with no primary key is bound only to the rows as it leaves them, and the envelope carries a warning |
+| The sample | Up to three rows before and three after the change. `nf` sorts the rows of an `UPDATE` that is bound before and after the change by primary key, and leaves every other sample in the order the database returned it. An `INSERT` has no before sample and a `DELETE` has no after sample. An `UPDATE` that is bound only to the rows it leaves, because its table has no primary key or because the warning above reports that it changes key values, has no before sample either |
+| Applying | `apply` stops with `APPROVAL_REQUIRED`, before it sends anything, when the change was not proposed earlier in the same run, when its token was not approved, or when an earlier `apply()` of the same token in this run has started, whether that call is still running, committed or failed. An approval therefore applies a change once per run, even when the script starts two `apply()` calls at once, and a token whose apply failed cannot be tried again in the same run. Otherwise `apply` runs the change again in a transaction and commits it only when it touches the same number of rows and its rows match the proposal. If they differ, it rolls back and stops with `CHANGE_DRIFTED`, and the change's `applied` in the envelope stays `false` |
 
-Because the token is bound to the rows, a `DELETE`, or an `UPDATE` of a table with a primary key, cannot be applied again in a later run: the rows have changed, so the change gets a new token. An `UPDATE` that sets `now()`, a sequence value or another value that differs on each run never matches its proposal, and `apply` stops with `CHANGE_DRIFTED`.
+Because the token is bound to the rows, a `DELETE`, or an `UPDATE` that is bound to its rows before and after the change, cannot be applied again in a later run: the rows have changed, so the change gets a new token. An `UPDATE` that sets `now()`, a sequence value or another value that differs on each run never matches its proposal, and `apply` stops with `CHANGE_DRIFTED`.
 
 ## Exit codes
 
 | Code | Meaning |
 |---|---|
 | 0 | The script returned a result |
-| 1 | The script failed while it ran: an exception, an unknown column, a CPU, memory or stack limit, a bad statement or artifact name, or a result that does not match `meta.returns` |
-| 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id |
+| 1 | The script failed while it ran: an exception, an unknown column, a CPU, memory or stack limit, a bad statement or artifact name, or a return value that has no JSON form or does not match `meta.returns`. A CPU limit that the script reaches while its module loads or while `nf` reads `meta` also exits 1, under `nf run` and `nf check` alike |
+| 2 | Usage, found before the script started: a bad option, script, `meta`, arguments, configuration or run id. |
 | 3 | A query failed and the script did not handle it, or a replay met a call its journal does not have |
 | 4 | A statement or action was refused by the run mode, the engine's read-only mode or the identity's privileges |
 | 5 | Sign-on failed, or the identity was refused |
 | 6 | A budget was spent |
-| 7 | An approval is missing, the token was already applied, or the change no longer matches its proposal |
+| 7 | An approval is missing, the token was already applied or tried in this run, or the change no longer matches its proposal |
 
 ## Error codes
 
 The `error.code` of an envelope or a failure document is one of these. The last column says whether the error ends the run when it comes from a call inside `parallel` or `pipeline`, or from a call whose exception the script catches. An error that does not end the run makes the call return `null` inside `parallel` and `pipeline`, and throws an exception the script can catch elsewhere.
+
+Once an error ends the run, `nf` refuses every later call the script makes, `save()` included, with that error's code. A refused call sends nothing, writes no file and leaves no evidence entry. A call that started before the run ended and was still waiting, for example for rows that other calls held, ends with the same code and keeps its evidence entry. A replay ends at a journaled error that ended the original run, such as `READ_ONLY` or `DENIED`, even when the script catches it, as the original run did.
 
 | Code | Exit | Meaning | Ends the run |
 |---|---|---|---|
@@ -180,21 +184,21 @@ The `error.code` of an envelope or a failure document is one of these. The last 
 | `IDENTITY_UNSAFE` | 5 | The reading identity can bypass read-only: a superuser, or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files` | Before the script starts |
 | `IDENTITY_MAY_WRITE` | 5 | The reading identity holds a write privilege and `allowWritableReader` is not set | Before the script starts |
 | `BUDGET_EXCEEDED`, `ESTIMATE_EXCEEDED`, `TIME_EXCEEDED` | 6 | A budget is spent | Yes |
-| `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, or it was already applied in this run | Yes |
+| `APPROVAL_REQUIRED` | 7 | The change was not proposed in this run, its token is not approved, or an `apply()` of the same token already started in this run, whether it committed, failed or is still running | Yes |
 | `CHANGE_DRIFTED` | 7 | At apply, the change touched a different number of rows, or the rows held other values before or after it than when it was proposed, so it was rolled back | Yes |
 | `SCRIPT_BAD_STATEMENT` | 1 | A call the bridge cannot send, such as one with `.opts({ limit: -1 })` or `sql.id()` with no name | Yes |
 | `BAD_ARTIFACT_NAME` | 1 | `save()` was given a name that is not a plain file name of letters, digits, `_` and `-` | Yes |
-| `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, or returned a value with no JSON form | Yes |
+| `SCRIPT_ERROR` | 1 | The script threw an exception it did not catch, and the message reads `<name>: <message>`. An error the script makes itself counts here even when it is named `StopError` or `CallError`, so a script cannot choose the run's error code: `nf` reports a call's own code only for a failure that the evidence records for that call | Yes |
 | `SCRIPT_UNKNOWN_COLUMN` | 1 | The script read a column that the row does not have | Yes |
-| `SCRIPT_CPU_LIMIT`, `SCRIPT_MEMORY_LIMIT`, `SCRIPT_STACK_LIMIT` | 1 | The script reached a [sandbox limit](#the-sandbox) | Yes |
-| `RESULT_INVALID` | 1 | The return value does not match `meta.returns` | Yes |
+| `SCRIPT_CPU_LIMIT`, `SCRIPT_MEMORY_LIMIT`, `SCRIPT_STACK_LIMIT` | 1 | The script reached a [sandbox limit](#the-sandbox). `SCRIPT_CPU_LIMIT` can also come before the script starts, while its module loads or while `nf` reads `meta`, and its message then reads `the script ran 2 s without awaiting a call while it loaded`, with the line when QuickJS knows it. `nf run` and `nf check` both exit 1 for it | Yes |
+| `RESULT_INVALID` | 1 | The return value has no JSON form, or does not match `meta.returns` | Yes |
 | `INTERNAL` | 1 | A fault in `nf` itself | Yes |
-| `USAGE` | 2 | No command or an unknown one, an unknown option or one without its value, a bad `--mode` or `--budget`, `--resume` with `--replay`, `--resume` or `--replay` with `--no-journal`, a script file that cannot be read, `catalog` or `types` given more than one source, or a folder that cannot be created | Before the script starts |
-| `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded | Before the script starts |
+| `USAGE` | 2 | No command, an unknown one or an option placed before it, an unknown option or one without its value, a bad `--mode` or `--budget`, `--resume` with `--replay`, `--resume` or `--replay` with `--no-journal`, a script file that cannot be read, `catalog` or `types` given more than one source, or a folder that cannot be created | Before the script starts |
+| `BAD_SCRIPT` | 2 | The script is not a module with a default function, or it threw or awaited while it loaded. A CPU limit reached while it loaded is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
 | `SCRIPT_SYNTAX` | 2 | The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased | Before the script starts |
-| `BAD_META` | 2 | `meta` is missing or invalid | Before the script starts |
+| `BAD_META` | 2 | `meta` is missing or invalid. A CPU limit reached while `nf` reads it, in a getter or a `toJSON`, is `SCRIPT_CPU_LIMIT` instead | Before the script starts |
 | `BAD_ARGS` | 2 | `--args` is not JSON, its file cannot be read, or the arguments do not match `meta.args` | Before the script starts |
-| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for | Before the script starts |
+| `BAD_CONFIG`, `NO_CONFIG`, `NO_SOURCE` | 2 | `nf.yaml` is invalid, cannot be found, or does not have the source asked for. An invalid file includes a `url` that does not start with `postgres://` or `postgresql://`, an `ssl` string other than `true` or `false`, and a variable that is unset or empty and has no default | Before the script starts |
 | `TOO_MANY_SOURCES` | 2 | The script declares one source and the run configures several | Before the script starts |
 | `BAD_RUN_ID`, `NO_SUCH_RUN` | 2 | The run id given to `--resume` or `--replay` is malformed or not in the runs folder | Before the script starts |
 
@@ -221,4 +225,4 @@ When the script returns or is stopped, `nf` sends no new call, and every call al
 
 ## Run folders
 
-Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again.
+Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again. Rows answered from the journal carry the `elapsedMs` of the run that journaled them, while their evidence entry shows `cached: true` and an `elapsed_ms` of 0.

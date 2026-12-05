@@ -10,6 +10,8 @@ export interface JournalEntry {
   kind: string;
   source: string;
   ran_at?: string;
+  /** For sql and catalog: the time the call took, given to the script again when the call is answered from the journal. */
+  elapsed_ms?: number;
   error?: Record<string, unknown>;
   [k: string]: unknown;
 }

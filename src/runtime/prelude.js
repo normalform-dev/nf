@@ -122,10 +122,18 @@
     try { return await run(); }
     catch (e) { if (e instanceof CallError) return null; throw e; }
   };
+  // A resumed or replayed run must make the same calls, so a script has no clock and no randomness.
+  const banned = (what) => () => { throw new Error(`${what} is not available in a script: take the time from the database (CURRENT_TIMESTAMP), or pass a value in args`); };
   const meter = (k) => Object.freeze({
     get total() { return parse(hostSync("budget", ""))[k].total; },
     spent: () => parse(hostSync("budget", ""))[k].spent,
     remaining: () => { const b = parse(hostSync("budget", ""))[k]; return Math.max(0, b.total - b.spent); },
+  });
+  // The time spent would be a clock, so the seconds meter gives only its total.
+  const secondsMeter = Object.freeze({
+    get total() { return parse(hostSync("budget", "")).seconds.total; },
+    spent: banned("budget.seconds.spent()"),
+    remaining: banned("budget.seconds.remaining()"),
   });
 
   const globals = {
@@ -155,7 +163,7 @@
     }))),
     phase: (title) => { phaseNow = String(title); hostSync("phase", phaseNow); },
     log: (m) => { hostSync("log", String(m)); },
-    budget: Object.freeze({ statements: meter("statements"), rows: meter("rows"), seconds: meter("seconds") }),
+    budget: Object.freeze({ statements: meter("statements"), rows: meter("rows"), seconds: secondsMeter }),
     save: (name, rows) => {
       if (!Array.isArray(rows)) throw new TypeError("save: pass an array of rows");
       return host("save", stringify({ name: String(name), rows })).then((json) => {
@@ -167,8 +175,6 @@
   };
   for (const [k, v] of Object.entries(globals)) Object.defineProperty(globalThis, k, { value: v, enumerable: false, writable: false, configurable: false });
 
-  // A resumed or replayed run must make the same calls, so a script has no clock and no randomness.
-  const banned = (what) => () => { throw new Error(`${what} is not available in a script: take the time from the database (CURRENT_TIMESTAMP), or pass a value in args`); };
   Date.now = banned("Date.now()");
   Math.random = banned("Math.random()");
   const RealDate = Date;

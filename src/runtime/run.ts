@@ -167,13 +167,20 @@ class Semaphore {
 
 type Verb = "INSERT" | "UPDATE" | "DELETE";
 /**
- * A proposed write as it is sent, with RETURNING * appended. `pk` is the primary key its rows are read
- * by before it runs; empty when they are not (an INSERT, a DELETE, a table with no primary key).
+ * A proposed write as it is sent, with RETURNING <target>.* appended. `pk` is the primary key its rows
+ * are read by before it runs; empty when they are not (an INSERT, a DELETE, a table with no primary key).
  */
 interface Write { source: string; text: string; params: unknown[]; verb: Verb; table: string; pk: string[] }
 
 /** Where the verb and the table of a proposed write are read from: the statement must start with its verb. */
 const WRITE = /^\s*(?:(?:--[^\n]*\n|\/\*[\s\S]*?\*\/)\s*)*(UPDATE|DELETE\s+FROM|INSERT\s+INTO)\s+(?:ONLY\s+)?((?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*)(?:\.(?:"(?:[^"]|"")+"|[A-Za-z_][\w$]*))?)/i;
+/**
+ * The alias a write gives its table, read right after the table name: `[AS] alias`, past white space and
+ * comments. A word that can follow the table name in its own right is not an alias, so `ALIAS_FOLLOWERS`
+ * is checked before the word is taken as one.
+ */
+const ALIAS = /^(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+(?:AS(?:\s|--[^\n]*\n|\/\*[\s\S]*?\*\/)+)?("(?:[^"]|"")+"|[A-Za-z_][\w$]*)/i;
+const ALIAS_FOLLOWERS = new Set(["SET", "USING", "WHERE", "FROM", "VALUES", "DEFAULT", "SELECT", "OVERRIDING", "ON", "RETURNING", "WITH", "TABLE"]);
 /** A table name as the catalog stores it: a quoted part as written, an unquoted part folded the way the engine folds it. */
 const unquote = (name: string, fold: DialectCard["identifiers"]["unquotedFold"]) =>
   name
@@ -272,10 +279,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const spent = { statements: 0, rows: 0, resultBytes: 0, artifactBytes: 0 };
   /** Rows that calls in flight may still read: each holds the most its statement can return. */
   let reservedRows = 0;
+  /** Calls waiting for rows that calls in flight hold. Each is woken when a reservation is given back. */
+  const rowWaiters: (() => void)[] = [];
   const seen = new Map<string, number>();
   const cache = new Map<string, JournalEntry>();
   const replayed = new Map<string, JournalEntry>();
   const pendingChanges = new Map<string, Write & { affected: number; pre: string | null; post: string | null }>();
+  /** Tokens an apply has started on in this run, whether it committed or not. */
+  const claimed = new Set<string>();
   /** Host calls the script has made and that have not answered yet. */
   const inflight = new Set<Promise<unknown>>();
   /** Set once the script has settled: from then on no new call is sent. */
@@ -292,6 +303,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     rows: { total: limits.rows, spent: spent.rows },
     seconds: { total: limits.seconds, spent: +((performance.now() - t0) / 1000).toFixed(3) },
   });
+  /**
+   * The meters as the script reads them. A script has no clock, so the time spent is not sent into the
+   * sandbox: a value that changes with the wall clock would make a resumed or replayed run differ.
+   */
+  const scriptMeters = () => {
+    const m = meters();
+    return { ...m, seconds: { total: m.seconds.total } };
+  };
   const group = (p: string | null) => {
     if (p && !shown.has(p)) {
       shown.add(p);
@@ -433,7 +452,6 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       let key = "";
       const t = performance.now();
       try {
-        if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
         if (!KINDS.has(kind)) throw new UsageError(`unknown call ${JSON.stringify(kind)}`, "SCRIPT_BAD_STATEMENT");
         if (!cards.has(sourceName)) throw new UsageError(`source ${sourceName} is not configured`, "SCRIPT_BAD_STATEMENT");
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
@@ -474,7 +492,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           if (e!.error) {
             const err = e!.error as unknown as EnvelopeError;
             ev.error = err;
-            return { error: { ...err, ref, stop: err.code in STOP_EXIT } };
+            const isStop = err.code in STOP_EXIT;
+            // A stop halted the original run, so it halts the replay too.
+            if (isStop) halt({ ...err, ref });
+            return { error: { ...err, ref, stop: isStop } };
           }
           return replayAnswer(e!, ev);
         }
@@ -507,7 +528,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (hit) {
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
           folder?.append({ ...hit, ref });
-          return reply(ev, hit as unknown as ExecuteResult, true, 0);
+          return reply(ev, hit as unknown as ExecuteResult, true, hit.elapsed_ms ?? 0);
         }
         let reserved = 0;
         try {
@@ -524,14 +545,23 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           let res: ExecuteResult;
           let maxRows = 0;
           try {
-            if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
             // A statement may read at most the rows left, less the rows the statements in flight may still
             // read. The check, the reservation and the statement count are one synchronous step, so parallel
             // calls cannot together pass the budget. The step comes after the semaphore, so only the
-            // statements actually running hold rows, not every call queued behind them.
-            const left = limits.rows - spent.rows - reservedRows;
-            if (left <= 0) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent, counting the rows the statements in flight may read`);
-            // A catalog call reads its rows whole, so they are counted when they arrive instead.
+            // statements actually running hold rows, not every call queued behind them. A call that cannot
+            // have every row it may read because statements in flight hold some waits for them to finish and
+            // looks again, so that only the rows actually spent can leave it too few.
+            let left: number;
+            for (;;) {
+              if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
+              const free = limits.rows - spent.rows;
+              if (free <= 0) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent`);
+              left = free - reservedRows;
+              // A catalog call reads its rows whole, so they are counted when they arrive instead, and it
+              // needs only one row free to start.
+              if (left >= (kind === "sql" ? Math.min(limit, free) : 1)) break;
+              await new Promise<void>((resolve) => rowWaiters.push(resolve));
+            }
             if (kind === "sql") reservedRows += maxRows = reserved = Math.min(limit, left);
             takeStatements(1);
             if (kind === "catalog") {
@@ -547,12 +577,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           const ms = Math.round(performance.now() - t);
           Object.assign(ev, { rows: res.rows.length, truncated: res.truncated, elapsed_ms: ms, cached: false, ran_at: ranAt });
           if (res.truncated && maxRows < limit) stop("BUDGET_EXCEEDED", `the row budget of ${limits.rows} is spent: ${ref} had more rows than the ${maxRows} left`);
-          folder?.append({ key, ref, kind, source: sourceName, statement: ev.statement, params: ev.params, columns: res.columns, rows: res.rows, truncated: res.truncated, ran_at: ranAt });
+          folder?.append({ key, ref, kind, source: sourceName, statement: ev.statement, params: ev.params, columns: res.columns, rows: res.rows, truncated: res.truncated, elapsed_ms: ms, ran_at: ranAt });
           group(ev.phase);
           progress(`  ${ref} · ${sourceName} · ${ev.label} · ${res.rows.length} rows${res.truncated ? " (cut)" : ""} · ${ms} ms`);
           return reply(ev, res, false, ms);
         } finally {
-          reservedRows -= reserved;
+          if (reserved) {
+            reservedRows -= reserved;
+            for (const wake of rowWaiters.splice(0)) wake();
+          }
         }
       } catch (e) {
         return failed(e, ev, adapter, r, t, key);
@@ -584,7 +617,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         return { applied: e.applied };
       }
       Object.assign(ev, { rows: (e.rows as unknown[]).length, truncated: e.truncated });
-      return reply(ev, e as unknown as ExecuteResult, true, 0);
+      // The time the original call took, so that the script sees what the original saw.
+      return reply(ev, e as unknown as ExecuteResult, true, e.elapsed_ms ?? 0);
     };
 
     /** A transaction on the write path. The envelope names the writer once it has signed on. */
@@ -642,9 +676,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       if (scan.more) stop("REFUSED", "propose takes one statement: nothing may follow its semicolon");
       // The token is bound to whole rows, so the runtime chooses what the write returns. A narrower
       // RETURNING of the script's own would leave the token blind to the columns it leaves out.
-      if (scan.returning) stop("REFUSED", "propose adds RETURNING * itself, so that the change is bound to whole rows: remove the statement's RETURNING clause");
+      if (scan.returning) stop("REFUSED", "propose adds RETURNING itself, so that the change is bound to whole rows of its table: remove the statement's RETURNING clause");
+      // Only the target table's rows: RETURNING * of an UPDATE ... FROM or a DELETE ... USING would add
+      // the joined tables' columns, which the token is not about and whose names may clash with the
+      // target's. The target is named by its alias when the statement gives it one, since the table's own
+      // name then no longer refers to it.
+      const alias = ALIAS.exec(r.text.slice(m![0].length))?.[1];
+      const target = alias && (alias.startsWith('"') || !ALIAS_FOLLOWERS.has(alias.toUpperCase())) ? alias : table;
       // On a line of its own, so that a trailing -- comment cannot swallow it.
-      const text = `${scan.body}\nRETURNING *`;
+      const text = `${scan.body}\nRETURNING ${target}.*`;
       takeStatements(1);
       let pk = verb === "UPDATE" ? ((await adapter.catalog.keys(unquote(table, adapter.card.identifiers.unquotedFold))).find((k) => k.kind === "primary")?.columns ?? []) : [];
       // The write runs in a transaction on the writer identity, and the transaction is rolled back.
@@ -689,7 +729,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       const p = pendingChanges.get(token);
       if (!p || p.source !== ev.source) stop("APPROVAL_REQUIRED", `apply: change ${token} was not proposed in this run. Propose it first; its token must be approved`);
       if (!approve.has(token)) stop("APPROVAL_REQUIRED", `change ${token} is not approved: start the run in apply mode with this token approved`);
-      if (changes.find((x) => x.token === token)?.applied) stop("APPROVAL_REQUIRED", `change ${token} was already applied in this run: an approval applies a change once`);
+      // The token is claimed in the same synchronous step as the check, before the first await, so that
+      // two apply() calls started at once cannot both pass it. A claim is never given back: an apply that
+      // failed may have failed after its commit, so its token is not tried again in this run.
+      if (claimed.has(token)) stop("APPROVAL_REQUIRED", `change ${token} was already applied, or tried, in this run: an approval applies a change once`);
+      claimed.add(token);
       // The write, and for an UPDATE read by key, the reads and the second write.
       takeStatements(p!.verb === "UPDATE" && p!.pk.length && p!.affected ? Math.ceil(p!.affected / KEY_CHUNK) + 2 : 1);
       const affected = await writerTx(
@@ -776,13 +820,16 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       call: (op, payload) => {
         // Once the script has settled, a call it did not await sends nothing new.
         if (closed) return Promise.resolve({ error: { code: "REFUSED", message: "the script has finished: a call it did not await is not sent", stop: true } });
+        // Once the run is halted, the script still runs until the current batch of jobs ends. Every host
+        // call it makes meanwhile, save included, is refused here, before it has any effect or evidence.
+        if (fatal) return Promise.resolve({ error: { code: fatal.code, message: fatal.message, stop: true } });
         const answer = hostCall(op, payload);
         inflight.add(answer);
         const done = () => inflight.delete(answer);
         answer.then(done, done);
         return answer;
       },
-      budget: meters,
+      budget: scriptMeters,
       phase: (title) => group(title),
       log: (m) => progress(`  ${m}`),
     };
@@ -840,15 +887,16 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   function scriptFailure(f: ScriptFailure): RunOutcome {
     const at = f.line ? { at: { line: f.line } } : {};
     const d = f.details as Partial<EnvelopeError> & { stop?: boolean };
-    if (f.name === "CallError") {
-      return failWith(String(d.code ?? "OTHER") as Code, f.message, {
-        ...at, ...(d.ref ? { ref: d.ref } : {}), ...(d.sqlstate ? { sqlstate: d.sqlstate } : {}),
-        ...(d.position !== undefined ? { position: d.position } : {}), ...(d.candidates ? { candidates: d.candidates } : {}),
+    // A script can make an error with any name and fields, so the name proves nothing. A CallError is
+    // reported as a failed call only when the evidence holds a failure of that ref with that code, and its
+    // fields come from that record. A real stop always halts the run and is reported from `fatal` above,
+    // so a StopError that reaches this point is one the script made itself.
+    const failure = f.name === "CallError" ? evidence.find((x) => x.ref === d.ref && x.error?.code === d.code)?.error : undefined;
+    if (failure) {
+      return failWith(failure.code as Code, failure.message, {
+        ...at, ref: d.ref!, ...(failure.sqlstate ? { sqlstate: failure.sqlstate } : {}),
+        ...(failure.position !== undefined ? { position: failure.position } : {}), ...(failure.candidates ? { candidates: failure.candidates } : {}),
       });
-    }
-    if (f.name === "StopError") {
-      const code = String(d.code ?? "REFUSED") as Code;
-      return failWith(code, f.message, { ...at, ...(d.ref ? { ref: d.ref } : {}) });
     }
     if (f.name === "ColumnError") return failWith("SCRIPT_UNKNOWN_COLUMN", f.message, at);
     // Before the message tests below: a ResultError's message quotes the inner error, such as a stack overflow.

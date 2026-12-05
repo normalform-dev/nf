@@ -12,6 +12,8 @@ export interface Rule {
   error?: { code: "UNKNOWN_COLUMN" | "UNKNOWN_TABLE" | "SYNTAX" | "READ_ONLY" | "DENIED" | "TYPE" | "TIMEOUT" | "OTHER"; message: string; sqlstate?: string };
   delayMs?: number;
   estimate?: number;
+  /** Answer this many matching statements first, and fail with `error` only from then on. */
+  errorAfter?: number;
 }
 
 export interface Fake extends Adapter {
@@ -37,6 +39,7 @@ const columnsOf = (rows: Record<string, unknown>[]): Column[] =>
 
 export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Partial<Identity>; writer?: boolean } = {}): Fake {
   const sent: string[] = [];
+  const answered = new Map<Rule, number>();
   const find = (text: string) => {
     const rule = rules.find((r) => r.match.test(text));
     if (!rule) throw new DbError({ code: "UNKNOWN_TABLE", message: `fake: no rule for ${text}` });
@@ -46,7 +49,9 @@ export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Part
     sent.push(text);
     const rule = find(text);
     if (rule.delayMs) await new Promise((r) => setTimeout(r, rule.delayMs));
-    if (rule.error) throw new DbError(rule.error);
+    const n = (answered.get(rule) ?? 0) + 1;
+    answered.set(rule, n);
+    if (rule.error && n > (rule.errorAfter ?? 0)) throw new DbError(rule.error);
     const rows = rule.rows ?? [];
     return { rows: rows.slice(0, maxRows), columns: rule.columns ?? columnsOf(rows), truncated: rows.length > maxRows, affectedRows: rows.length };
   };

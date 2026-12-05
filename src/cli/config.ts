@@ -41,9 +41,12 @@ function interpolate(v: unknown, path: string): unknown {
 }
 
 export function findConfig(explicit?: string): string {
-  const candidates = explicit ? [explicit] : [process.env.NF_CONFIG, "nf.yaml", "nf.yml"].filter((x): x is string => !!x);
+  // A file named by --config or NF_CONFIG is the only candidate: falling back to ./nf.yaml when it is missing
+  // would run against sources the caller did not choose.
+  const chosen = explicit || process.env.NF_CONFIG;
+  const candidates = chosen ? [chosen] : ["nf.yaml", "nf.yml"];
   for (const c of candidates) if (existsSync(c)) return resolve(c);
-  throw new UsageError(explicit ? `config ${explicit} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG");
+  throw new UsageError(chosen ? `config ${chosen} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG");
 }
 
 export function loadConfig(explicit?: string): Config {
@@ -87,5 +90,16 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
   if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
   const out = interpolate(s, `sources.${name}`) as SourceConfig;
   if (typeof out.port === "string") out.port = Number(out.port);
+  // A value from a variable is a string, and node-postgres reads any non-empty string as true, so ssl: ${X:-false}
+  // would turn TLS on. Only the strings "true" and "false" stand for the booleans.
+  const ssl: unknown = out.ssl;
+  if (typeof ssl === "string") {
+    if (ssl !== "true" && ssl !== "false") throw new UsageError(`sources.${name}.ssl ${JSON.stringify(ssl)}: use true, false or a map of TLS options`, "BAD_CONFIG");
+    out.ssl = ssl === "true";
+  }
+  // pg-connection-string reads any text without a scheme as a host name, so a mistyped url would sign on
+  // to a host named after part of it and fail with a misleading message. An empty url, such as ${URL:-}, means none.
+  if (out.url && !/^postgres(ql)?:\/\//i.test(String(out.url)))
+    throw new UsageError(`sources.${name}.url: the url is not a PostgreSQL connection URL; it starts with postgres:// or postgresql://`, "BAD_CONFIG");
   return out;
 }

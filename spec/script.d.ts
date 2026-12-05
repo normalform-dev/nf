@@ -51,6 +51,7 @@ interface Provenance {
   /** True when the statement had more rows than the call's limit. */
   readonly truncated: boolean;
   readonly source: string;
+  /** The time the statement took. A call answered from the journal gives the time it took in the run that journaled it. */
   readonly elapsedMs: number;
   /** True when a resumed run answered the call from the journal. */
   readonly cached: boolean;
@@ -62,7 +63,10 @@ interface CallOptions {
   /** Shown in progress and in the evidence. */
   label?: string;
   phase?: string;
-  /** Rows to fetch. Default 1000. The adapter stops fetching at the limit and sets `truncated`. */
+  /**
+   * Rows to fetch. Default 1000. The adapter stops fetching at the limit and sets `truncated`. A call
+   * running beside others waits until the rows they may still read leave room for its limit.
+   */
   limit?: number;
 }
 /** The optimizer's estimate. A field the engine does not give is null. */
@@ -158,6 +162,11 @@ interface Change {
 interface Applied { token: string; affected: number; committed: true }
 
 interface Meter { readonly total: number; spent(): number; remaining(): number }
+/**
+ * The time budget. A script has no clock, so it can read the total only: spent() and remaining() throw,
+ * as Date.now() does. The envelope still reports the seconds the run spent.
+ */
+interface SecondsMeter { readonly total: number; spent(): never; remaining(): never }
 interface Artifact { artifact: string; path: string; rows: number; columns: string[] }
 type Stage<Prev, Item, Out> = (prev: Prev, item: Item, index: number) => PromiseLike<Out> | Out;
 
@@ -170,10 +179,16 @@ declare const sources: readonly Source[];
 // Writes: a change is proposed (run, reported, rolled back) and committed only in a run that holds its approved token
 /**
  * One INSERT, UPDATE or DELETE that starts with its verb, with no RETURNING clause: the runtime adds
- * RETURNING * itself. One trailing semicolon is allowed; anything after it is refused. The token of an
- * UPDATE or DELETE is bound to its rows, so it stops matching once they change.
+ * RETURNING <table>.* itself, naming the table by its alias when the statement gives it one, so that the
+ * change reports only the target table's rows, even for an UPDATE ... FROM or a DELETE ... USING. One
+ * trailing semicolon is allowed; anything after it is refused. The token of an UPDATE or DELETE is bound
+ * to its rows, so it stops matching once they change.
  */
 declare function propose(statement: Query<any>): Promise<Change>;
+/**
+ * Commit a proposed change in a run that holds its approved token. An approval applies a change once per
+ * run: a second apply() of the same change is refused, even while the first is still running or after it failed.
+ */
 declare function apply(change: Change): Promise<Applied>;
 // Control flow. Inside parallel and pipeline, a call that fails on the database becomes null.
 // A refusal, a spent budget and a bug in the script still end the run.
@@ -186,7 +201,7 @@ declare function pipeline<I, A, B, C>(items: readonly I[], s1: Stage<I, I, A>, s
 declare function phase(title: string): void;
 declare function log(message: string): void;
 // Limits and outputs
-declare const budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: Meter };
+declare const budget: { readonly statements: Meter; readonly rows: Meter; readonly seconds: SecondsMeter };
 /**
  * Write rows to a file in the run folder in place of returning them. A plain file name only. A refused
  * save (a bad name, a run with no journal, the artifact budget spent) ends the run, even when caught.

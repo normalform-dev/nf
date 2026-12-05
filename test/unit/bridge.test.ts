@@ -170,7 +170,7 @@ describe("change tokens", () => {
   const propose = (statement: string, a: Fake, extra = {}) => go(`export default async () => propose(sql\`${statement}\`)`, a, { mode: "propose", ...extra });
   const updates = (a: Fake) => a.sent.filter((s) => /^UPDATE/i.test(s));
 
-  it("refuses a statement with its own RETURNING, and appends RETURNING * on a line of its own", async () => {
+  it("refuses a statement with its own RETURNING, and appends RETURNING <table>.* on a line of its own", async () => {
     const own = writer();
     const refused = await propose("UPDATE orders SET status = 'x' RETURNING id", own);
     expect(refused.exit).toBe(EXIT.refused);
@@ -178,12 +178,12 @@ describe("change tokens", () => {
     expect(updates(own)).toEqual([]);
     const literal = writer();
     expect((await propose("UPDATE orders SET status = 'Returning' -- returning", literal)).exit).toBe(EXIT.ok);
-    expect(updates(literal)[0]).toBe("UPDATE orders SET status = 'Returning' -- returning\nRETURNING *");
+    expect(updates(literal)[0]).toBe("UPDATE orders SET status = 'Returning' -- returning\nRETURNING orders.*");
   });
   it("strips one trailing semicolon and refuses anything after it", async () => {
     const one = writer();
     expect((await propose("UPDATE orders SET status = 'a;b';  ", one)).exit).toBe(EXIT.ok);
-    expect(updates(one)[0]).toBe("UPDATE orders SET status = 'a;b'\nRETURNING *");
+    expect(updates(one)[0]).toBe("UPDATE orders SET status = 'a;b'\nRETURNING orders.*");
     const two = writer();
     const refused = await propose("UPDATE orders SET status = 'x'; DELETE FROM orders", two);
     expect(refused.exit).toBe(EXIT.refused);

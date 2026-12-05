@@ -6,7 +6,7 @@ This plan turns the design in [Normal Form: a universal agent language for SQL d
 |---|---|---|
 | 0 · Core and PostgreSQL | The shared runtime, the `nf` command and a PostgreSQL adapter at conformance level 3 | Done. Its gate is `npm run test:pg`: the oracle's revenue numbers come back from a real server, the listed hidden writes are refused, and a change is applied only with an approved token |
 | 1 · Conformance kit, custom connectors and a baseline measurement | The suite and schemas a second adapter proves itself with, the card fields for risky routines and settings, a way to load a connector from outside the repository, and a baseline benchmark | The suite runs against any adapter given only a connection, the fake adapter, PostgreSQL and an example connector installed as a package pass it at the level their cards state, the bridge refuses a listed routine in `observe`, the suite tests the ledger decision, and the baseline benchmark's results file is committed |
-| 2 · Db2 for i and JDBC | A fork of Mapepire that accepts any JDBC driver, one `mapepire` adapter over it used first for Db2 for i, and one envelope schema shared with `ibmi run` | The suite passes on a real IBM i and on PostgreSQL through its JDBC driver, and the revenue script gives the same result on Db2 for i, on PostgreSQL through the `mapepire` adapter and on PostgreSQL through the native adapter, with schema-valid envelopes whose evidence has the same refs and kinds |
+| 2 · Db2 for i and JDBC | A fork of Mapepire that accepts any JDBC driver, one `mapepire` adapter over it used first for Db2 for i, the rule for which engines get native Node adapters instead, and one envelope schema shared with `ibmi run` | The suite passes on a real IBM i and on PostgreSQL through its JDBC driver, and the revenue script gives the same result on Db2 for i, on PostgreSQL through the `mapepire` adapter and on PostgreSQL through the native adapter, with schema-valid envelopes whose evidence has the same refs and kinds |
 | 3 · Workspace and catalog content | `local`, catalog search, samples and profiles, field notes that a person accepts, restricted columns, then the design's full benchmark | One test per part passes (listed under phase 3), and the full benchmark's results file is committed with the decision it leads to |
 | 4 · Surfaces | An MCP server, the import of MCP Toolbox's `tools.yaml`, named tools, the remaining CLI commands and trace tags | An unchanged fixture `tools.yaml` loads and runs, and an MCP client with only the server's three tools gets the oracle's revenue figures |
 | 5 · Standard | The spec draft, the public benchmark, the proposal upstream | Two outside reviews are answered in the spec, a rerun of the published benchmark by someone outside the project is recorded, and so is the name check |
@@ -59,6 +59,17 @@ Phase 1 makes the checks of phase 0 into a kit that a second adapter can use to 
 
 This phase also decides whether hosts keep a ledger of applied tokens, so that a second run cannot apply the same `INSERT` again, and the suite tests the behaviour it chooses.
 
+### Changes to the adapter contract
+
+Phase 1 starts with four changes to `spec/adapter.d.ts` that [design/adapter-protocol.md](design/adapter-protocol.md) recommends. Each one is small now and would need a migration once other adapters exist:
+
+- **A contract version.** The dialect card names the version of the adapter contract it implements, separately from the engine's `version`, and the runtime refuses an adapter whose contract version it does not support.
+- **A unit for error positions.** `AdapterError.position` counts Unicode code points, and each adapter converts whatever unit its engine reports. On PostgreSQL this also means converting to JavaScript string offsets wherever the runtime uses a position.
+- **Cancel by call.** `ExecuteOptions` carries a `callId`, which is the evidence ref the runtime gives the call, and `cancel(callId?)` stops that one statement. With no argument it stops everything in flight, as it does today. The PostgreSQL adapter maps each call id to its backend.
+- **Namespaced engine-specific calls.** A call that only one engine offers, such as `ibmi/visualExplain`, lives under that engine's namespace, is offered through the card, and is never required. For now this is a rule in the contract's comments, because no adapter offers such a call yet.
+
+The note's other two proposals wait for a wire protocol, which no planned adapter needs yet: reshaping `transaction(fn)` into `begin`, `execute`, `commit` and `rollback`, and carrying `fragments` as templates in the card.
+
 ### Custom connectors
 
 A person who has a database that Normal Form does not support should be able to add it without changing this repository. Scripts never change, because they see only `sql`, `catalog` and the envelope, so a connector only has to answer the adapter calls. A database with a JDBC driver needs no code once phase 2 lands, because its source names the driver jar, the JDBC URL and an engine profile. Every other database gets a small module, which matters most for engines reached only over HTTP and for users who want no JVM.
@@ -78,6 +89,7 @@ The design asks for BIRD Mini-Dev in three dialects. The baseline uses only its 
 **Gate:**
 
 - The suite runs against any adapter given only a connection.
+- The four changes to the adapter contract are in `spec/adapter.d.ts`, the runtime refuses an adapter with an unsupported contract version, and a suite case cancels one statement by its call id while another statement keeps running.
 - The fake adapter of the unit tests and the PostgreSQL adapter each pass it at the level their cards state, which is level 3 for PostgreSQL.
 - A minimal example connector, installed as a package from outside the repository and loaded through `type: module`, passes it at the level its card states.
 - A suite case shows the bridge refusing a routine from the PostgreSQL card's list in `observe`.
@@ -86,9 +98,27 @@ The design asks for BIRD Mini-Dev in three dialects. The baseline uses only its 
 
 ## Phase 2: Db2 for i and JDBC through a Mapepire fork
 
-Phase 2 adds Db2 for i, and with it a way to reach any database that has a JDBC driver. Mapepire already wraps JDBC behind a JSON protocol and has a Node client, `mapepire-js`, and only four files of its server depend on jt400. A design discussion on 5 December 2026 therefore chose to generalize Mapepire rather than build a separate JDBC sidecar with its own JSON-RPC protocol. Adding a database then means putting the vendor's JDBC jar on the classpath, giving a JDBC URL, and writing an engine profile. Engines with a good Node driver, such as PostgreSQL, keep their native adapters, because a JVM would only add a hop.
+Phase 2 adds Db2 for i, and with it a way to reach any database that has a JDBC driver. Mapepire already wraps JDBC behind a JSON protocol and has a Node client, `mapepire-js`, and only four files of its server depend on jt400. A design discussion on 5 December 2026 therefore chose to generalize Mapepire rather than build a separate JDBC sidecar with its own JSON-RPC protocol. Adding a database then means putting the vendor's JDBC jar on the classpath, giving a JDBC URL, and writing an engine profile.
 
-**The fork.** `mapepire-server` is copied into a private repository of its own under `normalform-dev`, and the work builds on it for now. The fork makes these changes, all of them additive:
+**Which engines get a native adapter.** Adam decided on 5 December 2026 that popular databases get native Node adapters and that the Mapepire fork is the JDBC option for every other engine. An engine qualifies for a native adapter when it has a maintained Node driver, preferably pure JavaScript rather than a native addon, and that driver supports bound parameters, cancel on the server, exact decimals and large integers, and enough metadata to describe a statement and read the catalog. Every other engine goes through the one `mapepire` adapter with an engine profile, and that always includes Db2 for i. Native adapters are built one at a time once phase 1's conformance kit exists, and the kit is what keeps them consistent with each other. Each driver's details are checked before its adapter starts, because the list below was drafted from memory and may be out of date. The list is a starting point for Adam to confirm:
+
+| Route | Engines | Candidate driver |
+|---|---|---|
+| Native, core | PostgreSQL (done), and over the same protocol CockroachDB, Neon, Supabase, AlloyDB and YugabyteDB, each still to be tested | `pg` |
+| Native, core | MySQL and MariaDB | `mysql2` |
+| Native, core | SQL Server and Azure SQL | `mssql` or `tedious` |
+| Native, core | SQLite, which has no cancel on a server | `better-sqlite3` or `node:sqlite` |
+| Native, core | Oracle | `node-oracledb` in thin mode |
+| Native, analytics | Snowflake | `snowflake-sdk` |
+| Native, analytics | BigQuery, whose dry runs give byte estimates | `@google-cloud/bigquery` |
+| Native, analytics | DuckDB | `@duckdb/node-api` |
+| Native, analytics | ClickHouse | `@clickhouse/client` |
+| Native, analytics | Databricks SQL | `@databricks/sql` |
+| JDBC through the fork | Db2 for i | jt400 |
+| JDBC through the fork | Db2 LUW and Db2 for z/OS, because the Node package `ibm_db` needs IBM's CLI driver installed | IBM's JDBC driver |
+| JDBC through the fork | Teradata, SAP HANA, Informix, Sybase ASE, Vertica, Trino and Presto, Exasol, and other engines | Each vendor's JDBC driver |
+
+**The fork.** `mapepire-server` is copied into the private repository `normalform-dev/mapepire-jdbc`, and the work happens on its `jdbc-generic` branch. On 5 December 2026 the fork's smoke tests passed against PostgreSQL through pgjdbc and against a real IBM i through jt400, both run from macOS. Running the server on the IBM i itself and its daemon mode are not tested yet, and `mapepire-js` still needs a transport that runs the server as a child process. The repository's `NOTES.md` has the details. The fork makes these changes, all of them additive:
 
 - It accepts a JDBC URL and a driver class instead of building `jdbc:as400:` and registering jt400. The IBM i messages (`cl`, `dove`, `getdbjob`) stay, and they answer only on IBM i.
 - It sends DECIMAL, NUMERIC and out-of-range BIGINT values as strings. Today they leave as JSON numbers, and `mapepire-js` parses them with `JSON.parse`, so `10.10` arrives as the float `10.1`. Db2 for i needs this fix even without the other engines.
@@ -110,7 +140,7 @@ The doc's gate of the same envelope on two engines needs a precise meaning, beca
 **Gate:**
 
 - The conformance suite passes on a real IBM i at the level the Db2 for i card states.
-- The conformance suite passes on PostgreSQL through its JDBC driver and the `mapepire` adapter, in the compose container, at the level its engine profile states.
+- The conformance suite passes on PostgreSQL through its JDBC driver and the `mapepire` adapter, in the compose container, at the level its engine profile states. PostgreSQL through pgjdbc is a test bed in CI that compares the JDBC path with the native adapter. It is not a supported way to reach PostgreSQL.
 - The revenue script, run on the seeded shop data, gives the same result on Db2 for i, on PostgreSQL through the `mapepire` adapter and on PostgreSQL through the native adapter, and every envelope is valid against the shared schema with the same evidence refs and kinds.
 - The PostgreSQL parts run in CI, and the Db2 for i parts run where an IBM i can be reached.
 

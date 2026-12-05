@@ -212,7 +212,9 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   const writerInflight = new Set<number>();
 
   // The element type of every array type, by the array type's OID. It is read from pg_type at sign-on,
-  // so an array of a type created later in the session arrives as PostgreSQL's array text.
+  // so an array of a type created later in the session arrives as PostgreSQL's array text. The array parser
+  // splits elements at commas only, so an array whose element type has another delimiter (box uses ;) is left
+  // out and also arrives as PostgreSQL's array text, rather than as wrongly split pieces.
   const elementOf = new Map<number, number>();
   const parserOf = (oid: number, format?: string) => (RAW.has(oid) || elementOf.has(oid) ? (v: string) => v : defaultParser(oid, format));
   const TYPES = { getTypeParser: parserOf };
@@ -305,7 +307,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
                   AND (has_table_privilege(c.oid, 'INSERT') OR has_table_privilege(c.oid, 'UPDATE')
                        OR has_table_privilege(c.oid, 'DELETE') OR has_table_privilege(c.oid, 'TRUNCATE'))) AS write_table
       FROM pg_roles r WHERE r.rolname = current_user`)).rows as Record<string, unknown>[] as [Record<string, unknown>];
-    for (const r of (await reader.query("SELECT typarray, oid FROM pg_type WHERE typarray <> 0")).rows) elementOf.set(Number(r.typarray), Number(r.oid));
+    for (const r of (await reader.query("SELECT typarray, oid FROM pg_type WHERE typarray <> 0 AND typdelim = ','")).rows) elementOf.set(Number(r.typarray), Number(r.oid));
   } catch (e) {
     await reader.end().catch(() => {});
     await writer?.end().catch(() => {});
@@ -347,6 +349,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       "A date or timestamp that PostgreSQL writes as infinity, -infinity or with BC arrives as PostgreSQL's own text, such as \"0044-03-15 BC\".",
       "real and double precision NaN, Infinity and -Infinity arrive as the strings \"NaN\", \"Infinity\" and \"-Infinity\".",
       "An array arrives as a JSON array (nested for more dimensions) whose elements follow the rules above; its column type is unknown.",
+      "An array of box, or of any type whose array delimiter is not a comma, arrives as PostgreSQL's array text, such as \"{(1,1),(0,0);(3,3),(2,2)}\"; its column type is unknown.",
     ],
   };
 

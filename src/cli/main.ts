@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { connectPostgres } from "../adapters/postgres/index.js";
-import { DbError, EXIT, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
+import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
 import { type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
@@ -23,7 +23,7 @@ Usage:
                                      checks the scripts in --scripts (default ./scripts)
 
 Options of run:
-  --config <file>        nf.yaml (default: ./nf.yaml, or $NF_CONFIG)
+  --config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)
   --source <a,b>         Sources to configure; the first is the default (default: the first in the config)
   --args <json|@file>    Arguments, checked against meta.args
   --mode <mode>          observe (default), propose or apply
@@ -32,15 +32,20 @@ Options of run:
                          artifactBytes. Seconds may be fractional; the others are whole numbers
   --resume <run id>      Answer unchanged calls from an earlier run's journal
   --replay <run id>      Send nothing: answer every call from an earlier run's journal
-  --runs-dir <dir>       Where run folders are kept (default: ~/.nf/runs, or runsDir in the config)
+  --runs-dir <dir>       Where run folders are kept (default: $NF_RUNS_DIR, then runsDir in the config, then ~/.nf/runs)
   --no-journal           Keep no run folder
   --quiet                No progress on stderr
-  --compact              Print the envelope on one line
+  --compact              Print the JSON document on one line, whatever the command and even on failure
 
 Exit codes: 0 returned, 1 script failed, 2 usage, 3 query failed, 4 refused, 5 sign-on, 6 budget spent, 7 approval.`;
 
-const out = (doc: unknown, compact = false) => process.stdout.write(JSON.stringify(doc, null, compact ? 0 : 2) + "\n");
+// --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
+const COMPACT = process.argv.slice(2).includes("--compact");
+const out = (doc: unknown) => process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
 const err = (line: string) => process.stderr.write(line + "\n");
+
+const COMMANDS = ["run", "check", "catalog", "types"];
+const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${COMMANDS.join(", ")}`);
 
 function readScript(file: string | undefined): { text: string; path: string } {
   if (!file) throw new UsageError("give a script file, or - for stdin");
@@ -110,6 +115,8 @@ async function main(argv: string[]): Promise<number> {
     out({ version: VERSION });
     return EXIT.ok;
   }
+  // The command comes first. Anything else, an option included, is refused here, before a config is looked for.
+  if (!COMMANDS.includes(cmd)) throw unknownCommand(cmd);
   // parseArgs throws a plain error for an unknown option or a missing value; that is a usage error, not a script failure.
   let parsed;
   try {
@@ -170,7 +177,7 @@ async function main(argv: string[]): Promise<number> {
       ...(values.replay ? { replay: values.replay } : {}),
       progress: values.quiet ? () => {} : err,
     });
-    out(outcome.envelope, values.compact);
+    out(outcome.envelope);
     return outcome.exit;
   }
 
@@ -181,8 +188,8 @@ async function main(argv: string[]): Promise<number> {
     try {
       if (cmd === "catalog") {
         const table = positionals[0];
-        if (table) out({ source: adapter.name, columns: await adapter.catalog.columns(table), keys: await adapter.catalog.keys(table) }, values.compact);
-        else out({ source: adapter.name, card: adapter.card, identity: adapter.identity, schemas: await adapter.catalog.schemas(), tables: await adapter.catalog.tables(values.schema) }, values.compact);
+        if (table) out({ source: adapter.name, columns: await adapter.catalog.columns(table), keys: await adapter.catalog.keys(table) });
+        else out({ source: adapter.name, card: adapter.card, identity: adapter.identity, schemas: await adapter.catalog.schemas(), tables: await adapter.catalog.tables(values.schema) });
         return EXIT.ok;
       }
       const dir = resolve(values.out ?? join(".nf", "types"));
@@ -201,7 +208,7 @@ async function main(argv: string[]): Promise<number> {
       await adapter.close();
     }
   }
-  throw new UsageError(`unknown command ${cmd}. Commands: run, check, catalog, types`);
+  throw unknownCommand(cmd);
 }
 
 main(process.argv.slice(2)).then(
@@ -211,7 +218,7 @@ main(process.argv.slice(2)).then(
     // ENOENT, is a fault in nf and is reported as INTERNAL, so that every code a caller sees is in the reference.
     let code = "INTERNAL";
     let exit: number = EXIT.script;
-    if (e instanceof UsageError) [code, exit] = [e.code, EXIT.usage];
+    if (e instanceof UsageError) [code, exit] = [e.code, exitOf(e.code)];
     else if (e instanceof SignOnError) [code, exit] = [e.code, EXIT.signOn];
     else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
     out({ ok: false, error: { code, message: (e as Error).message } });

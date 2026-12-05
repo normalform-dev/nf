@@ -57,15 +57,15 @@ describe("script code the host reads runs under the CPU limit", () => {
 
   it("a getter on meta", async () => {
     const { exit, envelope, ms } = await timed(`export const meta = { name: "t", description: "d", get x() { ${HANG} } };\nexport default async () => 1;`);
-    expect(exit).toBe(EXIT.usage);
-    expect(envelope.error?.code).toBe("BAD_META");
+    expect(exit).toBe(EXIT.script);
+    expect(envelope.error?.code).toBe("SCRIPT_CPU_LIMIT");
     expect(ms).toBeLessThan(LIMIT);
   }, 15_000);
 
   it("a message getter on an error thrown while the module loads", async () => {
     const { exit, envelope, ms } = await timed(`throw { get message() { ${HANG} } };\nexport default async () => 1;`);
-    expect(exit).toBe(EXIT.usage);
-    expect(envelope.error?.message).toMatch(/interrupted/);
+    expect(exit).toBe(EXIT.script);
+    expect(envelope.error?.code).toBe("SCRIPT_CPU_LIMIT");
     expect(ms).toBeLessThan(LIMIT);
   }, 15_000);
 
