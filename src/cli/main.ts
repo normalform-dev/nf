@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 // nf: the Normal Form command line. stdout carries one JSON document and nothing else; progress goes to stderr.
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
 import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
 import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "../runtime/errors.js";
 import type { Limits } from "../runtime/meta.js";
-import { ensureNfDir } from "../runtime/nf-dir.js";
+import { ensureNfDir, ensureNfDirHolding } from "../runtime/nf-dir.js";
 import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
 import { loadToolbox } from "../toolbox/load.js";
 import { toolsetTools } from "../toolbox/tools.js";
@@ -49,7 +49,8 @@ Usage:
                                      and run, and one tool per named tool and saved script. Takes --config,
                                      --tools-file, --toolset, --budget, --runs-dir, --no-journal, --sql-commenter and
                                      --quiet; tokens come from NF_AUTH_<SERVICE>, not --auth. --mode is the highest mode
-                                     the run tool allows (default observe); apply stays on the CLI
+                                     the run tool allows (default observe); apply stays on the CLI. Without --config
+                                     or NF_CONFIG it reads nf.yaml only in the folder it starts in, not its parents
 
 Options of run:
   --config <file>        nf.yaml (default: $NF_CONFIG; without it the nearest nf.yaml or nf.yml from here up to the
@@ -244,7 +245,8 @@ async function main(argv: string[]): Promise<number> {
     if (unused.length) throw new UsageError(`nf mcp takes no --${unused[0]}. It takes --${[...MCP_OPTIONS].join(", --")}`);
   }
 
-  const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [] });
+  // nf mcp reads nf.yaml from the folder it starts in and no further, because the MCP client chooses that folder.
+  const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [], walk: cmd !== "mcp" });
   const names =values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
 
   if (cmd === "sources") {
@@ -282,6 +284,8 @@ async function main(argv: string[]): Promise<number> {
     if (runsDir) {
       try {
         mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+        // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
+        ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
       } catch (e) {
         throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
       }
@@ -322,6 +326,8 @@ async function main(argv: string[]): Promise<number> {
     if (runsDir) {
       try {
         mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+        // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
+        ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
       } catch (e) {
         throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
       }
@@ -435,16 +441,7 @@ async function main(argv: string[]): Promise<number> {
       const tables = await tablesDts(adapter, values.schema);
       try {
         mkdirSync(dir, { recursive: true });
-        // Only the .nf beside nf.yaml gets a .gitignore, never a folder that --out chose elsewhere. The two are
-        // compared by real path, because --out may name that .nf through a symbolic link. A missing nfDir means
-        // that dir is not inside it.
-        let inside: string;
-        try {
-          inside = relative(realpathSync(nfDir), realpathSync(dir));
-        } catch {
-          inside = "..";
-        }
-        if (inside !== ".." && !inside.startsWith(".." + sep) && !isAbsolute(inside)) ensureNfDir(nfDir);
+        ensureNfDirHolding(nfDir, dir);
         writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));
         writeFileSync(join(dir, "tables.d.ts"), tables);
         writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, scripts) || "."), null, 2) + "\n");
