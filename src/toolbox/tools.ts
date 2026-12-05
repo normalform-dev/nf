@@ -277,9 +277,10 @@ export async function bindTools(
         read.add(t);
     for (const g of columns) {
       let found = false;
-      for (const t of read)
-        if ((found = (await columnsOf(tool.source, t, catalog)).has(g.stored)))
-          break;
+      for (const t of read) {
+        found = (await columnsOf(tool.source, t, catalog)).has(g.stored);
+        if (found) break;
+      }
       if (!found)
         badArgs(
           tool.name,

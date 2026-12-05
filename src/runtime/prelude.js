@@ -2,6 +2,7 @@
 // __host(op, json), which returns a promise of a JSON string, and __hostSync(op, arg).
 // Both are removed from the global object before the script runs.
 (() => {
+  // biome-ignore lint/suspicious/noRedundantUseStrict: the sandbox evaluates the prelude as a global script, not as a module, so the directive is not redundant
   "use strict";
   const host = globalThis.__host;
   const hostSync = globalThis.__hostSync;
@@ -111,6 +112,7 @@
         send({ ...call, kind: "describe" }, options).then((r) => r.columns),
       explain: () =>
         send({ ...call, kind: "explain" }, options).then((r) => r.explain),
+      // biome-ignore lint/suspicious/noThenProperty: a query is thenable by design, so that a script awaits sql`...` for its rows
       then(ok, fail) {
         sent ??= send(call, options).then(toRows);
         return sent.then(ok, fail);
@@ -121,7 +123,7 @@
   const frag = (f, ...args) => Object.freeze({ __frag: { f, args } });
   const toParts = (expr, what) => {
     if (isQuery(expr)) return expr.__parts;
-    if (expr && expr.__frag) return [expr.__frag];
+    if (expr?.__frag) return [expr.__frag];
     throw new TypeError(
       `${what}: pass sql\`...\` or sql.id(...), not ${typeof expr}`,
     );
@@ -133,7 +135,7 @@
         throw new TypeError("sql is a tagged template: write sql`SELECT ...`");
       const parts = [strings[0]];
       values.forEach((v, i) => {
-        if (v && v.__frag) parts.push(v.__frag);
+        if (v?.__frag) parts.push(v.__frag);
         else if (isQuery(v)) {
           if (v.__source !== source)
             throw new TypeError(
@@ -265,6 +267,7 @@
     let sent;
     return Object.freeze({
       opts: (o) => toolCall(t, values, { ...options, ...o }),
+      // biome-ignore lint/suspicious/noThenProperty: a tool call is thenable by design, so that a script awaits tools.<name>(...) for its rows
       then(ok, fail) {
         sent ??= send(
           {

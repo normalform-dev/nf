@@ -288,7 +288,7 @@ async function main(argv: string[]): Promise<number> {
   // --help anywhere after the command prints its help, even when the rest of the line would not parse.
   const wantsHelp = rest.some((a) => a === "--help" || a === helpShort);
   // parseArgs throws a plain error for an unknown option or a missing value; that is a usage error, not a script failure.
-  let parsed;
+  let parsed: { values: Record<string, unknown>; positionals: string[] };
   try {
     parsed = parseArgs({
       args: shortForms(rest),

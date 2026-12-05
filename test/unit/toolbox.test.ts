@@ -537,15 +537,15 @@ statement: SELECT {{.c}} AS v FROM {{.tbl}}
     const names = ["orders", ...Array.from({ length: 40 }, (_, i) => `t${i}`)];
     db.catalog = {
       ...db.catalog,
-      tables: async () => (
-        reads.push("tables"),
-        names.map((name) => ({
+      tables: async () => {
+        reads.push("tables");
+        return names.map((name) => ({
           schema: "public",
           name,
           kind: "table" as const,
           rows: 1,
-        }))
-      ),
+        }));
+      },
       columns: async (table: string) => {
         reads.push(`columns ${table}`);
         const name = table.split(".").pop()!;

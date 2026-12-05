@@ -656,8 +656,10 @@ export async function openDuckdb(
                 raw[r]![c],
                 columns[c]!,
                 types[c]!.typeId,
-                () =>
-                  (json ??= chunk.convertRows(JsonDuckDBValueConverter))[r]![c],
+                () => {
+                  json ??= chunk.convertRows(JsonDuckDBValueConverter);
+                  return json[r]![c];
+                },
               );
             rows.push(row);
           }

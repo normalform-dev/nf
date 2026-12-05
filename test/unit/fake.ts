@@ -215,10 +215,14 @@ export function fakeAdapter(
     Object.assign(fake, { writerUser: "writer" });
     // Savepoints are recorded and answered with nothing: the fake keeps no data to roll back.
     const tx = {
-      execute: async (text: string) =>
-        /^(SAVEPOINT|ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT)\b/.test(text)
-          ? (sent.push(text), { rows: [], columns: [], truncated: false })
-          : answer(text, 1_000_000),
+      execute: async (text: string) => {
+        if (
+          !/^(SAVEPOINT|ROLLBACK TO SAVEPOINT|RELEASE SAVEPOINT)\b/.test(text)
+        )
+          return answer(text, 1_000_000);
+        sent.push(text);
+        return { rows: [], columns: [], truncated: false };
+      },
     };
     fake.transaction = async (fn) => fn(tx);
   }
@@ -357,10 +361,10 @@ function shopAdapter(
       const timer = setTimeout(ok, ms);
       signal.addEventListener(
         "abort",
-        () => (
-          clearTimeout(timer),
-          no(new DbError({ code: "TIMEOUT", message: "fake: cancelled" }))
-        ),
+        () => {
+          clearTimeout(timer);
+          no(new DbError({ code: "TIMEOUT", message: "fake: cancelled" }));
+        },
         { once: true },
       );
     });

@@ -102,7 +102,10 @@ export function checkMeta(meta: unknown): Meta {
 const compiled = new WeakMap<object, ValidateFunction>();
 function validator(schema: object): ValidateFunction {
   let v = compiled.get(schema);
-  if (!v) compiled.set(schema, (v = ajv.compile(schema)));
+  if (!v) {
+    v = ajv.compile(schema);
+    compiled.set(schema, v);
+  }
   return v;
 }
 

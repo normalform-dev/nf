@@ -132,8 +132,14 @@ function countReads(a: Fake) {
   const reads = { tables: 0, columns: [] as string[] };
   const { tables, columns } = a.catalog;
   Object.assign(a.catalog, {
-    tables: (schema?: string) => (reads.tables++, tables(schema)),
-    columns: (t: string) => (reads.columns.push(t), columns(t)),
+    tables: (schema?: string) => {
+      reads.tables++;
+      return tables(schema);
+    },
+    columns: (t: string) => {
+      reads.columns.push(t);
+      return columns(t);
+    },
   });
   return reads;
 }

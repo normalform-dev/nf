@@ -15,13 +15,12 @@ const FETCH_TIMEOUT_MS = 5000;
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
 const keySet = (url: string) => {
   let ks = keySets.get(url);
-  if (!ks)
-    keySets.set(
-      url,
-      (ks = createRemoteJWKSet(new URL(url), {
-        timeoutDuration: FETCH_TIMEOUT_MS,
-      })),
-    );
+  if (!ks) {
+    ks = createRemoteJWKSet(new URL(url), {
+      timeoutDuration: FETCH_TIMEOUT_MS,
+    });
+    keySets.set(url, ks);
+  }
   return ks;
 };
 

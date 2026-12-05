@@ -1119,13 +1119,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     const catalogs = new Map<string, CachedCatalog>();
     const catalogFor = (source: string): CachedCatalog => {
       let c = catalogs.get(source);
-      if (!c)
-        catalogs.set(
-          source,
-          (c = cachedCatalog(
-            catalogReader(adapters.get(source)!, source, false),
-          )),
-        );
+      if (!c) {
+        c = cachedCatalog(catalogReader(adapters.get(source)!, source, false));
+        catalogs.set(source, c);
+      }
       return c;
     };
     /**
@@ -1215,8 +1212,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
      */
     const originOf = (rows: unknown[], hint: unknown) => {
       const digest = sha(rows);
-      const same = (r: { rows: unknown[]; digest?: string }) =>
-        r.rows.length === rows.length && (r.digest ??= sha(r.rows)) === digest;
+      const same = (r: { rows: unknown[]; digest?: string }) => {
+        if (r.rows.length !== rows.length) return false;
+        r.digest ??= sha(r.rows);
+        return r.digest === digest;
+      };
       const named = typeof hint === "string" ? returned.get(hint) : undefined;
       if (named && same(named)) return { ref: hint as string, ...named };
       if (!rows.length) return undefined;

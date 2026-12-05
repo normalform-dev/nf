@@ -606,8 +606,11 @@ function readLines(
   stream.on("data", (chunk: Buffer) => {
     const text = decoder.write(chunk);
     let start = 0;
-    let nl: number;
-    while ((nl = text.indexOf("\n", start)) >= 0) {
+    for (
+      let nl = text.indexOf("\n", start);
+      nl >= 0;
+      nl = text.indexOf("\n", start)
+    ) {
       parts.push(text.slice(start, nl));
       const line = parts.join("").trim();
       parts.length = 0;

@@ -15,7 +15,7 @@ import {
   type PostgresConfig,
 } from "../../src/adapters/postgres/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
-import { DbError, EXIT } from "../../src/runtime/errors.js";
+import { type DbError, EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;

@@ -198,9 +198,12 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
   let interrupted = false;
   /** Whether any slice was cut short. A cut can leave objects QuickJS cannot free, so dispose() skips the frees. */
   let everInterrupted = false;
-  runtime.setInterruptHandler(
-    () => Date.now() > sliceDeadline && (interrupted = everInterrupted = true),
-  );
+  runtime.setInterruptHandler(() => {
+    if (Date.now() <= sliceDeadline) return false;
+    interrupted = true;
+    everInterrupted = true;
+    return true;
+  });
   const vm: QuickJSContext = runtime.newContext();
   const pending = new Set<QuickJSDeferredPromise>();
   const owned: QuickJSHandle[] = [];

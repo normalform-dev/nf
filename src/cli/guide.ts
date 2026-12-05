@@ -556,7 +556,12 @@ function allText(compose: Compose, mcp: boolean | undefined): string {
   const fits = (b: boolean) =>
     Buffer.byteLength(textOf(taken, b)) <= GUIDE_ALL_BYTES;
   // Whether the text fits as it is, or once the saved scripts are listed by name, which then stays so.
-  const take = () => fits(brief) || (!brief && fits(true) && (brief = true));
+  const take = () => {
+    if (fits(brief)) return true;
+    if (brief || !fits(true)) return false;
+    brief = true;
+    return true;
+  };
   for (const topic of topics) {
     const [t, , shorter] = topic;
     taken.add(t);

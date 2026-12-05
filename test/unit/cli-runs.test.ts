@@ -77,9 +77,8 @@ describe("nf runs", () => {
       "\n\n  export const meta = {};\n",
     );
     writeFileSync(join(runsDir, "ledger.jsonl"), "");
-    [...ids, "run_00000000aaaa"].forEach((id, i) =>
-      utimesSync(join(runsDir, id, "script.ts"), at(i), at(i)),
-    );
+    for (const [i, id] of [...ids, "run_00000000aaaa"].entries())
+      utimesSync(join(runsDir, id, "script.ts"), at(i), at(i));
 
     const runs = listRuns(runsDir);
     expect(runs.map((r) => r.id)).toEqual([

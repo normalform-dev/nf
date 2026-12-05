@@ -179,9 +179,9 @@ function check(actual: unknown, expected: unknown, path: string): void {
     expect((actual as unknown[]).length, `${path}.length`).toBe(
       expected.length,
     );
-    return expected.forEach((e, i) =>
-      check((actual as unknown[])[i], e, `${path}.${i}`),
-    );
+    for (const [i, e] of expected.entries())
+      check((actual as unknown[])[i], e, `${path}.${i}`);
+    return;
   }
   if (expected && typeof expected === "object") {
     const e = expected as Record<string, unknown>;
@@ -204,9 +204,9 @@ function check(actual: unknown, expected: unknown, path: string): void {
     expect(Object.keys(actual as object).sort(), `${path}: its keys`).toEqual(
       Object.keys(e).sort(),
     );
-    return Object.entries(e).forEach(([k, v]) =>
-      check((actual as Record<string, unknown>)[k], v, `${path}.${k}`),
-    );
+    for (const [k, v] of Object.entries(e))
+      check((actual as Record<string, unknown>)[k], v, `${path}.${k}`);
+    return;
   }
   expect(actual, path).toEqual(expected);
 }

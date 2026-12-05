@@ -170,7 +170,7 @@ describe("Mapepire client protocol", () => {
     const n = 50_000_000;
     const t0 = Date.now();
     const r = await c.query(`big ${n}`);
-    expect((r.rows[0]?.[0] as string).length).toBe(n);
+    expect(r.rows[0]?.[0]).toHaveLength(n);
     expect(Date.now() - t0).toBeLessThan(5000);
   }, 30_000);
 

@@ -440,8 +440,7 @@ export function writeProblem(statement: string): string | null {
     i++;
   const first = tokens[i];
   if (
-    !first ||
-    first.kind !== "word" ||
+    first?.kind !== "word" ||
     first.quoted ||
     !READ_STARTS.has(first.text.toUpperCase())
   )

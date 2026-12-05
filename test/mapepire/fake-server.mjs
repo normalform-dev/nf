@@ -15,8 +15,7 @@ const decoder = new StringDecoder("utf8");
 let buffered = "";
 process.stdin.on("data", (chunk) => {
   buffered += decoder.write(chunk);
-  let nl;
-  while ((nl = buffered.indexOf("\n")) >= 0) {
+  for (let nl = buffered.indexOf("\n"); nl >= 0; nl = buffered.indexOf("\n")) {
     const line = buffered.slice(0, nl);
     buffered = buffered.slice(nl + 1);
     if (line.trim()) handle(JSON.parse(line));

@@ -29,7 +29,7 @@ const validate = new Ajv2020({ strict: false }).compile(
 );
 
 /** The design's cross-source script: neither query is awaited, so their rows go from each source to the workspace. */
-export const CROSS_SOURCE = `export const meta = { name: "cross-source", description: "revenue by region, joined in the workspace", sources: "many" };
+const CROSS_SOURCE = `export const meta = { name: "cross-source", description: "revenue by region, joined in the workspace", sources: "many" };
 export default async function (args) {
   const crm = source(args.customers), books = source(args.orders);
   const from = \`\${args.year}-01-01\`, to = \`\${args.year + 1}-01-01\`;

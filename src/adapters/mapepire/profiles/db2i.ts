@@ -381,8 +381,8 @@ export const db2i: EngineProfile = {
   refuse(text: string) {
     // jt400 rewrites a JDBC escape such as {call X} into a CALL before Db2 sees it, and the guard reads the
     // statement as written, so an escape is refused first.
-    const escape = jdbcEscape(text, false);
-    if (escape) return escape;
+    const escapeRefusal = jdbcEscape(text, false);
+    if (escapeRefusal) return escapeRefusal;
     // jt400 may also read ? = CALL F() without braces as a procedure call (not verified), and the guard's leading
     // keywords stop at the ? or at an opening parenthesis. No Db2 for i statement starts with anything but a word, after any opening
     // parentheses, so the profile refuses every other start and reads that first word itself.

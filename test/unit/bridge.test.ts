@@ -460,7 +460,10 @@ describe("change tokens", () => {
     const a = writer();
     const asked: string[] = [];
     const keys = a.catalog.keys;
-    a.catalog.keys = (t) => (asked.push(t), keys(t));
+    a.catalog.keys = (t) => {
+      asked.push(t);
+      return keys(t);
+    };
     await propose("UPDATE ORDERS SET status = 'x'", a);
     expect(asked).toEqual(["orders"]);
   });

@@ -559,7 +559,10 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
           continue;
         const oid = Number(r.oid);
         let cols = tableColumns.get(oid);
-        if (!cols) tableColumns.set(oid, (cols = new Map()));
+        if (!cols) {
+          cols = new Map();
+          tableColumns.set(oid, cols);
+        }
         cols.set(Number(r.attnum), {
           schema: String(r.nspname),
           table: String(r.relname),

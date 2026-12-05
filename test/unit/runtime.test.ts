@@ -229,7 +229,10 @@ describe("a run", () => {
       script: `export const meta = { name: "a", description: "d", args: { type: "object", required: ["year"], properties: { year: { type: "integer" } } } }; export default async (a) => a.year;`,
       sources: {
         db: {
-          connect: async () => ((connected = true), fakeAdapter("db", [])),
+          connect: async () => {
+            connected = true;
+            return fakeAdapter("db", []);
+          },
         },
       },
       args: { year: "2025" },

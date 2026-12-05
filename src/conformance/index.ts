@@ -163,8 +163,11 @@ interface Case {
   behind: string;
   /** Why the case does not apply to this adapter, or undefined when it does. */
   skip?(ctx: Ctx): string | undefined;
-  /** Throws a CaseFailure, or any error, when the adapter fails it. Returns a remark on a pass, or nothing. */
-  run(ctx: Ctx): Promise<string | void>;
+  /**
+   * Throws a CaseFailure, or any error, when the adapter fails it. Returns a remark on a pass, or nothing: a case
+   * with no remark has no return statement, so its promise resolves to undefined.
+   */
+  run(ctx: Ctx): Promise<string | undefined> | Promise<void>;
 }
 
 /** The validator of spec/card.schema.json, read the first time a card is checked. */
@@ -1319,7 +1322,7 @@ export async function runConformance(
       const started = performance.now();
       try {
         const remark = await within(
-          c.run(ctx),
+          c.run(ctx) as Promise<string | undefined>,
           CASE_TIMEOUT_MS,
           `the case ${c.id}`,
         );

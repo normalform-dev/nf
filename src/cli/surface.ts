@@ -53,7 +53,8 @@ export interface Surface {
 let cached: Surface | undefined;
 /** The generated surface. It is read on first use, so that commands which never need it do not depend on the file. */
 export function surface(): Surface {
-  return (cached ??= JSON.parse(
+  cached ??= JSON.parse(
     readFileSync(new URL("../generated/surface.json", import.meta.url), "utf8"),
-  ) as Surface);
+  ) as Surface;
+  return cached;
 }

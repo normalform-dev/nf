@@ -150,7 +150,10 @@ export class Workspace {
     const seen = new Set(keys);
     for (const row of rows)
       for (const k of Object.keys(row))
-        if (!seen.has(k)) seen.add(k), keys.push(k);
+        if (!seen.has(k)) {
+          seen.add(k);
+          keys.push(k);
+        }
     const lower = new Set<string>();
     for (const k of keys) {
       if (lower.has(k.toLowerCase()))
