@@ -1,6 +1,6 @@
 # Security
 
-This page explains what keeps a Normal Form run from changing a database, what it does not protect against, how to set up the two database identities, and how `nf` handles the tokens of MCP Toolbox auth services.
+This page explains what keeps a NormalForm run from changing a database, what it does not protect against, how to set up the two database identities, and how `nf` handles the tokens of MCP Toolbox auth services.
 
 ## What protects a run
 
@@ -23,7 +23,7 @@ This page explains what keeps a Normal Form run from changing a database, what i
 - **Repeating an `INSERT` outside the ledger.** An `INSERT` token is not bound to the data, so only the ledger of applied tokens keeps a second run from inserting the rows again. The ledger lives in one runs directory, so a run with `--no-journal`, a run that uses another runs directory, and a run on another machine do not see it. Two runs that apply the same token at the same moment could also both pass the check, because `nf` takes no lock on the file.
 - **Changes by others to rows that an `UPDATE` cannot read before the change.** `nf` reads the rows an `UPDATE` touches, as they were before the change, by the key values the `UPDATE` leaves them with. On a table with no primary key, or for an `UPDATE` that leaves at least one row with a key that no row held before the change, the token is therefore bound only to the rows as the change leaves them, so it cannot detect a change someone else makes to those rows between propose and apply. The envelope carries a warning in both cases, and the change has no before sample. An `UPDATE` that changes key values to keys that rows already held before the change has the same weakness without the warning, because `nf` then binds the token to the rows that held those keys instead.
 - **Side effects that the guard cannot see.** The guard reads only the text of the statement. It does not see a listed routine that a view, a function of your own or an extension's function calls, and it does not know the routines of extensions other than `dblink` and `tablefunc`, whose `crosstab` and `connectby` run SQL text that the guard does not read. It checks nothing in `propose` and `apply` mode, except a statement in the [workspace](#the-workspace), which it checks in every mode. The reading identity's privileges remain the floor, so do not grant it functions that reach outside the database.
-- **Data that persuades a model.** Text in a row can contain instructions. Normal Form limits what a persuaded model can do, not what it believes.
+- **Data that persuades a model.** Text in a row can contain instructions. NormalForm limits what a persuaded model can do, not what it believes.
 - **The run folders.** The journal holds the rows each statement returned. Keep the runs directory private, and use `--no-journal` where rows must not be stored.
 
 ## The workspace

@@ -1,6 +1,6 @@
-# Normal Form
+# NormalForm (`nf`)
 
-Normal Form lets an agent answer a question about a SQL database by writing one short TypeScript script instead of sending one statement per turn. The `nf` command runs the script in a sandbox, checks every database call it makes, and prints one JSON document, the evidence envelope, that holds the answer together with every statement that produced it.
+NormalForm lets an agent answer a question about a SQL database by writing one short TypeScript script instead of sending one statement per turn. The `nf` command runs the script in a sandbox, checks every database call it makes, and prints one JSON document, the evidence envelope, that holds the answer together with every statement that produced it.
 
 This repository is phase 0 of the [roadmap](docs/ROADMAP.md): the shared runtime and a PostgreSQL adapter. The design it implements is in [docs/design/guide.md](docs/design/guide.md).
 

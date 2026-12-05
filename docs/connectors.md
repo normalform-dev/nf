@@ -1,6 +1,6 @@
 # Write a connector
 
-A connector lets `nf` run scripts against a database that Normal Form does not ship an adapter for. By the end of this page you will have run the revenue script against a SQLite file through the example connector, and you will know how to write and load a connector for your own database.
+A connector lets `nf` run scripts against a database that NormalForm does not ship an adapter for. By the end of this page you will have run the revenue script against a SQLite file through the example connector, and you will know how to write and load a connector for your own database.
 
 A connector is a JavaScript module whose default export, `connect(options)`, returns an adapter: the object that runs statements and reads the catalog for one source. Scripts do not change, because they only see `sql`, `catalog` and the envelope. The package `@normalform/adapter-kit` gives you `defineAdapter()`, which turns one function that runs a statement into a full adapter. It reads at most the rows a call may return, keeps each statement's deadline, maps errors to the common codes, converts values to the forms scripts expect, and reads the catalog from `INFORMATION_SCHEMA` when you supply none.
 
