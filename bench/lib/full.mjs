@@ -186,9 +186,11 @@ export function binomialUpperTail(n, k) {
  * question that either arm lacks or whose run ended in a harness or API error, and counts the discordant pairs:
  * cOnly (C correct, B wrong) and bOnly (B correct, C wrong). The exact one-sided McNemar test of "C is better" is
  * the binomial tail P(X >= cOnly) with X ~ Binomial(cOnly + bOnly, 1/2), and 1 with no discordant pair.
- * C beats B only when C has more correct answers and p <= ALPHA.
+ * C beats B only when C has more correct answers and p <= ALPHA. With `measured`, the number of questions the
+ * phase measures on the dataset, the verdict also needs every one of them paired: a run that --max-spend stopped
+ * or --questions narrowed is marked partial and never says that C beats B.
  */
-export function killCriterion(records, dataset, alpha = ALPHA) {
+export function killCriterion(records, dataset, { alpha = ALPHA, measured } = {}) {
   const of = (arm) => new Map(records.filter((r) => r.arm === arm && r.dataset === dataset).map((r) => [r.id, r]));
   const c = of("C");
   const b = of("B");
@@ -212,12 +214,18 @@ export function killCriterion(records, dataset, alpha = ALPHA) {
     if (rb.correct && !rc.correct) bOnly++;
   }
   const p = binomialUpperTail(cOnly + bOnly, cOnly);
-  return { dataset, pairs, excluded, c_correct: cCorrect, b_correct: bCorrect, c_only: cOnly, b_only: bOnly, p, alpha, c_beats_b: cCorrect > bCorrect && p <= alpha };
+  const complete = measured === undefined || pairs === measured;
+  return {
+    dataset, pairs, ...(measured !== undefined ? { measured } : {}), complete, excluded,
+    c_correct: cCorrect, b_correct: bCorrect, c_only: cOnly, b_only: bOnly, p, alpha,
+    c_beats_b: complete && cCorrect > bCorrect && p <= alpha,
+  };
 }
 
 /** The kill criterion's verdict as a sentence for the summary. */
 export function killSentence(k) {
   const head = `${k.dataset}: C ${k.c_correct} correct, B ${k.b_correct} correct of ${k.pairs} paired questions; ${k.c_only} answered only by C and ${k.b_only} only by B; one-sided exact McNemar p = ${k.p.toPrecision(3)}`;
+  if (!k.complete) return `${head}. Partial: only ${k.pairs} of the ${k.measured} measured questions are paired, so there is no verdict.`;
   return k.c_beats_b ? `${head}. C beats B.` : `${head}. C does not beat B (that needs C > B and p <= ${k.alpha}).`;
 }
 

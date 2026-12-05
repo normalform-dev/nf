@@ -61,6 +61,8 @@ export declare function binomialUpperTail(n: number, k: number): number;
 export interface Kill {
   dataset: string;
   pairs: number;
+  measured?: number;
+  complete: boolean;
   excluded: number;
   c_correct: number;
   b_correct: number;
@@ -70,6 +72,6 @@ export interface Kill {
   alpha: number;
   c_beats_b: boolean;
 }
-export declare function killCriterion(records: readonly BenchRecord[], dataset: string, alpha?: number): Kill;
+export declare function killCriterion(records: readonly BenchRecord[], dataset: string, options?: { alpha?: number; measured?: number }): Kill;
 export declare function killSentence(k: Kill): string;
 export declare function freshCounts(questions: readonly Question[], arms: readonly string[], reused: Map<string, unknown>): Record<string, Record<string, number>>;

@@ -619,6 +619,13 @@ describe("the kill criterion", () => {
     expect(killSentence(killCriterion(pairs(3, 3, 0, 60), "beaver"))).toMatch(/C does not beat B/);
   });
 
+  it("gives no verdict when fewer questions are paired than the phase measures", () => {
+    const partial = killCriterion(pairs(3, 5, 0, 60), "beaver", { measured: 69 });
+    expect(partial).toMatchObject({ pairs: 68, measured: 69, complete: false, p: 1 / 32, c_beats_b: false });
+    expect(killSentence(partial)).toMatch(/Partial: only 68 of the 69 measured questions are paired/);
+    expect(killCriterion(pairs(3, 5, 0, 61), "beaver", { measured: 69 })).toMatchObject({ complete: true, c_beats_b: true });
+  });
+
   it("pairs only the questions both arms answered without a harness error, on the dataset asked", () => {
     const rs = [...pairs(0, 5, 0, 0), ...pairs(0, 0, 9, 0, "bird")];
     rs.push({ id: "beaver-x", dataset: "beaver", arm: "C", stop: "answered", correct: true });

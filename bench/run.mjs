@@ -414,8 +414,14 @@ async function notesPolicy() {
   }
   return out;
 }
-const policy = phase === "warmup" && estimate === undefined && !stoppedBySpend ? await notesPolicy() : null;
-if (phase === "warmup" && stoppedBySpend) say("the warm-up stopped early, so the policy step did not run: carry on with --resume and a higher --max-spend");
+// The policy runs once every warm-up question has its answer: not after a stop by --max-spend, and not while a run
+// that ended in a harness or API error waits for --resume to ask it again.
+const unfinished = records.filter((r) => RETRY_STOPS.has(r.stop)).length;
+const policy = phase === "warmup" && estimate === undefined && !stoppedBySpend && !unfinished ? await notesPolicy() : null;
+if (phase === "warmup" && estimate === undefined && !policy)
+  say(stoppedBySpend
+    ? "the warm-up stopped early, so the policy step did not run: carry on with --resume and a higher --max-spend"
+    : `${unfinished} warm-up runs ended in a harness or API error, so the policy step did not run: carry on with --resume`);
 
 /** In the measure phase: the accepted notes each database's runs were served, as the folder holds them now. */
 function notesServed() {
@@ -481,7 +487,13 @@ if (estimate !== undefined)
     }
   }
 
-const kill = phase === "measure" && estimate === undefined && arms.includes("B") && arms.includes("C") ? { beaver: killCriterion(records, "beaver"), bird: killCriterion(records, "bird") } : null;
+// The verdict needs every measured question of the dataset paired, so a run that --max-spend stopped or that
+// --questions or --limit narrowed is reported as partial.
+const measuredIn = (d) => split.measure.filter((q) => q.dataset === d).length;
+const kill =
+  phase === "measure" && estimate === undefined && arms.includes("B") && arms.includes("C")
+    ? Object.fromEntries(["beaver", "bird"].filter((d) => datasets.includes(d)).map((d) => [d, killCriterion(records, d, { measured: measuredIn(d) })]))
+    : null;
 
 const doc = {
   name,
@@ -529,9 +541,11 @@ if (policy) {
   console.log("\nField notes after the warm-up's policy step:");
   for (const [db, p] of Object.entries(policy)) console.log(`  ${db}: ${p.proposed} proposed, ${p.accepted} accepted`);
 }
-if (kill) {
+if (kill?.beaver) {
   console.log("\nThe kill criterion, on the measured BEAVER questions (it decides):");
   console.log(`  ${killSentence(kill.beaver)}`);
+}
+if (kill?.bird) {
   console.log("BIRD, reported beside it (it does not decide):");
   console.log(`  ${killSentence(kill.bird)}`);
 }
