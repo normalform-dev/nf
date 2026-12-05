@@ -223,7 +223,8 @@ function allowsSection(input: GuideInput): string {
   return out.join("\n");
 }
 
-function toolsSection(input: GuideInput): string {
+/** The named tools and saved scripts. Brief lists the saved scripts by name only, for a default that would not fit. */
+function toolsSection(input: GuideInput, brief = false): string {
   const out: string[] = [];
   if (input.tools.length) {
     out.push(
@@ -242,7 +243,10 @@ function toolsSection(input: GuideInput): string {
     }
     out.push("");
   }
-  if (input.scripts.length) {
+  if (input.scripts.length && brief) {
+    const where = input.mcp ? "Each is also a tool of this server, whose description gives its purpose and parameters." : "Run one with `nf run --script <name> --args '{...}'`; `nf scripts` lists each with its description and parameters.";
+    out.push("## Saved scripts", "", where, "", input.scripts.map((s) => `\`${s.name}\``).join(", "));
+  } else if (input.scripts.length) {
     out.push("## Saved scripts", "", input.mcp ? "Each is also a tool of this server." : "Run one with `nf run --script <name> --args '{...}'`.", "");
     for (const s of input.scripts) {
       const params = s.params.map((p) => `${p.name}${p.required ? "" : "?"}: ${p.type}`).join(", ");
@@ -312,7 +316,7 @@ function noConfigSection(): string {
   return [
     "## No nf.yaml",
     "",
-    "nf found no nf.yaml in this folder or above it, up to the repository's root, so this guide lists no sources. Put an nf.yaml like this at the top of the project, or pass `--config <file>`, then run `nf guide` again:",
+    "nf found no nf.yaml or nf.yml in this folder or a parent folder up to the repository root, so this guide lists no sources. Outside a repository, and under the home folder outside a repository of its own, nf reads only this folder. Put an nf.yaml like this at the top of the project, or name a file with `--config <file>` or `NF_CONFIG`, then run `nf guide` again:",
     "",
     "```yaml",
     MINIMAL_CONFIG,
@@ -320,8 +324,11 @@ function noConfigSection(): string {
   ].join("\n");
 }
 
-/** The default guide's sections, in order, with the globals' lines cut to width, or without either index. */
-type Compose = (o: { width: number; globals: boolean; errors: boolean }) => string;
+/**
+ * The default guide's sections, in order, with the globals' lines cut to width, or without either index. Brief
+ * lists the saved scripts by name only.
+ */
+type Compose = (o: { width: number; globals: boolean; errors: boolean; brief?: boolean }) => string;
 
 /** Sign on to the sources once, and return a function that composes the default guide from its sections. */
 async function composer(input: GuideInput): Promise<Compose> {
@@ -332,7 +339,7 @@ async function composer(input: GuideInput): Promise<Compose> {
       runSection(input.mcp),
       sourceText,
       input.configPath ? allowsSection(input) : "",
-      toolsSection(input),
+      toolsSection(input, o.brief),
       o.globals ? globalsSection(input.mcp, o.width) : "",
       o.errors ? errorsSection(input.mcp) : "",
       topicsSection(input.mcp),
@@ -346,14 +353,18 @@ async function composer(input: GuideInput): Promise<Compose> {
 const WIDTHS = [160, 140, 120, 100, 0];
 
 /**
- * The default guide: every section, in order. When it would pass GUIDE_BYTES, the globals' lines are cut shorter,
- * and at last keep only the signatures, because each global's topic prints its summary in full.
+ * The default guide: every section, in order. When it would pass GUIDE_BYTES, the globals' lines are cut shorter.
+ * When the shortest summaries do not fit, the saved scripts are listed by name only, because nf scripts and the MCP
+ * tools list describe each, and the widths are tried again. Only then do the globals' lines keep just their
+ * signatures, because each global's topic prints its summary in full.
  */
 function fitDefault(compose: Compose): string {
+  const summaries = WIDTHS.filter((w) => w > 0);
+  const tries = [...summaries.map((width) => ({ width, brief: false })), ...summaries.map((width) => ({ width, brief: true })), { width: 0, brief: false }, { width: 0, brief: true }];
   let text = "";
-  for (const width of WIDTHS) {
-    text = compose({ width, globals: true, errors: true });
-    if (Buffer.byteLength(text) <= GUIDE_BYTES) break;
+  for (const t of tries) {
+    text = compose({ ...t, globals: true, errors: true });
+    if (Buffer.byteLength(text) <= GUIDE_BYTES) return text;
   }
   return text;
 }
@@ -362,7 +373,7 @@ function fitDefault(compose: Compose): string {
  * --all: the default followed by every topic, in at most GUIDE_ALL_BYTES. The full script.d.ts and errors topics
  * replace the default's indexes of globals and errors. When the topics do not all fit, they are taken in the order
  * of what a script needs most, a topic that does not fit is named at the end instead, and the index it would have
- * replaced stays in the default.
+ * replaced stays in the default. A topic that fits only when the saved scripts are listed by name gets them listed so.
  */
 function allText(compose: Compose, mcp: boolean | undefined): string {
   const topics: [string, string][] = [
@@ -373,10 +384,10 @@ function allText(compose: Compose, mcp: boolean | undefined): string {
     ["examples", examplesTopic(mcp)],
     ["commands", `## Commands\n\n${topHelp()}`],
   ];
-  const textOf = (taken: Set<string>) => {
+  const textOf = (taken: Set<string>, brief: boolean) => {
     const left = topics.filter(([t]) => !taken.has(t)).map(([t]) => topicRef(mcp, t));
     return (
-      compose({ width: 160, globals: !taken.has("script"), errors: !taken.has("errors") }) +
+      compose({ width: 160, globals: !taken.has("script"), errors: !taken.has("errors"), brief }) +
       topics
         .filter(([t]) => taken.has(t))
         .map(([, part]) => `\n${part}\n`)
@@ -385,11 +396,15 @@ function allText(compose: Compose, mcp: boolean | undefined): string {
     );
   };
   const taken = new Set<string>();
+  let brief = false;
+  const fits = (b: boolean) => Buffer.byteLength(textOf(taken, b)) <= GUIDE_ALL_BYTES;
   for (const [t] of topics) {
     taken.add(t);
-    if (Buffer.byteLength(textOf(taken)) > GUIDE_ALL_BYTES) taken.delete(t);
+    if (fits(brief)) continue;
+    if (!brief && fits(true)) brief = true;
+    else taken.delete(t);
   }
-  return textOf(taken);
+  return textOf(taken, brief);
 }
 
 // ---------------------------------------------------------------------------------------------------------------

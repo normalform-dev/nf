@@ -186,6 +186,18 @@ describe("the default guide", () => {
     expect(Buffer.byteLength(text)).toBeLessThanOrEqual(GUIDE_BYTES);
     expect(text).toMatch(/- `sql\.id\(\.\.\.names: string\[\]\): Fragment`: A name/);
   });
+
+  it("lists the saved scripts by name only when their descriptions would not fit, and keeps script.d.ts in --all", async () => {
+    const description = "A saved script whose description is long enough that forty of them cannot all be described in the default guide";
+    const scripts = Array.from({ length: 40 }, (_, i) => ({ name: `saved-${i}`, description, params: [{ name: "year", type: "integer", required: true }] }));
+    const text = await guideText(input({ scripts }));
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(GUIDE_BYTES);
+    expect(text).toContain("`nf scripts` lists each with its description and parameters.\n\n`saved-0`, `saved-1`, ");
+    expect(text).not.toContain(description);
+    const all = await guideText(input({ scripts }), [], true);
+    expect(Buffer.byteLength(all)).toBeLessThanOrEqual(GUIDE_ALL_BYTES);
+    expect(all).toContain("\n## script.d.ts\n");
+  });
 });
 
 describe("guide topics", () => {

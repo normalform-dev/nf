@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { describe, expect, it } from "vitest";
 import { GUIDE_ALL_BYTES, GUIDE_BYTES, SKELETON } from "../../src/cli/guide.js";
+import { surface } from "../../src/cli/surface.js";
 
 const root = new URL("../../", import.meta.url).pathname;
 const cli = join(root, "dist", "src", "cli", "main.js");
@@ -40,8 +41,9 @@ describe("nf guide on examples/nf.yaml", () => {
     expect(r.stdout).toContain("an unquoted name folds to lower case");
     expect(r.stdout).toMatch(/`` sql\.bucket\("month", sql\.id\("order_date"\)\) `` → `to_char\("order_date", 'YYYY-MM'\)`/);
     expect(r.stdout).toContain("## Script globals");
-    // The globals' lines keep a summary: they are cut shorter before the summaries are dropped.
-    expect(r.stdout).toMatch(/- `sql\.id\(\.\.\.names: string\[\]\): Fragment`: A name/);
+    // Every global and member is in the index. Whether the lines keep a summary depends on what else fits, such as
+    // the 28 saved scripts of examples/scripts, which the default lists by name only when the whole list does not fit.
+    for (const g of surface().globals) for (const m of [g, ...g.members]) expect(r.stdout, m.name).toContain(`- \`${m.name}`);
   });
 
   it("prints script.d.ts and every other topic that fits with --all, under 40,000 bytes, naming any it leaves out", () => {
