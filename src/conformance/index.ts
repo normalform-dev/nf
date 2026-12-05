@@ -23,6 +23,8 @@ export interface ConformanceOptions {
   level?: Level;
   /** Passed to run() as the source's allowWritableReader: allow a reading identity that holds a write privilege. */
   allowWritableReader?: boolean;
+  /** Passed to run() as the source's allowUnsafeIdentity: allow a Db2 for i profile with special authorities. */
+  allowUnsafeIdentity?: boolean;
 }
 
 export interface CaseResult {
@@ -112,6 +114,11 @@ interface Ctx {
   q(text: string, params?: unknown[], maxRows?: number): Promise<ExecuteResult>;
   /** Run a script through run(), on one source that connects through the suite's connect. */
   run(script: string, extra?: Partial<RunOptions>): Promise<{ exit: number; envelope: Envelope }>;
+  /**
+   * Run a script through run() on the suite's own adapter, which the run does not close. The guard's cases use it:
+   * they send nothing, and an adapter that starts a process for each connection would start one per routine.
+   */
+  runOnSuiteAdapter(script: string): Promise<{ exit: number; envelope: Envelope }>;
   /** Set an order's status on the write path, committed. */
   setStatus(id: number, status: string): Promise<void>;
   status(id: number): Promise<unknown>;
@@ -158,7 +165,7 @@ export default async function (args) {
     JOIN customers c ON c.id = o.customer_id
     JOIN regions r ON r.id = c.region_id
     WHERE o.order_date >= \${from} AND o.order_date < \${to}
-    GROUP BY 1, 2 ORDER BY 1, 2\`;
+    GROUP BY r.name, \${month} ORDER BY 1, 2\`;
   const cents = {};
   for (const r of byMonth) cents[r.region] = (cents[r.region] ?? 0) + Math.round(Number(r.revenue) * 100);
   return {
@@ -330,9 +337,9 @@ const CASES: Case[] = [
   {
     id: "guard.routines", level: 1, title: "The bridge refuses each routine on guard.sideEffectRoutines in observe mode, before sending it", behind: "card.guard.sideEffectRoutines",
     skip: ({ card }) => (card.guard?.sideEffectRoutines?.length ? undefined : "the card lists no routines with side effects"),
-    async run({ card, run }) {
+    async run({ card, runOnSuiteAdapter }) {
       for (const name of card.guard.sideEffectRoutines) {
-        const { exit, envelope } = await run(`${META}export default async () => sql\`SELECT ${name}(1) AS x\``);
+        const { exit, envelope } = await runOnSuiteAdapter(`${META}export default async () => sql\`SELECT ${name}(1) AS x\``);
         const expected = `${name} is on the source's list of routines with side effects, which observe mode refuses`;
         check(exit === 4 && envelope.error?.code === "READ_ONLY" && envelope.error.message === expected, `SELECT ${name}(1) ended with exit ${exit} and ${show(envelope.error)}`);
         check(envelope.budget.statements.spent === 0, `SELECT ${name}(1) was sent to the source`);
@@ -343,9 +350,9 @@ const CASES: Case[] = [
   {
     id: "guard.sessionStatements", level: 1, title: "The bridge refuses each statement on guard.sessionStatements in observe mode, before sending it", behind: "card.guard.sessionStatements",
     skip: ({ card }) => (card.guard?.sessionStatements?.length ? undefined : "the card lists no session statements"),
-    async run({ card, run }) {
+    async run({ card, runOnSuiteAdapter }) {
       for (const keywords of card.guard.sessionStatements) {
-        const { exit, envelope } = await run(`${META}export default async () => sql\`${keywords} nf_conformance\``);
+        const { exit, envelope } = await runOnSuiteAdapter(`${META}export default async () => sql\`${keywords} nf_conformance\``);
         check(exit === 4 && envelope.error?.code === "READ_ONLY", `${keywords} ended with exit ${exit} and ${show(envelope.error)}`);
         check(envelope.budget.statements.spent === 0, `${keywords} was sent to the source`);
       }
@@ -602,6 +609,7 @@ export async function runConformance(opts: ConformanceOptions): Promise<Conforma
   const declared = isLevel(card?.level) ? card.level : 1;
   const tested = opts.level ?? declared;
   const fold = card?.identifiers?.unquotedFold;
+  const flags = { ...(opts.allowWritableReader ? { allowWritableReader: true } : {}), ...(opts.allowUnsafeIdentity ? { allowUnsafeIdentity: true } : {}) };
   const ctx: Ctx = {
     adapter,
     card,
@@ -612,10 +620,18 @@ export async function runConformance(opts: ConformanceOptions): Promise<Conforma
     run: (script, extra = {}) =>
       run({
         script,
-        sources: { [adapter.name || "source"]: { connect: opts.connect, ...(opts.allowWritableReader ? { allowWritableReader: true } : {}) } },
+        sources: { [adapter.name || "source"]: { connect: opts.connect, ...flags } },
         runsDir: null,
         progress: () => {},
         ...extra,
+      }),
+    runOnSuiteAdapter: (script) =>
+      run({
+        script,
+        // Every property, getters included, comes from the suite's adapter through the prototype, except close.
+        sources: { [adapter.name || "source"]: { connect: async () => Object.create(adapter, { close: { value: async () => {} } }) as Adapter, ...flags } },
+        runsDir: null,
+        progress: () => {},
       }),
     async setStatus(id, status) {
       await adapter.transaction!((tx) => tx.execute(`UPDATE orders SET status = ${ctx.p(1)} WHERE id = ${ctx.p(2)}`, [status, id]), { commit: true, timeoutMs: QUICK_MS });

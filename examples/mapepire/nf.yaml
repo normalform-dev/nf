@@ -1,0 +1,34 @@
+# Sources through the mapepire adapter, which runs the Mapepire server from normalform-dev/mapepire-jdbc as a
+# child process and reaches the database through its JDBC driver. Build the server and fetch the drivers first:
+#   scripts/build-mapepire.sh
+# Paths are relative to this file. Each value can come from the environment as ${NAME} or ${NAME:-default}.
+sources:
+  # Db2 for i, in the library that seed-ibmi.mjs loads the shop into. DB2i_HOST, DB2i_USER and DB2i_PASS come
+  # from the environment, for example with node --env-file=.env.
+  ibmi:
+    type: mapepire
+    engine: db2i
+    host: ${DB2i_HOST}
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    library: ${NF_IBMI_LIBRARY:-NFSCRATCH}
+    jar: ${NF_MAPEPIRE_DIR:-../../.nf/mapepire}/mapepire-server.jar
+    driver: ${NF_MAPEPIRE_DIR:-../../.nf/mapepire}/jt400.jar
+    # A Db2 for i profile counts as one that may write (see docs/db2i.md), so the source must accept that.
+    allowWritableReader: true
+  # PostgreSQL through pgjdbc: the compose container, as a test bed for the JDBC path. Use type: postgres
+  # (examples/nf.yaml) to reach PostgreSQL.
+  shop_jdbc:
+    type: mapepire
+    engine: postgresql
+    host: ${NF_PGHOST:-127.0.0.1}
+    port: ${NF_PGPORT:-54329}
+    database: ${NF_PGDATABASE:-shop}
+    user: nf_reader
+    password: ${NF_READER_PASSWORD:-nf-reader-dev}
+    writer:
+      user: nf_writer
+      password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
+    jar: ${NF_MAPEPIRE_DIR:-../../.nf/mapepire}/mapepire-server.jar
+    driver: ${NF_MAPEPIRE_DIR:-../../.nf/mapepire}/postgresql.jar
+runsDir: ../../.nf/runs

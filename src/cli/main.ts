@@ -103,7 +103,13 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
   const specs: Record<string, SourceSpec> = {};
   for (const name of names) {
     const s = resolveSource(cfg, name);
-    specs[name] = { connect: () => connectSource(s, cfg.path), allowWritableReader: s.allowWritableReader === true, ...(s.restricted ? { restricted: s.restricted } : {}) };
+    specs[name] = {
+      connect: () => connectSource(s, cfg.path),
+      allowWritableReader: s.allowWritableReader === true,
+      // loadConfig accepts allowSpecialAuthorities only on a Db2 for i source.
+      allowUnsafeIdentity: s.type === "mapepire" && s.engine === "db2i" && s.allowSpecialAuthorities === true,
+      ...(s.restricted ? { restricted: s.restricted } : {}),
+    };
   }
   return specs;
 }
@@ -203,6 +209,7 @@ async function main(argv: string[]): Promise<number> {
         return adapter;
       },
       allowWritableReader: s.allowWritableReader === true,
+      allowUnsafeIdentity: s.type === "mapepire" && s.engine === "db2i" && s.allowSpecialAuthorities === true,
     });
     const doc = { source: name, connector: connector ? { package: connector.package, version: connector.version } : null, ...report };
     const file = conformancePath(dirname(cfg.path), name);

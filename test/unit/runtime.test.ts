@@ -145,6 +145,13 @@ describe("a run", () => {
     const allowed = await run({ ...opts(`export default async () => 1`, fakeAdapter("db", [], { identity: { canWrite: true } })), sources: { db: { connect: async () => fakeAdapter("db", [], { identity: { canWrite: true } }), allowWritableReader: true } } });
     expect(allowed.exit).toBe(EXIT.ok);
     expect(allowed.envelope.sources[0]!.identity.can_write).toBe(true);
+    // allowWritableReader does not accept an unsafe identity; allowUnsafeIdentity does, and the envelope names why.
+    const db2 = () => fakeAdapter("db", [], { identity: { safe: false, canWrite: true, reasons: ["special authority *ALLOBJ"] } });
+    const stillUnsafe = await run({ ...opts(`export default async () => 1`, db2()), sources: { db: { connect: async () => db2(), allowWritableReader: true } } });
+    expect(stillUnsafe.envelope.error?.code).toBe("IDENTITY_UNSAFE");
+    const accepted = await run({ ...opts(`export default async () => 1`, db2()), sources: { db: { connect: async () => db2(), allowWritableReader: true, allowUnsafeIdentity: true } } });
+    expect(accepted.exit).toBe(EXIT.ok);
+    expect(accepted.envelope.warnings.some((w) => w.includes("can bypass read-only mode (special authority *ALLOBJ)"))).toBe(true);
   });
 });
 

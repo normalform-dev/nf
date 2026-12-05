@@ -163,7 +163,7 @@ const TIMEOUT_GRACE_MS = 2000;
  * no effect outside the statement: pg_sleep, which the deadline bounds, txid_current and pg_current_xact_id,
  * which only use up a transaction id, and the readers of server files such as pg_read_file and pg_ls_dir.
  */
-const SIDE_EFFECT_ROUTINES = [
+export const SIDE_EFFECT_ROUTINES = [
   // Reach another server.
   "dblink", "dblink_exec", "dblink_connect", "dblink_connect_u",
   // Run SQL text that the guard cannot read, so a listed routine could hide in it.

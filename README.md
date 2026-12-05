@@ -237,10 +237,13 @@ Replace `db.example.com`, `sales` and the role name with your own. Leave out `wr
 
 If an agent may join or group on a column but should never see its values, such as an email address, list it under the source as `restricted: [public.customers.email]`. The script then gets keyed tokens in place of its values, and `nf` refuses with `RESTRICTED` a statement that would return the column inside an expression. The [reference](docs/reference.md#restricted-columns) explains the rule, and [docs/security.md](docs/security.md#restricted-columns) says what it does not prevent.
 
+To read Db2 for i on an IBM i, use a source of `type: mapepire` with `engine: db2i`, which [docs/db2i.md](docs/db2i.md) sets up.
+
 ## Next steps
 
 - [docs/reference.md](docs/reference.md) lists every command, option, `nf.yaml` field, budget, exit code and error code.
 - [docs/security.md](docs/security.md) explains what keeps a run read-only and how to set up the identities.
+- [docs/db2i.md](docs/db2i.md) connects `nf` to Db2 for i on an IBM i and runs the revenue script there.
 - [docs/connectors.md](docs/connectors.md) shows how to run `nf` against another database through a connector, with a SQLite example, and how `nf adapter test` checks that a connector reaches the level its card states.
 - [docs/ROADMAP.md](docs/ROADMAP.md) describes the phases after this one.
 
