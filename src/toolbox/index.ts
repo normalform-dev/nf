@@ -37,7 +37,7 @@ export interface InvokeOptions {
  */
 export async function invokeTool(tb: Toolbox, name: string, values: Record<string, unknown> | undefined, opts: InvokeOptions = {}): Promise<RunOutcome> {
   // An unknown tool is refused before any source signs on.
-  const source = tb.tools[name]?.source;
+  const source = Object.hasOwn(tb.tools, name) ? tb.tools[name]!.source : undefined;
   if (!source) throw new UsageError(`there is no tool ${name}. Tools: ${Object.keys(tb.tools).join(", ") || "none"}`);
   const sources = opts.sources ?? { [source]: toolboxSources(tb)[source]! };
   return run({
@@ -48,7 +48,7 @@ export default async function (args) {
 `,
     args: { tool: name, values: values ?? {} },
     sources,
-    ...(source in sources ? { defaultSource: source } : {}),
+    ...(Object.hasOwn(sources, source) ? { defaultSource: source } : {}),
     toolbox: tb,
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.toolset ? { toolset: opts.toolset } : {}),

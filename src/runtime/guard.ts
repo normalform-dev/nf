@@ -30,6 +30,24 @@ export function guardRefusal(card: DialectCard, text: string): Refusal | null {
   return null;
 }
 
+/**
+ * A name as the engine resolves it: cut to the card's identifiers.maxBytes bytes of UTF-8, at a character
+ * boundary, on an engine that cuts a longer name silently. PostgreSQL resolves a 70-byte name to the table
+ * named by its first 63 bytes, so a comparison with the uncut name would miss that table.
+ */
+export function cutName(card: DialectCard, name: string): string {
+  const max = card.identifiers.maxBytes;
+  if (!max || Buffer.byteLength(name) <= max) return name;
+  let out = "";
+  let bytes = 0;
+  for (const ch of name) {
+    bytes += Buffer.byteLength(ch);
+    if (bytes > max) break;
+    out += ch;
+  }
+  return out;
+}
+
 /** How the lexer reads a statement on this card's engine. */
 export const lexOptions = (card: DialectCard) => ({ quote: card.identifiers.quote, dollarQuotes: card.parameters.style === "numbered" });
 

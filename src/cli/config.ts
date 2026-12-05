@@ -88,7 +88,7 @@ function withToolbox(cfg: Config, files: string[]): Config {
   if (!files.length) return cfg;
   const tb = loadToolbox(files);
   for (const s of Object.values(tb.sources)) {
-    if (cfg.sources[s.name]) throw new UsageError(`${s.file}: source ${s.name} is also a source of ${cfg.path}; rename one of them`, "BAD_CONFIG");
+    if (Object.hasOwn(cfg.sources, s.name)) throw new UsageError(`${s.file}: source ${s.name} is also a source of ${cfg.path}; rename one of them`, "BAD_CONFIG");
     cfg.sources[s.name] = { ...postgresConfig(s), type: "postgres", toolbox: s.file };
   }
   cfg.toolbox = tb;
@@ -102,7 +102,7 @@ function withToolbox(cfg: Config, files: string[]): Config {
 export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = {}): Config {
   const toolsFiles = (opts.toolsFiles ?? []).map((f) => resolve(f));
   if (toolsFiles.length && !explicit && !process.env.NF_CONFIG && !existsSync("nf.yaml") && !existsSync("nf.yml")) {
-    const cfg = withToolbox({ path: toolsFiles[0]!, sources: {} }, toolsFiles);
+    const cfg = withToolbox({ path: toolsFiles[0]!, sources: Object.create(null) as Record<string, SourceConfig> }, toolsFiles);
     if (!Object.keys(cfg.sources).length) throw new UsageError(`${toolsFiles.join(", ")}: no sources`, "BAD_CONFIG");
     return cfg;
   }
@@ -119,7 +119,8 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = 
   // toolbox: one path or a list of paths, relative to nf.yaml.
   const listed = typeof raw.toolbox === "string" ? [raw.toolbox] : raw.toolbox ?? [];
   if (!Array.isArray(listed) || listed.some((f) => typeof f !== "string" || !f)) throw new UsageError(`${path}: toolbox must be a path or a list of paths to MCP Toolbox files`, "BAD_CONFIG");
-  const sources: Record<string, SourceConfig> = {};
+  // With no prototype, a source may be named constructor or __proto__ like any other name.
+  const sources: Record<string, SourceConfig> = Object.create(null);
   for (const [name, s] of Object.entries(raw.sources ?? {})) {
     if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`${path}: source name ${JSON.stringify(name)} is not a plain name`, "BAD_CONFIG");
     if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
@@ -173,7 +174,8 @@ export function loadConfig(explicit?: string, opts: { toolsFiles?: string[] } = 
 
 /** The connection settings of one source, with its environment variables filled in. */
 export function resolveSource(cfg: Config, name: string): SourceConfig {
-  const s = cfg.sources[name];
+  // An own property only: a name such as constructor or toString is not a source of every configuration.
+  const s = Object.hasOwn(cfg.sources, name) ? cfg.sources[name] : undefined;
   if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
   // A Toolbox source's variables were filled in, Toolbox's way, when its file was read.
   if (s.toolbox) return { ...s };
