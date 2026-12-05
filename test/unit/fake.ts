@@ -19,7 +19,12 @@ export interface Rule {
 export interface Fake extends Adapter {
   sent: string[];
   closed: boolean;
+  /** Calls of cancel() with no call id: a halt of the whole run. */
   cancelled: number;
+  /** The call ids given to cancel(callId), in order. */
+  cancelledCalls: string[];
+  /** The call id each execute was given, in order. */
+  callIds: (string | undefined)[];
 }
 
 const card = (writer: boolean): DialectCard => ({
@@ -39,7 +44,7 @@ const card = (writer: boolean): DialectCard => ({
 const columnsOf = (rows: Record<string, unknown>[]): Column[] =>
   Object.keys(rows[0] ?? {}).map((name) => ({ name, type: typeof rows[0]![name] === "number" ? "integer" : "text", nativeType: null }));
 
-export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Partial<Identity>; writer?: boolean } = {}): Fake {
+export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Partial<Identity>; writer?: boolean; card?: Partial<DialectCard> } = {}): Fake {
   const sent: string[] = [];
   const answered = new Map<Rule, number>();
   const find = (text: string) => {
@@ -59,7 +64,7 @@ export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Part
   };
   const fake: Fake = {
     name,
-    card: card(opts.writer ?? false),
+    card: { ...card(opts.writer ?? false), ...opts.card },
     identity: { user: "reader", safe: true, canWrite: false, reasons: [], ...opts.identity },
     fragments: {
       bucket: (unit, expr) => `bucket_${unit}(${expr})`,
@@ -68,13 +73,18 @@ export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Part
     sent,
     closed: false,
     cancelled: 0,
+    cancelledCalls: [],
+    callIds: [],
     async describe(text) {
       sent.push(`describe ${text}`);
       const rule = find(text);
       if (rule.error) throw new DbError(rule.error);
       return rule.columns ?? columnsOf(rule.rows ?? []);
     },
-    execute: (text, _params, o) => answer(text, o.maxRows),
+    execute: (text, _params, o) => {
+      fake.callIds.push(o.callId);
+      return answer(text, o.maxRows);
+    },
     async explain(text) {
       sent.push(`explain ${text}`);
       return { estimatedRows: find(text).estimate ?? null, plan: "{}" };
@@ -88,8 +98,9 @@ export function fakeAdapter(name: string, rules: Rule[], opts: { identity?: Part
       ],
       keys: async () => [{ schema: "public", table: "orders", kind: "primary", name: "orders_pkey", columns: ["id"], references: null }],
     },
-    async cancel() {
-      fake.cancelled++;
+    async cancel(callId?: string) {
+      if (callId === undefined) fake.cancelled++;
+      else fake.cancelledCalls.push(callId);
     },
     async close() {
       fake.closed = true;

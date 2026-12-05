@@ -150,6 +150,41 @@ class Describe {
 }
 
 const TIMEOUT_GRACE_MS = 2000;
+
+/**
+ * The routines the bridge refuses in observe mode, because their effect outlives the read-only transaction
+ * that is rolled back after each statement, or because they run SQL text that the guard cannot read. Each
+ * entry was checked on PostgreSQL 17 as a superuser in a read-only transaction: the transaction did not
+ * refuse it, and its effect stayed after the rollback. Routines that the read-only transaction already
+ * refuses (nextval, setval, lo_create, lo_import, lo_unlink, lo_put and the other large-object writes) and
+ * routines whose effect the rollback undoes (pg_notify, set_config, pg_advisory_xact_lock and its kin,
+ * pg_replication_origin_create and _drop, pg_import_system_collations) are left out, and so are those with
+ * no effect outside the statement: pg_sleep, which the deadline bounds, txid_current and pg_current_xact_id,
+ * which only use up a transaction id, and the readers of server files such as pg_read_file and pg_ls_dir.
+ */
+const SIDE_EFFECT_ROUTINES = [
+  // Reach another server.
+  "dblink", "dblink_exec", "dblink_connect", "dblink_connect_u",
+  // Run SQL text that the guard cannot read, so a listed routine could hide in it.
+  "query_to_xml", "query_to_xmlschema", "query_to_xml_and_xmlschema", "ts_stat", "ts_rewrite", "crosstab", "crosstab2", "crosstab3", "crosstab4",
+  // Signal another session or the server.
+  "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf", "pg_rotate_logfile", "pg_log_backend_memory_contexts",
+  // Take a session lock that outlives the transaction.
+  "pg_advisory_lock", "pg_advisory_lock_shared", "pg_try_advisory_lock", "pg_try_advisory_lock_shared",
+  // Write a file on the server.
+  "lo_export",
+  // Write-ahead log, backups, recovery and replication.
+  "pg_switch_wal", "pg_create_restore_point", "pg_backup_start", "pg_backup_stop", "pg_promote", "pg_wal_replay_pause", "pg_wal_replay_resume",
+  "pg_logical_emit_message", "pg_create_physical_replication_slot", "pg_create_logical_replication_slot", "pg_drop_replication_slot",
+  "pg_copy_physical_replication_slot", "pg_copy_logical_replication_slot", "pg_replication_slot_advance",
+  "pg_logical_slot_get_changes", "pg_logical_slot_get_binary_changes", "pg_replication_origin_advance",
+  // Reset statistics that other sessions read.
+  "pg_stat_reset", "pg_stat_reset_shared", "pg_stat_reset_single_table_counters", "pg_stat_reset_single_function_counters",
+  "pg_stat_reset_slru", "pg_stat_reset_replication_slot", "pg_stat_reset_subscription_stats",
+  // Change an index outside the transaction.
+  "brin_summarize_new_values", "brin_summarize_range", "brin_desummarize_range", "gin_clean_pending_list",
+];
+
 const splitName = (table: string) => {
   const parts = table.split(".");
   return parts.length > 1 ? { schema: parts[0]!, table: parts.slice(1).join(".") } : { schema: null, table: parts[0]! };
@@ -201,15 +236,22 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     ...readerAuth,
     max: cfg.poolSize ?? 4,
     // The second layer of read-only, at sign-on. The first is the identity; the third is each transaction.
-    options: "-c default_transaction_read_only=on -c TimeZone=UTC",
+    // standard_conforming_strings is pinned on because the guard's lexer reads a backslash in a plain
+    // string literal as an ordinary character. A statement that turns it off is rolled back with its
+    // transaction, and the setting cannot change how the statement that sets it was read.
+    options: "-c default_transaction_read_only=on -c TimeZone=UTC -c standard_conforming_strings=on",
   });
   reader.on("error", () => {}); // an idle client that dies is replaced; the error surfaces on the next query
   // A pool signs on only when a client is first asked of it, so creating the writer pool here signs on as nobody.
   const writer = writerAuth ? new pg.Pool({ ...base, ...writerAuth, max: 2, options: "-c TimeZone=UTC" }) : undefined;
   writer?.on("error", () => {});
-  // The backends with a statement in flight, per identity: a role may cancel only its own backends.
-  const readerInflight = new Set<number>();
+  // The backends with a statement in flight, per identity: a role may cancel only its own backends. A read
+  // maps its backend's process id to the call id the runtime gave it, so cancel(callId) stops that read only.
+  const readerInflight = new Map<number, string | undefined>();
   const writerInflight = new Set<number>();
+  // Cancels still being sent, per reader backend. A backend is not given back to the pool until its cancel
+  // has arrived, so that a late cancel cannot stop the next statement that runs on it.
+  const cancelling = new Map<number, Promise<void>>();
 
   // The element type of every array type, by the array type's OID. It is read from pg_type at sign-on,
   // so an array of a type created later in the session arrives as PostgreSQL's array text. The array parser
@@ -238,14 +280,27 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     return { columns, rows: rows.map((r) => Object.fromEntries(columns.map((c, i) => [c.name, convert[i]!(r[i])]))) };
   }
 
+  /** Cancel reader backends, and remember each cancel until it has been sent. */
+  function cancelReaders(pids: number[]): Promise<void> {
+    const sent = cancelPids(pids, readerAuth);
+    for (const pid of pids) {
+      const all = Promise.all([cancelling.get(pid), sent]).then(() => {});
+      cancelling.set(pid, all);
+      void all.then(() => {
+        if (cancelling.get(pid) === all) cancelling.delete(pid);
+      });
+    }
+    return sent;
+  }
+
   /** A read on a pooled reader connection, in a read-only transaction that is always rolled back. */
-  async function onReader<T>(timeoutMs: number, fn: (c: pg.PoolClient) => Promise<T>): Promise<T> {
+  async function onReader<T>(timeoutMs: number, fn: (c: pg.PoolClient) => Promise<T>, callId?: string): Promise<T> {
     const client = await reader.connect().catch(rethrow);
     const pid = (client as unknown as { processID: number }).processID;
     const ms = Math.max(1, Math.min(cap, Math.floor(timeoutMs)));
     let broken: unknown;
-    readerInflight.add(pid);
-    const timer = setTimeout(() => void cancelPids([pid], readerAuth), ms + TIMEOUT_GRACE_MS);
+    readerInflight.set(pid, callId);
+    const timer = setTimeout(() => void cancelReaders([pid]), ms + TIMEOUT_GRACE_MS);
     try {
       await client.query(`BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = ${ms}`);
       return await fn(client);
@@ -254,6 +309,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     } finally {
       clearTimeout(timer);
       readerInflight.delete(pid);
+      await cancelling.get(pid);
       try {
         await client.query("ROLLBACK");
       } catch (e) {
@@ -277,7 +333,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     }
   }
 
-  const read = (text: string, params: unknown[], maxRows: number, timeoutMs: number): Promise<ExecuteResult> =>
+  const read = (text: string, params: unknown[], maxRows: number, timeoutMs: number, callId?: string): Promise<ExecuteResult> =>
     onReader(timeoutMs, async (client) => {
       const cursor = client.query(new Cursor(text, params as unknown[], { types: TYPES, rowMode: "array" } as never));
       try {
@@ -289,7 +345,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       } finally {
         await cursor.close().catch(() => {});
       }
-    });
+    }, callId);
   const all = async (text: string, params: unknown[] = []) => (await read(text, params, Infinity, cap)).rows;
 
   // Sign on, and find out who we are and what that identity may do.
@@ -340,14 +396,15 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       describe: true, describeExpressionTypes: true, exactDecimal: true, rowEstimate: true, returning: true,
       readOnly: "transaction", concurrentStatements: false,
     },
-    // Phase 1 fills sideEffectRoutines. sessionStatements stays empty: each statement runs alone in a
-    // read-only transaction that is rolled back, which undoes any setting it changes.
-    guard: { sideEffectRoutines: [], sessionStatements: [] },
+    // Each statement runs alone in a read-only transaction that is rolled back, which undoes any setting
+    // it changes, so no SET statement needs refusing. DO is listed because its body is a string that the
+    // guard does not read, so a listed routine could run inside it.
+    guard: { sideEffectRoutines: SIDE_EFFECT_ROUTINES, sessionStatements: ["DO"] },
     notes: [
       "Unquoted names fold to lower case; a quoted name must match the stored case.",
       "A WITH clause can hold INSERT, UPDATE or DELETE. Only the read-only transaction refuses it.",
       "One statement per call: the extended protocol refuses text with several statements.",
-      "Functions such as dblink can reach other servers from inside a SELECT; the identity's privileges are the guard.",
+      "In observe mode the bridge refuses a statement that calls a routine on guard.sideEffectRoutines, such as dblink or pg_advisory_lock, and a DO block. A call made inside a view or a function is not checked; the identity's privileges guard those.",
       "numeric arrives as a string; bigint arrives as a string when it does not fit a JavaScript number.",
       "timestamptz arrives in UTC with a Z; timestamp without time zone arrives with no zone. Both keep PostgreSQL's fractional digits.",
       "A date or timestamp that PostgreSQL writes as infinity, -infinity or with BC arrives as PostgreSQL's own text, such as \"0044-03-15 BC\".",
@@ -424,7 +481,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
         client.release();
       }
     },
-    execute: (text, params, { maxRows, timeoutMs }) => read(text, params, maxRows, timeoutMs),
+    execute: (text, params, { maxRows, timeoutMs, callId }) => read(text, params, maxRows, timeoutMs, callId),
     async explain(text, params) {
       const rows = (await read(`EXPLAIN (FORMAT JSON) ${text}`, params, 1, cap)).rows;
       const raw = rows[0]?.["QUERY PLAN"];
@@ -471,8 +528,14 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
           },
         }
       : {}),
-    cancel: async () => {
-      await Promise.all([cancelPids([...readerInflight], readerAuth), ...(writerAuth ? [cancelPids([...writerInflight], writerAuth)] : [])]);
+    // With a call id, only the read that runs for that call. With none, every statement in flight, the
+    // writer's included.
+    cancel: async (callId?: string) => {
+      if (callId !== undefined) {
+        await cancelReaders([...readerInflight].filter(([, id]) => id === callId).map(([pid]) => pid));
+        return;
+      }
+      await Promise.all([cancelReaders([...readerInflight.keys()]), ...(writerAuth ? [cancelPids([...writerInflight], writerAuth)] : [])]);
     },
     async close() {
       await Promise.all([reader.end().catch(() => {}), writer?.end().catch(() => {})]);
