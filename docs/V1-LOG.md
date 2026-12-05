@@ -36,3 +36,17 @@ These rules hold throughout: the repositories stay private, nothing is published
 **Review.** Two adversarial review rounds found 47 and then 20 confirmed issues, and all of them are fixed. In both rounds the agents asked to attempt writes against the database were stopped by a safety check before they ran anything, so write protection is covered only by the test battery, not by an independent red team.
 
 **Results.** Type check clean; 205 unit tests and 86 PostgreSQL integration tests pass.
+
+### The development loop (PR #1) and contract 1.0 (PR #2)
+
+**What changed.** `NF_PGDATABASE` picks the database for the example config, the seed and the PostgreSQL tests, and `scripts/test-db.mjs` creates a seeded copy with the same grants as `shop`, so that agents working in parallel never reseed each other's rows. `CLAUDE.md` gives agents the layout, the checks and the rules. `spec/adapter.d.ts` is now contract 1.0, and `docs/design/phase1.md` fixes the decisions that the parallel parts of phase 1 share.
+
+**Decisions.**
+
+- *The contract was written before the work was split.* The contract text is short, and every part of phase 1 depends on it, so it went in first as its own pull request. The cards got the new fields with empty guard lists, and the runtime does not enforce them until the phase 1 runtime pull request.
+- *The ledger of applied tokens: yes, one per host.* The roadmap left open whether hosts keep a ledger of applied tokens. A ledger in the runs directory is a small amount of code and closes the one replay gap that binding tokens to rows cannot close, a repeated `INSERT`. A token whose `applying` line has no line after it stays refused, because the change may have committed. Refusing to apply twice is safer than applying twice. The alternatives were no ledger, which would leave the replay gap open, or a ledger in the database, which needs a table the writer may write to on every engine.
+- *Guard refusals use the existing `READ_ONLY` code.* An agent handles a refused routine the same way as any other refused write, so it gets no code of its own.
+- *The example connector is SQLite through `node:sqlite`.* It needs no server and no native addon, so the connector gate runs anywhere, including CI.
+- *The roadmap session was archived.* The session "Normal Form adapter drivers and JSON-RPC protocol", which owned `ROADMAP.md`, was archived after phase 0 was pushed. From here, this build session edits the roadmap itself and records each edit in this log.
+
+**Failed and redone.** The first launch of phase 1's wave 1 started before PR #2 merged, so its agents would have branched from a `main` without the contract. It was stopped within a minute, its worktrees and branches were removed, and it was launched again after the merge.
