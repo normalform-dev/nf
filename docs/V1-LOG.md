@@ -85,3 +85,29 @@ These rules hold throughout: the repositories stay private, nothing is published
 **Estimate.** On 2026-12-05, with Claude Sonnet 5.5 at effort `medium`, `node bench/run.mjs --estimate 3 --seed 7` ran three questions per arm on a partial load (seven of BIRD's eleven databases and the `dw` tables under 2 MB). It projected about $38 for a full run of all 621 questions through the three arms: $8.37 for A, $7.79 for B and $22.23 for `nf`. The pull request reports about $0.33 spent on its smoke tests. The estimate was measured before arm A's row cap rose from 1,000 to 10,000 rows and before the review fixes of PR #7, which run each statement of arms A and B in a rolled-back read-only transaction, lift `nf`'s row and result-size budgets in the `nf` arm, and score at most 10,000 rows of an answer in every arm, so a larger estimate comes before the full run.
 
 **Still to do.** The full load needs about 5 GB on the compose container's disk, which had about 495 MB free. The actual spend and `bench/results/baseline-<date>.json` go here and into the repository after the full run, whatever it shows.
+
+### Phase 1 wave 1: runtime (PR #6), schemas (PR #5) and custom connectors (PR #8)
+
+**What changed.** The runtime enforces contract 1.0: it refuses an adapter whose contract major is not 1 (`ADAPTER_CONTRACT`, exit 2), runs the guard described above, cancels one call by its id, and keeps the ledger of applied tokens in `ledger.jsonl`. `spec/` gained `card.schema.json`, `bridge.schema.json` and `note.schema.json`, and every message between a script's prelude and the host is now checked against `bridge.schema.json` in every test run. `@normalform/adapter-kit` and its `defineAdapter` let a connector outside the repository be loaded with `type: module`, and `examples/connectors/sqlite` is the example. Each pull request went through one independent review and one fix round.
+
+**Decisions.**
+
+- *The runtime cancels a call one second after its deadline, not at it.* Cancelling at the deadline would race the run's own deadline timer, so a script could see a plain `TIMEOUT` where the run should end with `TIME_EXCEEDED`.
+- *The ledger writes `rolled_back` only when the failure came before the commit was attempted.* If the commit itself fails, its outcome is unknown, so the token stays `applying`, which refuses it, and the envelope warns. The ledger takes no lock between processes; two hosts sharing one runs directory could both apply. That stays deferred, as the roadmap says.
+- *A connector depends on the kit by exact version, not by a `file:` path.* `npm pack` does not rewrite a `file:` path, so a packed connector would point at a folder that does not exist where it is installed.
+- *`defineAdapter` refuses a level 2 or 3 card with no identity.* The kit cannot check an identity it was not given, so only a level 1 connector, whose source must confirm `readOnlyAccount: true`, may leave it out.
+- *The SQLite example runs each statement in a child process.* `node:sqlite` cannot interrupt a running statement, and terminating a worker thread took about 27 seconds in a test, while killing a child process takes milliseconds. That is what lets the example keep a deadline, which level 1 requires.
+- *The SQLite example decides from a statement's first keyword before compiling it.* A review showed that merely compiling a `PRAGMA` on a read-only `node:sqlite` connection applies it, and that `VACUUM INTO` writes a file.
+- *Connector packages resolve exactly as an `import` from the folder that holds `nf.yaml`*, through a resolve hook, rather than by CommonJS `require` rules.
+
+**Deferred.** Sharing value conversion and SQLSTATE mapping between the kit and the native PostgreSQL adapter. The guard cannot see calls inside views, user functions, or extension functions other than dblink and tablefunc; `docs/security.md` says so.
+
+**Unverified.** The logical-replication and standby routines on the PostgreSQL guard list could not be run on the test server and are listed by analogy. The guard list was checked on PostgreSQL 17.12 only.
+
+**Environment.** The podman VM's disk was full (about 700 MB free of 93 GB), almost all of it other projects' images and volumes, which this build does not touch. The agents' leftover test databases were dropped. The benchmark therefore runs its own PostgreSQL on the host disk; see its entry. **Adam may want to reclaim space with `podman system df` and a prune of his own choosing; about 21 GB of images and 27 GB of volumes are reclaimable.**
+
+### Phase 2 design
+
+`docs/design/phase2.md` fixes the decisions behind the `mapepire` adapter and Db2 for i: one adapter with engine profiles as data, a second client for the writer, the adapter's own deadline, three read-only layers on Db2 for i (the user profile's authority, jt400's `access=read call`, and the guard with the `QSYS2` services that have effects), ISO date formats, the `NFSCRATCH` library for all IBM i work, and `spec/envelope.schema.json` as the one shared schema.
+
+- *The `ibmi run` schema was not available.* The design asks for the envelope schema and `ibmi run`'s result schema to become one. The `ibmi run` handoff is in a repository that is not checked out on this machine, so Normal Form's schema becomes the shared one from this side, with engine-only fields optional.
