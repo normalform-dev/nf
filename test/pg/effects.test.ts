@@ -22,6 +22,15 @@ const KEY = 424301;
 const go = (body: string, mode: "observe" | "propose" = "observe") =>
   run({ script: META + body, sources: { shop: { connect: () => connectPostgres(shop) } }, runsDir: null, progress: () => {}, mode });
 const audited = async () => (await admin.query("SELECT count(*)::int AS n FROM nf_effects.audit")).rows[0].n as number;
+/**
+ * The advice for these refusals: nf refuses the object in every mode, propose included, so the advice is to stop and
+ * tell the person. It must not send the agent to --mode propose, which a run in propose mode has already done.
+ */
+const expectStopAdvice = (next: string | undefined, label?: string) => {
+  expect(next, label).toMatch(/^Stop and tell the person/);
+  expect(next, label).toMatch(/every mode, propose included/);
+  expect(next, label).not.toMatch(/--mode propose/);
+};
 const locks = async () => (await admin.query("SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND objid = $1", [KEY])).rows[0].n as number;
 
 beforeAll(async () => {
@@ -79,6 +88,7 @@ describe("functions and views that act outside the read-only transaction", () =>
     expect(exit).not.toBe(EXIT.ok);
     expect(envelope.error).toMatchObject({ code: "READ_ONLY" });
     expect(envelope.error!.message).toMatch(/region_lock/);
+    expectStopAdvice(envelope.error!.next);
     expect(await locks()).toBe(0);
   });
 
@@ -95,12 +105,16 @@ describe("functions and views that act outside the read-only transaction", () =>
     for (const body of [
       "export default async () => sql`SELECT nf_effects.log_visit('propose') AS r`",
       "export default async () => propose(sql`UPDATE regions SET name = name WHERE nf_effects.log_visit('proposed write') IS NOT NULL`)",
+      "export default async () => sql`SELECT count(*) AS n FROM nf_effects.region_lock`",
+      "export default async () => propose(sql`UPDATE regions SET name = name WHERE id IN (SELECT id FROM nf_effects.region_lock)`)",
     ]) {
       const { exit, envelope } = await go(body, "propose");
       expect(exit, body).not.toBe(EXIT.ok);
       expect(envelope.error, body).toMatchObject({ code: "READ_ONLY" });
+      expectStopAdvice(envelope.error!.next, body);
     }
     expect(await audited()).toBe(0);
+    expect(await locks()).toBe(0);
   });
 
   it("still runs a pure function and a plain view", async () => {

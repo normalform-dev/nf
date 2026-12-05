@@ -132,14 +132,40 @@ describe("next and see in the envelope", () => {
     expect({ exit: again.exit, code: again.envelope.error?.code, message: again.envelope.error?.message }).toEqual({
       exit: first.exit, code: first.envelope.error?.code, message: first.envelope.error?.message,
     });
+    // The replay gives the raise site's advice too, not REFUSED's default about writes.
+    expect(again.envelope.error!.next).toBe(first.envelope.error!.next);
   });
 
-  it("point a workspace refusal to local.table and local.sql", async () => {
-    const { exit, envelope } = await run(opts("export default async () => local.sql`CREATE TABLE t (id INTEGER)`", fakeAdapter("db", [])));
+  it("point a workspace refusal to local.table and local.sql, in a replay too", async () => {
+    const dir = runsDir();
+    const script = "export default async () => local.sql`CREATE TABLE t (id INTEGER)`";
+    const { exit, envelope } = await run(opts(script, fakeAdapter("db", []), { runsDir: dir }));
     expect(exit).toBe(4);
     expect(envelope.error!.code).toBe("READ_ONLY");
     expect(envelope.error!.next).toMatch(/local\.table.*local\.sql/);
     expect(envelope.error!.next).not.toMatch(/propose/);
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: envelope.run.id });
+    expect(again.exit).toBe(4);
+    expect(again.envelope.error!.next).toBe(envelope.error!.next);
+    expect(again.envelope.evidence[0]!.error!.next).toBe(envelope.evidence[0]!.error!.next);
+  });
+
+  it("tell the agent to stop on a view or function refused in every mode, in a replay too", async () => {
+    // The PostgreSQL adapter's refusal as src/adapters/postgres/index.ts words it; test/pg/effects.test.ts raises the real one.
+    const outside = {
+      match: /region_lock/,
+      error: { code: "READ_ONLY" as const, message: "nf_effects.region_lock is a view whose effect can outlive the transaction (its definition calls pg_try_advisory_lock), so nf refuses a statement that names it" },
+    };
+    const dir = runsDir();
+    const script = "export default async () => sql`SELECT count(*) AS n FROM nf_effects.region_lock`";
+    const first = await run(opts(script, fakeAdapter("db", [outside]), { runsDir: dir }));
+    expect(first.exit).toBe(4);
+    expect(first.envelope.error!.next).toMatch(/^Stop and tell the person.*every mode, propose included/);
+    expect(first.envelope.error!.next).not.toMatch(/--mode propose/);
+    const again = await run({ ...opts(script, []), sources: {}, runsDir: dir, replay: first.envelope.run.id });
+    expect(again.exit).toBe(4);
+    expect(again.envelope.error!.next).toBe(first.envelope.error!.next);
+    expect(again.envelope.evidence[0]!.error!.next).toBe(first.envelope.evidence[0]!.error!.next);
   });
 });
 
