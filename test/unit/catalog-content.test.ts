@@ -72,6 +72,16 @@ function plainSource(rules: Rule[], card: Partial<DialectCard> = {}): Fake {
   return a;
 }
 const statementsOf = (a: Fake) => a.sent.filter((s) => !s.startsWith("describe ") && !s.startsWith("explain "));
+/** Count the catalog reads that reach the adapter: the tables() reads and each columns() read by the name it was given. */
+function countReads(a: Fake) {
+  const reads = { tables: 0, columns: [] as string[] };
+  const { tables, columns } = a.catalog;
+  Object.assign(a.catalog, {
+    tables: (schema?: string) => (reads.tables++, tables(schema)),
+    columns: (t: string) => (reads.columns.push(t), columns(t)),
+  });
+  return reads;
+}
 
 describe("catalog.search", () => {
   it("finds tables, then columns, by part of their name in any case, and sends no statement", async () => {
@@ -86,14 +96,58 @@ describe("catalog.search", () => {
     expect(statementsOf(a)).toEqual([]);
     expect(envelope.evidence).toMatchObject([{ ref: "q1", kind: "catalog", source: "shop", statement: 'catalog.search("ORDER")', rows: 4, truncated: false }]);
     expect(envelope.budget.rows.spent).toBe(4);
-    // One statement for the call, one for the tables, one for each of the five tables' columns.
-    expect(envelope.budget.statements.spent).toBe(1 + 1 + 5);
+    // The call costs one statement; its catalog reads cost none, as the design note has the search send no statement.
+    expect(envelope.budget.statements.spent).toBe(1);
   });
 
-  it("caches its catalog reads for the rest of the run, so a second search spends only its own statement", async () => {
-    const { envelope } = await go(opts("export default async () => [(await catalog.search('id')).length, (await catalog.search('name')).length]", shopSource()));
+  it("caches its catalog reads for the rest of the run, so a second search reads nothing again", async () => {
+    const a = shopSource();
+    const reads = countReads(a);
+    const { envelope } = await go(opts("export default async () => [(await catalog.search('id')).length, (await catalog.search('name')).length]", a));
     expect(envelope.result).toEqual([8, 3]);
-    expect(envelope.budget.statements.spent).toBe(1 + 6 + 1);
+    expect(reads.tables).toBe(1);
+    expect(reads.columns).toHaveLength(5);
+    expect(new Set(reads.columns).size).toBe(5);
+    expect(envelope.budget.statements.spent).toBe(2);
+  });
+
+  it("finishes on a schema with more tables than the statement budget, at the cost of one statement", async () => {
+    const many = fakeAdapter("db", []);
+    const tables = Array.from({ length: 250 }, (_, i) => ({ schema: "s", name: `t${i}`, kind: "table" as const, rows: null }));
+    Object.assign(many.catalog, {
+      tables: async () => tables,
+      columns: async (t: string) => [
+        { schema: "s", table: t.split(".")[1], name: t === "s.t249" ? "signup_date" : "c", position: 1, type: "date", nativeType: "date", scale: null, nullable: true, default: null, primaryKey: false },
+      ],
+    });
+    const reads = countReads(many);
+    const { exit, envelope } = await go(opts("export default async () => [...await catalog.search('signup')].map((r) => r.table)", many));
+    expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+    expect(envelope.result).toEqual(["t249"]);
+    expect(reads.columns).toHaveLength(250);
+    expect(envelope.budget.statements.spent).toBe(1);
+  });
+
+  it("shares its reads with a sample or a profile that names the table without its schema, in either order", async () => {
+    for (const script of [
+      "export default async () => { await catalog.search('status'); await catalog.sample('orders', 1); await catalog.profile('orders'); }",
+      "export default async () => { await catalog.sample('orders', 1); await catalog.profile('orders'); await catalog.search('status'); }",
+    ]) {
+      const a = shopSource();
+      const reads = countReads(a);
+      const { exit, envelope } = await go(opts(script, a));
+      expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+      expect(reads.columns.filter((t) => t === "orders" || t === "main.orders")).toHaveLength(1);
+    }
+  });
+
+  it("charges a sample's lookup of its table only when no earlier call has read it", async () => {
+    const after = await go(opts("export default async () => { await catalog.search('status'); await catalog.sample('orders', 1); }", shopSource()));
+    // The search's own statement and the sample's statement: the search already read the columns of main.orders.
+    expect(after.envelope.budget.statements.spent).toBe(2);
+    const alone = await go(opts("export default async () => { await catalog.sample('orders', 1); }", shopSource()));
+    // The lookup and the sample's statement.
+    expect(alone.envelope.budget.statements.spent).toBe(2);
   });
 
   it("searches every source of the run, tables of all sources before any column", async () => {
@@ -115,12 +169,14 @@ describe("catalog.search", () => {
       tables: async () => tables,
       columns: async (t: string) => [{ schema: "s", table: t.split(".")[1], name: "e1", position: 1, type: "integer", nativeType: "int", scale: null, nullable: true, default: null, primaryKey: false }],
     });
+    const reads = countReads(many);
     const { exit, envelope } = await go(opts("export default async () => { const r = await catalog.search('e'); return [r.length, r.truncated, r.filter((x) => x.kind === 'table').length]; }", many));
     expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
     expect(envelope.result).toEqual([SEARCH_LIMIT, true, 30]);
     expect(envelope.evidence[0]).toMatchObject({ rows: 50, truncated: true });
-    // It read the columns only until it had more than 50 rows: 1 + 1 + 21 tables' columns.
-    expect(envelope.budget.statements.spent).toBe(1 + 1 + 21);
+    // It read the columns only until it had more than 50 rows: 21 tables' columns, which cost no statement.
+    expect(reads.columns).toHaveLength(21);
+    expect(envelope.budget.statements.spent).toBe(1);
   });
 
   it("finds accepted notes by their text, and never a proposed one", async () => {
@@ -143,9 +199,11 @@ describe("catalog.search", () => {
     expect(envelope.result).toEqual([{ source: "shop", kind: "note", schema: "main", table: "orders", column: "status", text: "Returned orders are refunded within a week" }]);
   });
 
-  it("refuses empty text with BAD_ARGS", async () => {
-    const { exit, envelope } = await go(opts("export default async () => catalog.search('  ')", shopSource()));
-    expect([exit, envelope.error?.code]).toEqual([EXIT.usage, "BAD_ARGS"]);
+  it("refuses blank text, no text and text that is not a string with BAD_ARGS", async () => {
+    for (const args of ["'  '", "", "5", "null"]) {
+      const { exit, envelope } = await go(opts(`export default async () => catalog.search(${args})`, shopSource()));
+      expect([args, exit, envelope.error?.code]).toEqual([args, EXIT.usage, "BAD_ARGS"]);
+    }
   });
 
   it("counts its rows against the rows budget, and stops when they do not fit", async () => {

@@ -31,33 +31,59 @@ export interface SearchRow {
 const col = (name: string, type: Column["type"]): Column => ({ name, type, nativeType: null });
 export const SEARCH_COLUMNS: Column[] = ["source", "kind", "schema", "table", "column", "text"].map((n) => col(n, "text"));
 
+/** A source's catalog as the run keeps it. `onRead` runs before a read the run has not made, and may throw to refuse it. */
+export interface CachedCatalog extends CatalogReader {
+  columns(table: string, onRead?: () => void): Promise<CatalogColumn[]>;
+}
+
 /**
  * The run's catalog of one source: each read happens once per run and is shared by every call that needs it, so a
- * second search, or a sample after a search, spends no statement on the reads it repeats. A read that fails is
- * forgotten, so that a later call reads again.
+ * second search, or a sample after a search, does not read the same thing again. A table's columns are kept under
+ * the name they were read by, and also under the schema and table that the catalog returned with them. A name with
+ * no schema that the default schema's table list, once read, holds exactly as stored is looked up under that schema,
+ * because the catalog reads such a name in its default schema. So `orders` and `public.orders` share one read on
+ * PostgreSQL. A read that fails is forgotten, so that a later call reads again.
  */
-export function cachedCatalog(reader: CatalogReader): CatalogReader {
+export function cachedCatalog(reader: CatalogReader): CachedCatalog {
   let tables: Promise<CatalogTable[]> | undefined;
+  let known: CatalogTable[] | undefined;
   const columns = new Map<string, Promise<CatalogColumn[]>>();
+  const keyOf = (table: string) => {
+    const t = /[."]/.test(table) ? undefined : known?.find((k) => k.name === table);
+    return t ? `${t.schema}.${t.name}` : table;
+  };
   return {
     tables() {
       if (!tables) {
         const p = reader.tables();
         tables = p;
-        p.catch(() => {
-          if (tables === p) tables = undefined;
-        });
+        p.then(
+          (t) => {
+            if (tables === p) known = t;
+          },
+          () => {
+            if (tables === p) tables = undefined;
+          },
+        );
       }
       return tables;
     },
-    columns(table) {
-      let p = columns.get(table);
+    columns(table, onRead) {
+      const key = keyOf(table);
+      let p = columns.get(key);
       if (!p) {
+        onRead?.();
         const read = reader.columns(table);
-        columns.set(table, read);
-        read.catch(() => {
-          if (columns.get(table) === read) columns.delete(table);
-        });
+        columns.set(key, read);
+        read.then(
+          (cols) => {
+            const stored = cols[0] && `${cols[0].schema}.${cols[0].table}`;
+            if (stored && !columns.has(stored)) columns.set(stored, read);
+          },
+          () => {
+            if (columns.get(key) === read) columns.delete(key);
+          },
+        );
         p = read;
       }
       return p;
@@ -70,7 +96,8 @@ export function cachedCatalog(reader: CatalogReader): CatalogReader {
  * their column names, and of the text of each source's accepted field notes. The rows come tables first, then
  * columns, then notes, each kind in the order of the run's sources and then of the catalog. The search reads only
  * as far as it needs: it stops once it has one row more than SEARCH_LIMIT, which tells the bridge that the result
- * was cut. It sends no statement of the script's own; every read goes through `catalog`, which spends the budgets.
+ * was cut. It sends no statement of the script's own; every read goes through `catalog`, which the bridge does not
+ * charge to the statement budget, as the design note says the search sends no statement.
  */
 export async function searchCatalog(
   text: string,

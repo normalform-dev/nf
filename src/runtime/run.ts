@@ -3,7 +3,7 @@
 // the mode of the run, the budgets, the evidence and the journal all live here, the same for every engine.
 import { createHash, randomBytes } from "node:crypto";
 import type { Adapter, CatalogColumn, Column, DialectCard, ExecuteResult, Identity, Transaction } from "../../spec/adapter.js";
-import { cachedCatalog, measuresOf, PROFILE_COLUMNS, PROFILE_TOP, profileParts, profileRow, SAMPLE_DEFAULT, SAMPLE_MAX, sampleParts, SEARCH_COLUMNS, SEARCH_LIMIT, searchCatalog } from "./catalog-content.js";
+import { type CachedCatalog, cachedCatalog, measuresOf, PROFILE_COLUMNS, PROFILE_TOP, profileParts, profileRow, SAMPLE_DEFAULT, SAMPLE_MAX, sampleParts, SEARCH_COLUMNS, SEARCH_LIMIT, searchCatalog } from "./catalog-content.js";
 import { type Code, DbError, EXIT, type Exit, exitOf, GuardError, RestrictedError, SignOnError, STOP_EXIT, StopError, UsageError } from "./errors.js";
 import { guardRefusal, refusalMessage } from "./guard.js";
 import { type EarlierRun, type JournalEntry, readRun, RunFolder } from "./journal.js";
@@ -585,12 +585,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     /**
      * The catalog reads that check a named tool's template parameters. They are not evidence, but each spends one
      * statement of the budget, as a catalog call does, after the time budget is checked, and holds the source's slot.
+     * With `charge` false a read spends no statement, for the reads behind catalog content (see catalogFor).
      */
-    const catalogReader = (adapter: Adapter, sourceName: string): CatalogReader => {
+    const catalogReader = (adapter: Adapter, sourceName: string, charge = true): CatalogReader => {
       const read = async <T>(f: () => Promise<T>): Promise<T> => {
         if (fatal) stop(fatal.code as keyof typeof STOP_EXIT, fatal.message);
         if (performance.now() > deadline) stop("TIME_EXCEEDED", `the time budget of ${limits.seconds} s is spent`);
-        takeStatements(1);
+        if (charge) takeStatements(1);
         const sem = semaphores.get(sourceName)!;
         await sem.acquire();
         try {
@@ -603,12 +604,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     };
     /**
      * The catalog reads of catalog.search, catalog.sample and catalog.profile: catalogReader's, each made once per run
-     * and source and shared by every later call. Never used on a replay, which sends nothing.
+     * and source and shared by every later call. Never used on a replay, which sends nothing. They check the time
+     * budget and hold the source's slot, but spend no statement themselves: the design note has a search send no
+     * statement, so its reads of every table's columns cannot spend a budget that a schema of a few hundred tables
+     * would exceed. resolveTable charges the lookup of a sample's or a profile's table itself, when it reads.
      */
-    const catalogs = new Map<string, CatalogReader>();
-    const catalogFor = (source: string): CatalogReader => {
+    const catalogs = new Map<string, CachedCatalog>();
+    const catalogFor = (source: string): CachedCatalog => {
       let c = catalogs.get(source);
-      if (!c) catalogs.set(source, (c = cachedCatalog(catalogReader(adapters.get(source)!, source))));
+      if (!c) catalogs.set(source, (c = cachedCatalog(catalogReader(adapters.get(source)!, source, false))));
       return c;
     };
     /**
@@ -705,9 +709,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "catalog") {
           const name = String(c.name);
           const params = Array.isArray(c.params) ? c.params : [];
+          // Search checks its arguments first, so that any bad argument to it is BAD_ARGS, as the bridge schema says.
+          if (name === "search" && (params.length !== 1 || typeof params[0] !== "string" || !params[0].trim())) throw new UsageError("catalog.search(text): give the text to look for", "BAD_ARGS");
           if (!CATALOG_CALLS.has(name) || params.length > 1 || params.some((p) => typeof p !== "string")) throw new UsageError(`catalog.${name}: not a catalog call`, "SCRIPT_BAD_STATEMENT");
           if (name === "notes" && params.length !== 1) throw new UsageError("catalog.notes(table): name the table", "SCRIPT_BAD_STATEMENT");
-          if (name === "search" && (params.length !== 1 || !String(params[0]).trim())) throw new UsageError("catalog.search(text): give the text to look for", "BAD_ARGS");
           ev.statement = `catalog.${name}(${params.map((p) => JSON.stringify(p)).join(", ")})`;
           keyParts = [sourceName, kind, name, params];
         } else if (kind === "apply") {
@@ -1317,7 +1322,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (e!.error) throw new UsageError(unknown, "BAD_ARGS");
         return { columns: e!.columns as CatalogColumn[], restricted: (e!.restricted as string[] | undefined) ?? [] };
       }
-      const columns = await catalogFor(source).columns(table);
+      // The lookup costs one statement when the run reads it, and nothing when an earlier call already did.
+      const columns = await catalogFor(source).columns(table, () => takeStatements(1));
       if (!columns.length) {
         folder?.append({ key, ref: "", kind: "table", source, error: { code: "BAD_ARGS", message: unknown } });
         throw new UsageError(unknown, "BAD_ARGS");

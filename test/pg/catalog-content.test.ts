@@ -50,6 +50,26 @@ describe("the gate: catalog content on the seeded shop", () => {
     expect(envelope.budget.rows.spent).toBe(2);
   });
 
+  it("catalog.search finishes on a schema with more tables than the statement budget, and costs one statement", async () => {
+    const names = Array.from({ length: 250 }, (_, i) => `nf_extra_${i}`);
+    try {
+      await admin.query(names.map((n) => `CREATE TABLE public.${n} (c integer)`).join("; "));
+      const { exit, envelope } = await go("export default async () => [...await catalog.search('signup')].map((r) => r.column)");
+      expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+      expect(envelope.result).toEqual(["signup_date"]);
+      expect(envelope.budget.statements.spent).toBe(1);
+    } finally {
+      await admin.query(names.map((n) => `DROP TABLE IF EXISTS public.${n}`).join("; "));
+    }
+  }, 60_000);
+
+  it("a sample after a search names the table without its schema and does not look it up again", async () => {
+    const { exit, envelope } = await go("export default async () => { await catalog.search('signup'); await catalog.sample('orders', 1); }");
+    expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+    // The search's own statement and the sample's statement.
+    expect(envelope.budget.statements.spent).toBe(2);
+  });
+
   it("catalog.sample counts its rows against the rows budget", async () => {
     const { exit, envelope } = await go("export default async () => { const r = await catalog.sample('orders', 7); return [r.length, r.ref]; }");
     expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
