@@ -5,13 +5,14 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CASE_LIST, runConformance, SLOW_STATEMENT } from "../../src/conformance/index.js";
 import * as O from "../../src/conformance/oracle.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
-import { fakeAdapter, opts, type Rule, shopDatabase } from "./fake.js";
+import { type Fake, fakeAdapter, opts, type Rule, shopDatabase } from "./fake.js";
 import { cli, installSqliteExample, root } from "./packed.js";
 // @ts-expect-error: a plain JavaScript module without types
 import { generate } from "../../examples/seed.mjs";
@@ -103,11 +104,35 @@ describe("the fake adapter in shop mode", () => {
   it("names the adapter function behind a failure, and stops the level reached below it", async () => {
     // An adapter that reports a missing column as OTHER fails the error case of level 1.
     const wrong: Rule = { match: /nf_no_such_column/, error: { code: "OTHER", message: "no such column: nf_no_such_column" } };
-    const report = await runConformance({ connect: async () => fakeAdapter("shop", [SLOW, wrong], { shop }) });
+    const adapters: Fake[] = [];
+    const report = await runConformance({ connect: async () => adapters[adapters.push(fakeAdapter("shop", [SLOW, wrong], { shop })) - 1]! });
     expect(failures(report)).toEqual([
       expect.objectContaining({ id: "errors.common", level: 1, status: "fail", behind: "execute (error codes)", message: expect.stringContaining('failed with "OTHER"') }),
     ]);
     expect(report).toMatchObject({ declared: 3, reached: 0, ok: false });
+    // The level 3 cases write through the writer and could no longer count, so they do not run.
+    for (const c of report.cases.filter((c) => c.level === 3))
+      expect(c).toMatchObject({ status: "skipped", message: "a level 1 case failed, so the level 3 cases, which write through the writer, did not run" });
+    expect(adapters.flatMap((a) => a.sent).filter((t) => /^\s*UPDATE orders SET status = \?/.test(t))).toEqual([]);
+  }, 120_000);
+
+  it("refuses DENIED as proof that the engine refuses a write, and a level 2 card whose read-only rests on the account", async () => {
+    // The engine refuses nothing here: every write is answered DENIED, as for an account that lacks the grants.
+    const denied: Rule = { match: /^\s*(UPDATE|DELETE|INSERT|CREATE)\b/, error: { code: "DENIED", message: "permission denied" } };
+    const features = fakeAdapter("x", [], { shop }).card.features;
+    const level2 = (readOnly: "connection" | "identity", rules: Rule[]) => async () =>
+      fakeAdapter("shop", [SLOW, ...rules], { shop, card: { level: 2, features: { ...features, readOnly } } });
+
+    const identity = await runConformance({ connect: level2("identity", [denied]) });
+    expect(identity).toMatchObject({ declared: 2, reached: 1, ok: false });
+    expect(failures(identity)).toEqual([expect.objectContaining({ id: "readOnly.writes", message: expect.stringContaining('features.readOnly "identity"') })]);
+
+    const connection = await runConformance({ connect: level2("connection", [denied]) });
+    expect(connection).toMatchObject({ declared: 2, reached: 1, ok: false });
+    expect(failures(connection)).toEqual([expect.objectContaining({ id: "readOnly.writes", message: expect.stringContaining("failed with DENIED") })]);
+
+    // The same card passes when the engine itself refuses the write, which the fake's query_only connection does.
+    expect(await runConformance({ connect: level2("connection", []) })).toMatchObject({ declared: 2, reached: 2, ok: true });
   }, 120_000);
 
   it("fails a statement that outlives its deadline, and a card that claims more than the adapter does", async () => {
@@ -154,13 +179,50 @@ describe("the fake adapter in shop mode", () => {
   }, 120_000);
 });
 
-describe("the default fake", () => {
-  it("is not a seeded shop, so it reaches no level, and the report still lists every case", async () => {
-    const report = await runConformance({ connect: async () => fakeAdapter("db", [{ match: /./, rows: [] }], { writer: true }) });
-    expect(report).toMatchObject({ declared: 3, reached: 0, ok: false });
-    expect(report.cases).toHaveLength(CASE_LIST.length);
-    expect(failures(report).map((c) => c.id)).toContain("execute.parameters");
-    for (const c of failures(report)) expect(typeof c.message).toBe("string");
+describe("a database that is not the seeded shop", () => {
+  const writes = (sent: string[]) => sent.filter((t) => /\b(UPDATE|DELETE|INSERT|CREATE)\b/i.test(t));
+
+  it("stops the suite with NOT_SEEDED after reads alone, on the default fake", async () => {
+    const adapters: Fake[] = [];
+    const suite = runConformance({ connect: async () => adapters[adapters.push(fakeAdapter("db", [{ match: /./, rows: [] }], { writer: true })) - 1]! });
+    await expect(suite).rejects.toMatchObject({ code: "NOT_SEEDED", message: expect.stringMatching(/^source db: the database does not hold the seeded shop, so the conformance suite sent nothing that could write: regions has undefined rows/) });
+    expect(adapters).toHaveLength(1);
+    expect(adapters[0]!.closed).toBe(true);
+    expect(adapters[0]!.sent.length).toBeGreaterThan(0);
+    expect(adapters[0]!.sent.every((t) => /^SELECT /.test(t))).toBe(true);
+  });
+
+  it("leaves rows it did not write as they were, and writes nothing", async () => {
+    const own = shopDatabase();
+    const db = new DatabaseSync(own.uri);
+    try {
+      db.exec(`UPDATE customers SET name = 'Real Customer' WHERE id = ${O.CUSTOMER_42.id}`);
+      db.exec(`UPDATE orders SET status = 'held' WHERE id IN (${O.CHANGE_ORDER.id}, ${O.LEDGER_ORDER.id})`);
+      const adapters: Fake[] = [];
+      const suite = runConformance({ connect: async () => adapters[adapters.push(fakeAdapter("shop", [SLOW], { shop: own })) - 1]! });
+      await expect(suite).rejects.toMatchObject({ code: "NOT_SEEDED", message: expect.stringContaining('customer 42 is [{"name":"Real Customer"}]') });
+      await expect(suite).rejects.toMatchObject({ message: expect.stringContaining('order 7 has the status "held", and the shop gives it "shipped"') });
+      expect(writes(adapters.flatMap((a) => a.sent))).toEqual([]);
+      expect(db.prepare("SELECT id, status FROM orders WHERE id IN (7, 8) ORDER BY id").all()).toEqual([{ id: 7, status: "held" }, { id: 8, status: "held" }]);
+    } finally {
+      db.close();
+      own.close();
+    }
+  });
+
+  it("is a seeded shop when an order holds a marker an earlier run left, which the suite resets", async () => {
+    const own = shopDatabase();
+    const db = new DatabaseSync(own.uri);
+    try {
+      db.exec(`UPDATE orders SET status = 'nf_apply' WHERE id = ${O.CHANGE_ORDER.id}`);
+      const report = await runConformance({ connect: async () => fakeAdapter("shop", [SLOW], { shop: own }) });
+      expect(failures(report)).toEqual([]);
+      expect(report).toMatchObject({ declared: 3, reached: 3, ok: true });
+      expect(db.prepare("SELECT status FROM orders WHERE id = ?").get(O.CHANGE_ORDER.id)).toEqual({ status: O.CHANGE_ORDER.status });
+    } finally {
+      db.close();
+      own.close();
+    }
   }, 120_000);
 });
 

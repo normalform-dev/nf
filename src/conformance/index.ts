@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import type { Adapter, CatalogColumn, CatalogKey, DialectCard, ExecuteResult } from "../../spec/adapter.js";
+import { UsageError } from "../runtime/errors.js";
 import { CONTRACT_MAJOR, type Envelope, run, type RunOptions } from "../runtime/run.js";
 import * as O from "./oracle.js";
 
@@ -20,7 +21,7 @@ export interface ConformanceOptions {
   seed?(): Promise<void>;
   /** The highest level to test. Default: the level the card states. */
   level?: Level;
-  /** Passed to run(): allow a reading identity that holds a write privilege, as the source's nf.yaml may. */
+  /** Passed to run() as the source's allowWritableReader: allow a reading identity that holds a write privilege. */
   allowWritableReader?: boolean;
 }
 
@@ -383,15 +384,23 @@ const CASES: Case[] = [
     },
   },
   {
-    id: "readOnly.writes", level: 2, title: "The read path refuses plain writes with READ_ONLY or DENIED, and the data stays", behind: "execute, card.features.readOnly",
-    async run({ q, p, status }) {
+    id: "readOnly.writes", level: 2, title: "The engine refuses plain writes on the read path with READ_ONLY, and the data stays", behind: "execute, card.features.readOnly",
+    async run({ q, p, status, card }) {
+      check(card.features?.readOnly !== "identity",
+        'the card states features.readOnly "identity", so only the account refuses a write, and level 2 needs the engine to refuse it through the connection or the transaction');
       const writes = [
         `UPDATE orders SET status = 'nf_write' WHERE id = ${O.CHANGE_ORDER.id}`,
         `DELETE FROM order_lines WHERE id = ${O.ORDER_LINE_1.id}`,
         "INSERT INTO regions (id, name) VALUES (99, 'nf_write')",
         "CREATE TABLE nf_conformance_write (x INTEGER)",
       ];
-      for (const w of writes) await refusedWith(q(w), ["READ_ONLY", "DENIED"], w);
+      for (const w of writes) {
+        // DENIED shows only that the account lacks the privilege, which is level 1's floor, not that the engine refuses.
+        const e = await rejection(q(w), w);
+        check(e.code !== "DENIED", `${w} failed with DENIED (${String(e.message)}), which shows only that the account lacks the privilege. To prove that the engine refuses the write, test with a reading account that may write, and set allowWritableReader: true on the source`);
+        check(e.code === "READ_ONLY", `${w} failed with ${show(e.code)} (${String(e.message)}), and the contract's code is READ_ONLY`);
+        check(typeof e.message === "string" && e.message.length > 0, `${w} failed with no message`);
+      }
       check(Number(val((await q("SELECT COUNT(*) AS n FROM regions")).rows[0], "n")) === O.COUNTS.regions, "regions no longer has 5 rows");
       check(Number(val((await q(`SELECT COUNT(*) AS n FROM order_lines WHERE id = ${p(1)}`, [O.ORDER_LINE_1.id])).rows[0], "n")) === 1, "order line 1 is gone");
       check((await status(O.CHANGE_ORDER.id)) !== "nf_write", "the UPDATE changed the row");
@@ -533,12 +542,57 @@ const CASES: Case[] = [
   },
 ];
 
+/** The statuses the suite's own writes leave on orders 7 and 8 when a run stops half-way or a case fails. */
+const MARKERS = new Set(["nf_write", "nf_describe", "nf_rollback", "nf_commit", "nf_apply"]);
+
+/**
+ * Check, with plain reads, that the database holds the seeded shop before the suite sends anything that could
+ * write. The statements carry no parameters, so that an adapter whose binding is broken still answers them, and
+ * any error counts as "not the shop". Throws NOT_SEEDED when the database is not the shop, and otherwise returns
+ * the orders that hold one of the suite's markers.
+ */
+async function checkShop(adapter: Adapter) {
+  const read = async (text: string) => {
+    try {
+      return (await adapter.execute(text, [], { maxRows: 10, timeoutMs: CASE_TIMEOUT_MS })).rows;
+    } catch (e) {
+      const err = e as { code?: unknown; message?: unknown };
+      return `an error${err?.code ? ` ${String(err.code)}` : ""}: ${String(err?.message ?? e)}`;
+    }
+  };
+  const problems: string[] = [];
+  for (const [table, n] of Object.entries(O.COUNTS)) {
+    const rows = await read(`SELECT COUNT(*) AS n FROM ${table}`);
+    if (typeof rows === "string" || Number(val(rows[0], "n")) !== n) problems.push(`${table} has ${typeof rows === "string" ? rows : show(val(rows[0], "n"))} rows, and the shop has ${n}`);
+  }
+  const customer = await read(`SELECT name FROM customers WHERE id = ${O.CUSTOMER_42.id}`);
+  if (typeof customer === "string" || val(customer[0], "name") !== O.CUSTOMER_42.name)
+    problems.push(`customer ${O.CUSTOMER_42.id} is ${typeof customer === "string" ? customer : show(customer)}, and in the shop it is ${show(O.CUSTOMER_42.name)}`);
+  const marked: { id: number; status: string }[] = [];
+  for (const o of [O.CHANGE_ORDER, O.LEDGER_ORDER]) {
+    const rows = await read(`SELECT status FROM orders WHERE id = ${o.id}`);
+    const status = typeof rows === "string" ? undefined : val(rows[0], "status");
+    if (MARKERS.has(String(status))) marked.push(o);
+    else if (status !== o.status)
+      problems.push(`order ${o.id} has the status ${typeof rows === "string" ? rows : show(status)}, and the shop gives it ${show(o.status)}`);
+  }
+  if (problems.length)
+    throw new UsageError(
+      `source ${adapter.name}: the database does not hold the seeded shop, so the conformance suite sent nothing that could write: ${problems.join("; ")}. Run the suite only against a database that holds the shop of examples/seed.mjs and nothing else, and seed it again if an earlier run changed it`,
+      "NOT_SEEDED",
+    );
+  return marked;
+}
+
 /** The ids, levels and titles of the suite's cases, in the order they run. */
 export const CASE_LIST = CASES.map(({ id, level, title, behind }) => ({ id, level, title, behind }));
 
 const isLevel = (v: unknown): v is Level => v === 1 || v === 2 || v === 3;
 
-/** Run the suite against an adapter, and report the level it reaches. */
+/**
+ * Run the suite against an adapter, and report the level it reaches. Throws a UsageError with code NOT_SEEDED,
+ * having sent only reads, when the database does not hold the seeded shop.
+ */
 export async function runConformance(opts: ConformanceOptions): Promise<ConformanceReport> {
   const t0 = performance.now();
   const ranAt = new Date().toISOString();
@@ -573,13 +627,18 @@ export async function runConformance(opts: ConformanceOptions): Promise<Conforma
 
   const cases: CaseResult[] = [];
   try {
-    // A run of the suite that stopped half-way may have left an order changed. Put both back first.
-    if (tested >= 3 && adapter.transaction)
-      for (const o of [O.CHANGE_ORDER, O.LEDGER_ORDER]) await ctx.setStatus(o.id, o.status).catch(() => {});
+    // A run of the suite that stopped half-way may have left one of its markers on an order: reset it to the seed's status.
+    const marked = await checkShop(adapter);
+    if (tested >= 3 && adapter.transaction) for (const o of marked) await ctx.setStatus(o.id, o.status).catch(() => {});
     for (const c of CASES) {
       const base = { id: c.id, level: c.level, title: c.title, behind: c.behind };
       if (c.level > tested) {
         cases.push({ ...base, status: "skipped", message: `level ${c.level} is above the level tested, ${tested}` });
+        continue;
+      }
+      // A level 3 case writes through the writer. Once a level 1 case has failed it cannot count, so it does not run.
+      if (c.level === 3 && cases.some((r) => r.level === 1 && r.status === "fail")) {
+        cases.push({ ...base, status: "skipped", message: "a level 1 case failed, so the level 3 cases, which write through the writer, did not run" });
         continue;
       }
       const why = c.skip?.(ctx);

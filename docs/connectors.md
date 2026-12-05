@@ -166,7 +166,7 @@ The conformance suite tells you whether your connector really reaches the level 
 
 ### Load the shop into your database
 
-Create the four tables of `DDL` in [examples/seed.mjs](../examples/seed.mjs) in a database of your engine, and insert the rows that its `generate()` function returns. [examples/connectors/sqlite/seed.mjs](../examples/connectors/sqlite/seed.mjs) does this for SQLite in about 30 lines, and you can adapt it to your driver. Use a database that holds nothing else: at level 2 the suite checks that the read path refuses writes, and at level 3 it changes two orders through your `transaction` and puts them back.
+Create the four tables of `DDL` in [examples/seed.mjs](../examples/seed.mjs) in a database of your engine, and insert the rows that its `generate()` function returns. [examples/connectors/sqlite/seed.mjs](../examples/connectors/sqlite/seed.mjs) does this for SQLite in about 30 lines, and you can adapt it to your driver. Use a database that holds nothing else: at level 2 the suite checks that the read path refuses writes, and at level 3 it changes two orders through your `transaction` and then sets them to the seed's statuses. The suite first reads a few rows to check that the database holds the shop, and stops with `NOT_SEEDED` before it writes anything when it does not.
 
 ### Run the suite
 
