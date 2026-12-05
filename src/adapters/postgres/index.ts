@@ -328,6 +328,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
   const version = String(who.version);
 
   const card: DialectCard = {
+    contract: "1.0",
     engine: "postgresql",
     version,
     level: writer ? 3 : 2,
@@ -339,6 +340,9 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
       describe: true, describeExpressionTypes: true, exactDecimal: true, rowEstimate: true, returning: true,
       readOnly: "transaction", concurrentStatements: false,
     },
+    // Phase 1 fills sideEffectRoutines. sessionStatements stays empty: each statement runs alone in a
+    // read-only transaction that is rolled back, which undoes any setting it changes.
+    guard: { sideEffectRoutines: [], sessionStatements: [] },
     notes: [
       "Unquoted names fold to lower case; a quoted name must match the stored case.",
       "A WITH clause can hold INSERT, UPDATE or DELETE. Only the read-only transaction refuses it.",

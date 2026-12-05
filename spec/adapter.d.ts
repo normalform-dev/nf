@@ -3,6 +3,14 @@
 // The runtime (sandbox, bridge, guard, budgets, evidence, journal, propose and apply) is shared by
 // every engine. Everything in this file is per engine. An adapter is mostly a mapping from a driver
 // that already exists: prepare and describe, a row limit, the metadata calls, SQLSTATE, cancel.
+//
+// Contract version 1.0. An adapter names the version it implements in its card's `contract`. The
+// runtime refuses an adapter whose major version it does not support, and accepts any minor version
+// of a major it supports, because a minor version only adds optional members.
+//
+// Engine-specific calls live under the engine's namespace, such as "ibmi/visualExplain". An adapter
+// lists the ones it offers in `card.extensions` and implements them in `extensions`. They are always
+// optional: the runtime and the portable script API never require one.
 
 /** The portable types a value has when it crosses from an adapter to the runtime. */
 export type PortableType = "integer" | "decimal" | "float" | "text" | "boolean" | "date" | "timestamp" | "json" | "bytes" | "unknown";
@@ -31,6 +39,8 @@ export interface Column {
 
 /** A dialect card: what an agent and the runtime need to know about an engine, as data. */
 export interface DialectCard {
+  /** The version of this adapter contract the adapter implements, "MAJOR.MINOR", such as "1.0". */
+  contract: string;
   engine: string;
   version: string;
   /**
@@ -61,6 +71,28 @@ export interface DialectCard {
     /** False: the engine runs one statement at a time per session. */
     concurrentStatements: boolean;
   };
+  /**
+   * What the bridge refuses in `observe` mode, before a statement reaches the adapter. An engine whose
+   * read-only transaction already undoes and refuses these can leave a list empty.
+   */
+  guard: {
+    /**
+     * Routines with an effect outside the statement, such as reaching another server, signalling
+     * another session or writing a file. Lower case; a name may be schema-qualified ("pg_catalog.pg_sleep")
+     * and then matches only that qualified call, while an unqualified name matches the call with or
+     * without a schema. The bridge refuses a statement that calls one, outside string literals,
+     * quoted identifiers and comments.
+     */
+    sideEffectRoutines: string[];
+    /**
+     * Statements that change a session setting that outlives the statement, given as their leading
+     * keywords in upper case ("SET", "SET SESSION AUTHORIZATION"). The bridge refuses a statement that
+     * begins with one, after leading comments and white space.
+     */
+    sessionStatements: string[];
+  };
+  /** The engine-specific calls this adapter offers, each named "<engine>/<call>". */
+  extensions?: string[];
   /** Free text for the agent: the traps of this dialect, a few lines. */
   notes: string[];
 }
@@ -98,7 +130,10 @@ export interface AdapterError {
   sqlstate?: string;
   /** The engine's own message. */
   message: string;
-  /** 1-based character position in the statement, when the engine gives one. */
+  /**
+   * 1-based position in the statement, counted in Unicode code points, when the engine gives one. An
+   * adapter converts whatever unit its engine reports (bytes, UTF-16 units) to code points.
+   */
   position?: number;
   /** The real column or table names, from the engine or from the catalog. */
   candidates?: string[];
@@ -126,6 +161,8 @@ export interface ExecuteOptions {
   maxRows: number;
   /** The statement must finish within this many milliseconds; the adapter cancels it otherwise. */
   timeoutMs: number;
+  /** The evidence ref the runtime gives this call, such as "q3". `cancel(callId)` stops this statement only. */
+  callId?: string;
 }
 
 export interface Adapter {
@@ -160,7 +197,12 @@ export interface Adapter {
    * cannot sign on fails here with SIGN_ON_FAILED, not when the adapter connects.
    */
   transaction?<T>(fn: (tx: Transaction) => Promise<T>, options: { commit: boolean; timeoutMs: number }): Promise<T>;
-  /** Stop every statement this adapter has in flight. */
-  cancel(): Promise<void>;
+  /**
+   * With a call id, stop the statement running for that call and nothing else; an id that is not
+   * running is ignored. With no argument, stop every statement this adapter has in flight.
+   */
+  cancel(callId?: string): Promise<void>;
+  /** The calls named in `card.extensions`, keyed by the same names. */
+  extensions?: Record<string, (...args: unknown[]) => Promise<unknown>>;
   close(): Promise<void>;
 }
