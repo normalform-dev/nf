@@ -35,13 +35,22 @@ export class Ledger {
         } catch {
           throw new Error(`line ${i + 1} of ${this.path} is not JSON`);
         }
-        if (typeof line?.token !== "string" || !["applying", "applied", "rolled_back"].includes(line.state as string))
-          throw new Error(`line ${i + 1} of ${this.path} is not a ledger line: it needs a token and a state of applying, applied or rolled_back`);
+        if (
+          typeof line?.token !== "string" ||
+          !["applying", "applied", "rolled_back"].includes(line.state as string)
+        )
+          throw new Error(
+            `line ${i + 1} of ${this.path} is not a ledger line: it needs a token and a state of applying, applied or rolled_back`,
+          );
         if (line.token === token) found = line as LedgerLine;
       });
     return found;
   }
   append(line: Omit<LedgerLine, "at">) {
-    appendFileSync(this.path, JSON.stringify({ ...line, at: new Date().toISOString() }) + "\n", { mode: 0o600 });
+    appendFileSync(
+      this.path,
+      `${JSON.stringify({ ...line, at: new Date().toISOString() })}\n`,
+      { mode: 0o600 },
+    );
   }
 }

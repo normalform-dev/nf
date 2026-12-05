@@ -15,17 +15,35 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
-  Adapter, CatalogColumn, CatalogKey, CatalogSchema, CatalogTable, Column, ExecuteResult, Transaction,
+  Adapter,
+  CatalogColumn,
+  CatalogKey,
+  CatalogSchema,
+  CatalogTable,
+  Column,
+  ExecuteResult,
+  Transaction,
 } from "../../../spec/adapter.js";
 import { DbError, SignOnError, UsageError } from "../../runtime/errors.js";
 import { lex } from "../../runtime/lexer.js";
 import {
-  type MapepireCatalogKind, type MapepireCatalogOptions, type MapepireClient, type MapepireColumn, type MapepireConnectOptions,
-  MapepireError, startMapepire,
+  type MapepireCatalogKind,
+  type MapepireCatalogOptions,
+  type MapepireClient,
+  type MapepireColumn,
+  type MapepireConnectOptions,
+  MapepireError,
+  startMapepire,
 } from "./client.js";
 import { db2i } from "./profiles/db2i.js";
 import { postgresql } from "./profiles/postgresql.js";
-import { columnOf, type EngineProfile, portableType, type ProfileConfig, wireValue } from "./profiles/profile.js";
+import {
+  columnOf,
+  type EngineProfile,
+  type ProfileConfig,
+  portableType,
+  wireValue,
+} from "./profiles/profile.js";
 
 export const PROFILES: Record<string, EngineProfile> = { db2i, postgresql };
 
@@ -49,10 +67,16 @@ export interface MapepireConfig extends ProfileConfig {
  * A mapepire adapter also tells which database job its reader runs in, on Db2 for i, and the key a result column
  * of a given name has in a row, which nf types uses so that its field names are the rows' keys.
  */
-export type MapepireAdapter = Adapter & { readonly job: string | null; rowKey(name: string): string };
+export type MapepireAdapter = Adapter & {
+  readonly job: string | null;
+  rowKey(name: string): string;
+};
 
 /** Starts one client. Tests replace it to run the adapter against a stand-in server. */
-export type StartClient = (role: "reader" | "writer", connect: MapepireConnectOptions) => Promise<MapepireClient>;
+export type StartClient = (
+  role: "reader" | "writer",
+  connect: MapepireConnectOptions,
+) => Promise<MapepireClient>;
 
 const GRACE_MS = 2000;
 const BLOCK = 10_000;
@@ -64,48 +88,94 @@ const BLOCK = 10_000;
 export function mapepireDir(): string {
   if (process.env.NF_MAPEPIRE_DIR) return process.env.NF_MAPEPIRE_DIR;
   let dir = dirname(fileURLToPath(import.meta.url));
-  while (!existsSync(join(dir, "package.json")) && dirname(dir) !== dir) dir = dirname(dir);
+  while (!existsSync(join(dir, "package.json")) && dirname(dir) !== dir)
+    dir = dirname(dir);
   return join(dir, ".nf", "mapepire");
 }
 
-export async function connectMapepire(cfg: MapepireConfig): Promise<MapepireAdapter> {
+export async function connectMapepire(
+  cfg: MapepireConfig,
+): Promise<MapepireAdapter> {
   const profile = PROFILES[cfg.engine];
-  if (!profile) throw new UsageError(`sources.${cfg.name}.engine ${JSON.stringify(cfg.engine)}: use db2i or postgresql`, "BAD_CONFIG");
+  if (!profile)
+    throw new UsageError(
+      `sources.${cfg.name}.engine ${JSON.stringify(cfg.engine)}: use db2i or postgresql`,
+      "BAD_CONFIG",
+    );
   const dir = mapepireDir();
   const jar = cfg.jar || join(dir, "mapepire-server.jar");
   const driver = cfg.driver || join(dir, profile.driverJar);
-  for (const [field, path] of [["jar", jar], ["driver", driver]] as const) {
+  for (const [field, path] of [
+    ["jar", jar],
+    ["driver", driver],
+  ] as const) {
     if (!existsSync(path))
-      throw new UsageError(`sources.${cfg.name}.${field}: ${path} does not exist. Build the server and fetch the drivers with scripts/build-mapepire.sh, then set NF_MAPEPIRE_DIR or ${field}`, "BAD_CONFIG");
+      throw new UsageError(
+        `sources.${cfg.name}.${field}: ${path} does not exist. Build the server and fetch the drivers with scripts/build-mapepire.sh, then set NF_MAPEPIRE_DIR or ${field}`,
+        "BAD_CONFIG",
+      );
   }
   // The JVM writes a timestamp with a zone in its own time zone; in UTC the profile can write it as ISO 8601 with Z.
-  const start: StartClient = (_role, connect) => startMapepire({ jar, drivers: [driver], jvmArgs: ["-Duser.timezone=UTC"], ...(cfg.java ? { java: cfg.java } : {}) }, connect);
+  const start: StartClient = (_role, connect) =>
+    startMapepire(
+      {
+        jar,
+        drivers: [driver],
+        jvmArgs: ["-Duser.timezone=UTC"],
+        ...(cfg.java ? { java: cfg.java } : {}),
+      },
+      connect,
+    );
   return openMapepire(cfg, profile, start);
 }
 
 /** The adapter over a profile and a way to start clients. connectMapepire is the usual way in. */
-export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, start: StartClient): Promise<MapepireAdapter> {
-  const bad = (why: string) => new UsageError(`sources.${cfg.name}: ${why}`, "BAD_CONFIG");
+export async function openMapepire(
+  cfg: MapepireConfig,
+  profile: EngineProfile,
+  start: StartClient,
+): Promise<MapepireAdapter> {
+  const bad = (why: string) =>
+    new UsageError(`sources.${cfg.name}: ${why}`, "BAD_CONFIG");
   const problem = profile.problem(cfg);
   if (problem) throw bad(problem);
-  if (cfg.url && !cfg.url.startsWith(profile.urlPrefix)) throw bad(`url must start with ${profile.urlPrefix}`);
+  if (cfg.url && !cfg.url.startsWith(profile.urlPrefix))
+    throw bad(`url must start with ${profile.urlPrefix}`);
   // A password in the URL would travel in the server's trace; it belongs in password.
-  if (cfg.url && /password\s*=/i.test(cfg.url)) throw bad("put the password in password, not in the url");
+  if (cfg.url && /password\s*=/i.test(cfg.url))
+    throw bad("put the password in password, not in the url");
   if (cfg.writer && !profile.returning)
-    throw bad(`${profile.engine} has no INSERT, UPDATE or DELETE ... RETURNING, which propose needs, so the source cannot have a writer: remove writer`);
+    throw bad(
+      `${profile.engine} has no INSERT, UPDATE or DELETE ... RETURNING, which propose needs, so the source cannot have a writer: remove writer`,
+    );
 
   const cap = cfg.statementTimeoutMs ?? 30_000;
   const url = profile.url(cfg);
   const application = "normalform";
-  const reader = new Lane(async () => {
-    const c = await start("reader", { url, user: cfg.user, password: cfg.password, props: profile.readerProps(cfg), application });
-    await c.setAutoCommit(false);
-    return c;
-  }, async (c) => void (await c.rollback()));
+  const reader = new Lane(
+    async () => {
+      const c = await start("reader", {
+        url,
+        user: cfg.user,
+        password: cfg.password,
+        props: profile.readerProps(cfg),
+        application,
+      });
+      await c.setAutoCommit(false);
+      return c;
+    },
+    async (c) => void (await c.rollback()),
+  );
   const writerCfg = cfg.writer;
   const writer = writerCfg
     ? new Lane(async () => {
-        const c = await start("writer", { url, user: writerCfg.user, password: writerCfg.password, props: profile.writerProps(cfg), application });
+        const c = await start("writer", {
+          url,
+          user: writerCfg.user,
+          password: writerCfg.password,
+          props: profile.writerProps(cfg),
+          application,
+        });
         await c.setAutoCommit(false);
         return c;
       })
@@ -114,13 +184,38 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
   let n = 0;
   const nextId = () => `nf-${cfg.name}-${++n}`;
 
-  const mapError = (e: unknown, params: unknown[] = [], text?: string): unknown => {
-    if (e instanceof DbError || e instanceof UsageError || e instanceof SignOnError) return e;
-    if (e instanceof Started) return new DbError({ code: "OTHER", message: `source ${cfg.name}: the Mapepire server could not start again: ${e.message}` });
+  const mapError = (
+    e: unknown,
+    params: unknown[] = [],
+    text?: string,
+  ): unknown => {
+    if (
+      e instanceof DbError ||
+      e instanceof UsageError ||
+      e instanceof SignOnError
+    )
+      return e;
+    if (e instanceof Started)
+      return new DbError({
+        code: "OTHER",
+        message: `source ${cfg.name}: the Mapepire server could not start again: ${e.message}`,
+      });
     if (!(e instanceof MapepireError)) return e;
-    if (e.reason !== "request") return new DbError({ code: "OTHER", message: `source ${cfg.name}: ${e.message}` });
-    const code = e.timedOut || e.cancelled ? "TIMEOUT" : profile.errorCode(e.sqlstate, e.sqlCode, text);
-    return new DbError({ code, message: e.message, ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}), ...profile.errorDetail?.(e.message, params) });
+    if (e.reason !== "request")
+      return new DbError({
+        code: "OTHER",
+        message: `source ${cfg.name}: ${e.message}`,
+      });
+    const code =
+      e.timedOut || e.cancelled
+        ? "TIMEOUT"
+        : profile.errorCode(e.sqlstate, e.sqlCode, text);
+    return new DbError({
+      code,
+      message: e.message,
+      ...(e.sqlstate ? { sqlstate: e.sqlstate } : {}),
+      ...profile.errorDetail?.(e.message, params),
+    });
   };
 
   const quote = '"';
@@ -128,20 +223,37 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
   const check = (text: string) => {
     const tokens = lex(text, { quote, dollarQuotes: false });
     const semi = tokens.findIndex((t) => t.kind === "punct" && t.text === ";");
-    if (semi >= 0 && tokens.slice(semi).some((t) => !(t.kind === "punct" && t.text === ";")))
-      throw new DbError({ code: "SYNTAX", message: "one statement per call: nothing may follow a semicolon" });
+    if (
+      semi >= 0 &&
+      tokens.slice(semi).some((t) => !(t.kind === "punct" && t.text === ";"))
+    )
+      throw new DbError({
+        code: "SYNTAX",
+        message: "one statement per call: nothing may follow a semicolon",
+      });
     const refused = profile.refuse?.(text);
     if (refused) throw new DbError(refused);
   };
 
-  const ms = (timeoutMs: number) => Math.max(1, Math.min(cap, Math.floor(timeoutMs)));
+  const ms = (timeoutMs: number) =>
+    Math.max(1, Math.min(cap, Math.floor(timeoutMs)));
 
   /** Rows as arrays, read on the read path, at most `want` of them. */
-  const readRaw = (text: string, params: unknown[], maxRows: number, timeoutMs: number, callId?: string) =>
+  const readRaw = (
+    text: string,
+    params: unknown[],
+    maxRows: number,
+    timeoutMs: number,
+    callId?: string,
+  ) =>
     reader
       .run(callId, ms(timeoutMs), async (c, track) => {
         const want = Number.isFinite(maxRows) ? maxRows + 1 : Infinity;
-        let r = await c.query(text, params, { id: track(nextId()), rows: Math.min(want, BLOCK), timeoutMs: ms(timeoutMs) });
+        let r = await c.query(text, params, {
+          id: track(nextId()),
+          rows: Math.min(want, BLOCK),
+          timeoutMs: ms(timeoutMs),
+        });
         const columns = r.columns;
         const rows = [...r.rows];
         while (!r.done && rows.length < want) {
@@ -151,22 +263,40 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
         // A result that is done is closed on the server, but a prepared statement stays open until it is closed.
         if (!r.done || params.length) await c.closeQuery(r.id).catch(() => {});
         const truncated = rows.length > maxRows;
-        return { columns, rows: truncated ? rows.slice(0, maxRows) : rows, truncated };
+        return {
+          columns,
+          rows: truncated ? rows.slice(0, maxRows) : rows,
+          truncated,
+        };
       })
       .catch((e) => {
         throw mapError(e, params, text);
       });
 
-  const shape = (cols: MapepireColumn[], rows: unknown[][]): { columns: Column[]; rows: Record<string, unknown>[] } => {
+  const shape = (
+    cols: MapepireColumn[],
+    rows: unknown[][],
+  ): { columns: Column[]; rows: Record<string, unknown>[] } => {
     const columns = columnsOf(cols, profile);
-    return { columns, rows: rows.map((r) => Object.fromEntries(columns.map((col, i) => [col.name, wireValue(r[i], col)]))) };
+    return {
+      columns,
+      rows: rows.map((r) =>
+        Object.fromEntries(
+          columns.map((col, i) => [col.name, wireValue(r[i], col)]),
+        ),
+      ),
+    };
   };
 
   /** Read DatabaseMetaData, every row. */
   const meta = (kind: MapepireCatalogKind, o: MapepireCatalogOptions) =>
     reader
       .run(undefined, cap, async (c, track) => {
-        let r = await c.catalog(kind, { ...o, id: track(nextId()), rows: BLOCK });
+        let r = await c.catalog(kind, {
+          ...o,
+          id: track(nextId()),
+          rows: BLOCK,
+        });
         const rows = [...r.rows];
         while (!r.done) {
           r = await c.fetchMore(r.id, BLOCK);
@@ -181,48 +311,91 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
   // Sign on, and find out who we are and what that identity may do.
   let signOn: Awaited<ReturnType<EngineProfile["signOn"]>>;
   try {
-    signOn = await profile.signOn(async (text, params = []) => (await readRaw(text, params, Infinity, cap)).rows, cfg);
+    signOn = await profile.signOn(
+      async (text, params = []) =>
+        (await readRaw(text, params, Infinity, cap)).rows,
+      cfg,
+    );
   } catch (e) {
     await reader.close();
-    const why = e instanceof Started ? e.message : e instanceof Error ? e.message : String(e);
-    throw new SignOnError(cfg.name, `source ${cfg.name}: sign-on failed: ${why}`);
+    const why =
+      e instanceof Started
+        ? e.message
+        : e instanceof Error
+          ? e.message
+          : String(e);
+    throw new SignOnError(
+      cfg.name,
+      `source ${cfg.name}: sign-on failed: ${why}`,
+    );
   }
   const level = writer ? 3 : 2;
   const card = profile.card(signOn.version, level);
-  const fold = card.identifiers.unquotedFold === "upper" ? (s: string) => s.toUpperCase() : (s: string) => s.toLowerCase();
+  const fold =
+    card.identifiers.unquotedFold === "upper"
+      ? (s: string) => s.toUpperCase()
+      : (s: string) => s.toLowerCase();
 
   /** A schema and a table from "table" or "schema.table": a quoted part as written, an unquoted part folded. */
   const nameOf = (table: string) => {
-    const parts = (table.match(/"(?:[^"]|"")*"|[^.]+/g) ?? []).map((p) => (p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold(p.trim())));
-    return parts.length > 1 ? { schema: parts.slice(0, -1).join("."), table: parts[parts.length - 1]! } : { schema: signOn.defaultSchema, table: parts[0] ?? "" };
+    const parts = (table.match(/"(?:[^"]|"")*"|[^.]+/g) ?? []).map((p) =>
+      p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold(p.trim()),
+    );
+    return parts.length > 1
+      ? {
+          schema: parts.slice(0, -1).join("."),
+          table: parts[parts.length - 1]!,
+        }
+      : { schema: signOn.defaultSchema, table: parts[0] ?? "" };
   };
 
   const catalog = {
     async schemas(): Promise<CatalogSchema[]> {
-      return (await meta("schemas", {})).map((r) => ({ schema: String(r[0]), default: String(r[0]) === signOn.defaultSchema }));
+      return (await meta("schemas", {})).map((r) => ({
+        schema: String(r[0]),
+        default: String(r[0]) === signOn.defaultSchema,
+      }));
     },
     async tables(schema?: string): Promise<CatalogTable[]> {
-      const s = schema === undefined ? signOn.defaultSchema : nameOf(`${schema}.x`).schema;
+      const s =
+        schema === undefined
+          ? signOn.defaultSchema
+          : nameOf(`${schema}.x`).schema;
       const out: CatalogTable[] = [];
       for (const r of await meta("tables", { schema: s })) {
         if (String(r[1]) !== s) continue;
         const kind = TABLE_KINDS[String(r[3]).toUpperCase()];
         if (kind) out.push({ schema: s, name: String(r[2]), kind, rows: null });
       }
-      return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return out.sort((a, b) =>
+        a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
+      );
     },
     async columns(table: string): Promise<CatalogColumn[]> {
       const t = nameOf(table);
-      const pk = new Set((await catalog.keys(table)).find((k) => k.kind === "primary")?.columns ?? []);
+      const pk = new Set(
+        (await catalog.keys(table)).find((k) => k.kind === "primary")
+          ?.columns ?? [],
+      );
       // JDBC takes patterns, in which _ and % match any character, so the rows are filtered to the exact names.
-      const rows = (await meta("columns", { schema: t.schema, table: t.table })).filter((r) => r[1] === t.schema && r[2] === t.table);
+      const rows = (
+        await meta("columns", { schema: t.schema, table: t.table })
+      ).filter((r) => r[1] === t.schema && r[2] === t.table);
       return rows
         .map((r) => {
           const type = portableType(Number(r[4]), String(r[5]));
           return {
-            schema: t.schema, table: t.table, name: String(r[3]), position: Number(r[16]), type, nativeType: String(r[5]),
-            scale: type === "decimal" && r[8] !== null ? Number(r[8]) : null, nullable: Number(r[10]) === 1,
-            default: r[12] === null || r[12] === undefined ? null : String(r[12]), primaryKey: pk.has(String(r[3])),
+            schema: t.schema,
+            table: t.table,
+            name: String(r[3]),
+            position: Number(r[16]),
+            type,
+            nativeType: String(r[5]),
+            scale: type === "decimal" && r[8] !== null ? Number(r[8]) : null,
+            nullable: Number(r[10]) === 1,
+            default:
+              r[12] === null || r[12] === undefined ? null : String(r[12]),
+            primaryKey: pk.has(String(r[3])),
           };
         })
         .sort((a, b) => a.position - b.position);
@@ -230,22 +403,44 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
     async keys(table: string): Promise<CatalogKey[]> {
       const t = nameOf(table);
       const keys: CatalogKey[] = [];
-      const primary = (await meta("primary_keys", { schema: t.schema, table: t.table })).filter((r) => r[1] === t.schema && r[2] === t.table);
+      const primary = (
+        await meta("primary_keys", { schema: t.schema, table: t.table })
+      ).filter((r) => r[1] === t.schema && r[2] === t.table);
       if (primary.length) {
         primary.sort((a, b) => Number(a[4]) - Number(b[4]));
-        keys.push({ schema: t.schema, table: t.table, kind: "primary", name: (primary[0]![5] as string | null) ?? null, columns: primary.map((r) => String(r[3])), references: null });
+        keys.push({
+          schema: t.schema,
+          table: t.table,
+          kind: "primary",
+          name: (primary[0]![5] as string | null) ?? null,
+          columns: primary.map((r) => String(r[3])),
+          references: null,
+        });
       }
       const foreign = new Map<string, unknown[][]>();
-      for (const r of await meta("foreign_keys", { schema: t.schema, table: t.table })) {
+      for (const r of await meta("foreign_keys", {
+        schema: t.schema,
+        table: t.table,
+      })) {
         if (r[5] !== t.schema || r[6] !== t.table) continue;
         const name = String(r[11] ?? `${r[1]}.${r[2]}`);
         foreign.set(name, [...(foreign.get(name) ?? []), r]);
       }
-      for (const [name, rows] of [...foreign].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+      for (const [name, rows] of [...foreign].sort(([a], [b]) =>
+        a < b ? -1 : a > b ? 1 : 0,
+      )) {
         rows.sort((a, b) => Number(a[8]) - Number(b[8]));
         keys.push({
-          schema: t.schema, table: t.table, kind: "foreign", name, columns: rows.map((r) => String(r[7])),
-          references: { schema: String(rows[0]![1]), table: String(rows[0]![2]), columns: rows.map((r) => String(r[3])) },
+          schema: t.schema,
+          table: t.table,
+          kind: "foreign",
+          name,
+          columns: rows.map((r) => String(r[7])),
+          references: {
+            schema: String(rows[0]![1]),
+            table: String(rows[0]![2]),
+            columns: rows.map((r) => String(r[3])),
+          },
         });
       }
       return keys;
@@ -275,7 +470,11 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
     rowKey: (name) => profile.columnName(name),
     fragments: profile.fragments,
     describe,
-    async execute(text, params, { maxRows, timeoutMs, callId }): Promise<ExecuteResult> {
+    async execute(
+      text,
+      params,
+      { maxRows, timeoutMs, callId },
+    ): Promise<ExecuteResult> {
       check(text);
       const r = await readRaw(text, params, maxRows, timeoutMs, callId);
       return { ...shape(r.columns, r.rows), truncated: r.truncated };
@@ -284,48 +483,72 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
       check(text);
       // An engine that gives no estimate still prepares the statement, so a statement it cannot run fails here.
       if (!card.features.rowEstimate) await describe(text);
-      return profile.explain(async (t, p = []) => (await readRaw(t, p, Infinity, cap)).rows, text, params);
+      return profile.explain(
+        async (t, p = []) => (await readRaw(t, p, Infinity, cap)).rows,
+        text,
+        params,
+      );
     },
     catalog,
     ...(writer && writerCfg
       ? {
           writerUser: writerCfg.user,
-          async transaction<T>(fn: (tx: Transaction) => Promise<T>, { commit, timeoutMs }: { commit: boolean; timeoutMs: number }): Promise<T> {
+          async transaction<T>(
+            fn: (tx: Transaction) => Promise<T>,
+            { commit, timeoutMs }: { commit: boolean; timeoutMs: number },
+          ): Promise<T> {
             try {
-              return await writer.run(undefined, ms(timeoutMs), async (c, track) => {
-                const tx: Transaction = {
-                  async execute(text, params) {
-                    check(text);
-                    try {
-                      let r = await c.query(text, params, { id: track(nextId()), rows: BLOCK });
-                      const columns = r.columns;
-                      const rows = [...r.rows];
-                      while (!r.done) {
-                        r = await c.fetchMore(r.id, BLOCK);
-                        rows.push(...r.rows);
+              return await writer.run(
+                undefined,
+                ms(timeoutMs),
+                async (c, track) => {
+                  const tx: Transaction = {
+                    async execute(text, params) {
+                      check(text);
+                      try {
+                        let r = await c.query(text, params, {
+                          id: track(nextId()),
+                          rows: BLOCK,
+                        });
+                        const columns = r.columns;
+                        const rows = [...r.rows];
+                        while (!r.done) {
+                          r = await c.fetchMore(r.id, BLOCK);
+                          rows.push(...r.rows);
+                        }
+                        if (params.length)
+                          await c.closeQuery(r.id).catch(() => {});
+                        return {
+                          ...shape(columns, rows),
+                          truncated: false,
+                          ...(r.updateCount >= 0
+                            ? { affectedRows: r.updateCount }
+                            : {}),
+                        };
+                      } catch (e) {
+                        throw mapError(e, params, text);
                       }
-                      if (params.length) await c.closeQuery(r.id).catch(() => {});
-                      return { ...shape(columns, rows), truncated: false, ...(r.updateCount >= 0 ? { affectedRows: r.updateCount } : {}) };
-                    } catch (e) {
-                      throw mapError(e, params, text);
-                    }
-                  },
-                };
-                try {
-                  const out = await fn(tx);
-                  // The server runs commit as soon as it arrives, so every statement above has had its reply.
-                  await (commit ? c.commit() : c.rollback());
-                  return out;
-                } catch (e) {
-                  await c.rollback().catch(() => writer.discard(c));
-                  throw e;
-                }
-              });
+                    },
+                  };
+                  try {
+                    const out = await fn(tx);
+                    // The server runs commit as soon as it arrives, so every statement above has had its reply.
+                    await (commit ? c.commit() : c.rollback());
+                    return out;
+                  } catch (e) {
+                    await c.rollback().catch(() => writer.discard(c));
+                    throw e;
+                  }
+                },
+              );
             } catch (e) {
               // The writer signs on here, the first time a transaction needs it, so that a wrong writer password
               // fails the change that needs the writer and not a run that only reads.
               if (e instanceof Started)
-                throw new DbError({ code: "SIGN_ON_FAILED", message: `source ${cfg.name}: sign-on of the writer ${writerCfg.user} failed: ${e.message}` });
+                throw new DbError({
+                  code: "SIGN_ON_FAILED",
+                  message: `source ${cfg.name}: sign-on of the writer ${writerCfg.user} failed: ${e.message}`,
+                });
               throw mapError(e);
             }
           },
@@ -344,8 +567,14 @@ export async function openMapepire(cfg: MapepireConfig, profile: EngineProfile, 
 }
 
 const TABLE_KINDS: Record<string, "table" | "view"> = {
-  TABLE: "table", "BASE TABLE": "table", "PARTITIONED TABLE": "table", "FOREIGN TABLE": "table", "SYSTEM TABLE": "table",
-  "MATERIALIZED QUERY TABLE": "table", VIEW: "view", "MATERIALIZED VIEW": "view",
+  TABLE: "table",
+  "BASE TABLE": "table",
+  "PARTITIONED TABLE": "table",
+  "FOREIGN TABLE": "table",
+  "SYSTEM TABLE": "table",
+  "MATERIALIZED QUERY TABLE": "table",
+  VIEW: "view",
+  "MATERIALIZED VIEW": "view",
 };
 
 /**
@@ -357,7 +586,10 @@ function columnsOf(cols: MapepireColumn[], profile: EngineProfile): Column[] {
   return cols.map((c) => {
     const name = profile.columnName(c.label || c.name);
     if (seen.has(name))
-      throw new DbError({ code: "OTHER", message: `the result has more than one column named ${name}: give each column a distinct alias (expr AS name)` });
+      throw new DbError({
+        code: "OTHER",
+        message: `the result has more than one column named ${name}: give each column a distinct alias (expr AS name)`,
+      });
     seen.add(name);
     return columnOf(c, name);
   });
@@ -384,7 +616,10 @@ class Lane {
   /** Runs after every call that reached the server, such as the read path's rollback. */
   private readonly after: ((c: MapepireClient) => Promise<void>) | undefined;
 
-  constructor(start: () => Promise<MapepireClient>, after?: (c: MapepireClient) => Promise<void>) {
+  constructor(
+    start: () => Promise<MapepireClient>,
+    after?: (c: MapepireClient) => Promise<void>,
+  ) {
     this.start = start;
     this.after = after;
   }
@@ -395,7 +630,8 @@ class Lane {
   }
 
   private async ensure(): Promise<MapepireClient> {
-    if (this.closed) throw new MapepireError("the source is closed", { reason: "closed" });
+    if (this.closed)
+      throw new MapepireError("the source is closed", { reason: "closed" });
     if (this.client) return this.client;
     try {
       this.client = await this.start();
@@ -414,10 +650,21 @@ class Lane {
 
   /** Stop the calls with this call id, or every call. */
   stop(callId?: string) {
-    for (const call of [...this.calls]) if (callId === undefined || call.callId === callId) call.stop(new DbError({ code: "TIMEOUT", message: "the statement was cancelled" }));
+    for (const call of [...this.calls])
+      if (callId === undefined || call.callId === callId)
+        call.stop(
+          new DbError({
+            code: "TIMEOUT",
+            message: "the statement was cancelled",
+          }),
+        );
   }
 
-  run<T>(callId: string | undefined, timeoutMs: number, fn: (c: MapepireClient, track: (requestId: string) => string) => Promise<T>): Promise<T> {
+  run<T>(
+    callId: string | undefined,
+    timeoutMs: number,
+    fn: (c: MapepireClient, track: (requestId: string) => string) => Promise<T>,
+  ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       let state: "waiting" | "running" | "done" = "waiting";
       let stopped: DbError | undefined;
@@ -436,13 +683,23 @@ class Lane {
             reject(why);
             return;
           }
-          if (client && requestId) void client.cancel(requestId).catch(() => {});
+          if (client && requestId)
+            void client.cancel(requestId).catch(() => {});
           grace ??= setTimeout(() => {
             if (state !== "done") this.discard(client);
           }, GRACE_MS);
         },
       };
-      const deadline = setTimeout(() => call.stop(new DbError({ code: "TIMEOUT", message: `the statement ran past its deadline of ${timeoutMs} ms and was cancelled` })), timeoutMs);
+      const deadline = setTimeout(
+        () =>
+          call.stop(
+            new DbError({
+              code: "TIMEOUT",
+              message: `the statement ran past its deadline of ${timeoutMs} ms and was cancelled`,
+            }),
+          ),
+        timeoutMs,
+      );
       this.calls.add(call);
       const mine = this.tail.then(async () => {
         if (state === "done") return;
@@ -453,14 +710,16 @@ class Lane {
           resolve(await fn(client, (id) => (requestId = id)));
         } catch (e) {
           // A server that exited, or that this lane closed, is replaced before the next call.
-          if (e instanceof MapepireError && e.reason !== "request") this.discard(client);
+          if (e instanceof MapepireError && e.reason !== "request")
+            this.discard(client);
           reject(stopped ?? e);
         } finally {
           state = "done";
           this.calls.delete(call);
           clearTimeout(deadline);
           clearTimeout(grace);
-          if (client && this.client === client && this.after) await this.after(client).catch(() => this.discard(client));
+          if (client && this.client === client && this.after)
+            await this.after(client).catch(() => this.discard(client));
         }
       });
       this.tail = mine.catch(() => {});

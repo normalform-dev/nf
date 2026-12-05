@@ -7,7 +7,9 @@ import { seed } from "../examples/seed.mjs";
 
 const name = process.argv[2];
 if (!name || !/^[a-z][a-z0-9_]{0,40}$/.test(name)) {
-  console.error("usage: node scripts/test-db.mjs <name>   (lower-case letters, digits and _)");
+  console.error(
+    "usage: node scripts/test-db.mjs <name>   (lower-case letters, digits and _)",
+  );
   process.exit(2);
 }
 const base = `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}`;
@@ -24,8 +26,14 @@ const db = new pg.Client({ connectionString: `${base}/${name}` });
 await db.connect();
 await db.query("REVOKE CREATE ON SCHEMA public FROM PUBLIC");
 await db.query("GRANT USAGE ON SCHEMA public TO nf_reader, nf_writer");
-await db.query("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO nf_reader");
-await db.query("ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nf_writer");
+await db.query(
+  "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT ON TABLES TO nf_reader",
+);
+await db.query(
+  "ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO nf_writer",
+);
 await db.end();
 
-console.log(JSON.stringify({ database: name, ...(await seed(`${base}/${name}`)) }));
+console.log(
+  JSON.stringify({ database: name, ...(await seed(`${base}/${name}`)) }),
+);

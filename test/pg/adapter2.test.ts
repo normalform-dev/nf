@@ -8,7 +8,10 @@ import { connectPostgres } from "../../src/adapters/postgres/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 
 const root = new URL("../../", import.meta.url).pathname;
-const shop = resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop");
+const shop = resolveSource(
+  loadConfig(join(root, "examples", "nf.yaml")),
+  "shop",
+);
 
 let a: Adapter;
 beforeAll(async () => {
@@ -24,16 +27,38 @@ describe("arrays with a delimiter other than a comma", () => {
 
   it("keeps a box[] as PostgreSQL's array text with type unknown, on the read path", async () => {
     const r = await a.execute(text, [], { maxRows: 10, timeoutMs: 10_000 });
-    expect(r.rows).toEqual([{ boxes: "{(1,1),(0,0);(3,3),(2,2)}", grid: "{{(1,1),(0,0)};{NULL}}", none: null, ints: [1, 2] }]);
-    expect(r.columns.map((c) => c.type)).toEqual(["unknown", "unknown", "unknown", "unknown"]);
+    expect(r.rows).toEqual([
+      {
+        boxes: "{(1,1),(0,0);(3,3),(2,2)}",
+        grid: "{{(1,1),(0,0)};{NULL}}",
+        none: null,
+        ints: [1, 2],
+      },
+    ]);
+    expect(r.columns.map((c) => c.type)).toEqual([
+      "unknown",
+      "unknown",
+      "unknown",
+      "unknown",
+    ]);
   });
 
   it("does the same on the writer path", async () => {
-    const r = await a.transaction!((tx) => tx.execute(text, []), { commit: false, timeoutMs: 10_000 });
-    expect(r.rows[0]).toEqual({ boxes: "{(1,1),(0,0);(3,3),(2,2)}", grid: "{{(1,1),(0,0)};{NULL}}", none: null, ints: [1, 2] });
+    const r = await a.transaction!((tx) => tx.execute(text, []), {
+      commit: false,
+      timeoutMs: 10_000,
+    });
+    expect(r.rows[0]).toEqual({
+      boxes: "{(1,1),(0,0);(3,3),(2,2)}",
+      grid: "{{(1,1),(0,0)};{NULL}}",
+      none: null,
+      ints: [1, 2],
+    });
   });
 
   it("says so in the card's notes", () => {
-    expect(a.card.notes?.some((n) => n.includes("box") && n.includes("array text"))).toBe(true);
+    expect(
+      a.card.notes?.some((n) => n.includes("box") && n.includes("array text")),
+    ).toBe(true);
   });
 });

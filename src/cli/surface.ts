@@ -25,13 +25,25 @@ export interface Surface {
   /** The fields of ScriptMeta. */
   meta: { name: string; required: boolean; type: string; doc: string }[];
   /** Every error code, from CODES, CODE_DOCS and STOP_EXIT. */
-  codes: { code: string; exit: number; owner: string; meaning: string; next: string; endsRun: boolean }[];
+  codes: {
+    code: string;
+    exit: number;
+    owner: string;
+    meaning: string;
+    next: string;
+    endsRun: boolean;
+  }[];
   exits: { exit: number; meaning: string; codes: string[] }[];
   /**
    * The envelope's top-level fields, and the error's fields that the schema describes. detail is what a field holds
    * beyond the schema's one-line description, which the reference and nf guide envelope print after it.
    */
-  envelope: { field: string; required: boolean; description: string; detail?: string }[];
+  envelope: {
+    field: string;
+    required: boolean;
+    description: string;
+    detail?: string;
+  }[];
   /** The budget keys and their defaults, null for a limit that is off by default. */
   limits: { key: string; default: number | null }[];
   /** One line per global, for the MCP run tool's description. */
@@ -41,5 +53,8 @@ export interface Surface {
 let cached: Surface | undefined;
 /** The generated surface. It is read on first use, so that commands which never need it do not depend on the file. */
 export function surface(): Surface {
-  return (cached ??= JSON.parse(readFileSync(new URL("../generated/surface.json", import.meta.url), "utf8")) as Surface);
+  cached ??= JSON.parse(
+    readFileSync(new URL("../generated/surface.json", import.meta.url), "utf8"),
+  ) as Surface;
+  return cached;
 }

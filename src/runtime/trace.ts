@@ -8,7 +8,8 @@ import { endsOpen, type LexOptions } from "./lexer.js";
  * A value as sqlcommenter writes it: URL-encoded, then in single quotes. encodeURIComponent leaves ' and * as they
  * are, so both are encoded too: a value can then close neither its quotes nor the comment.
  */
-const encode = (v: string) => encodeURIComponent(v).replace(/'/g, "%27").replace(/\*/g, "%2A");
+const encode = (v: string) =>
+  encodeURIComponent(v).replace(/'/g, "%27").replace(/\*/g, "%2A");
 
 /** The comment for one call: /*nf_run='<id>',nf_ref='<ref>'*\/, keys in the order the phase 4 design note gives. */
 export function traceComment(runId: string, ref: string): string {
@@ -22,11 +23,18 @@ export function traceComment(runId: string, ref: string): string {
  * the engine would read the comment as part of that text, and would then report an error about text the script
  * never wrote. `options` say how the source's engine quotes, as the guard reads them from its card.
  */
-export function withTraceTag(text: string, runId: string, ref: string, options: LexOptions): string {
+export function withTraceTag(
+  text: string,
+  runId: string,
+  ref: string,
+  options: LexOptions,
+): string {
   if (endsOpen(text, options)) return text;
   const body = text.trimEnd();
   const comment = traceComment(runId, ref);
-  return body.endsWith(";") ? `${body.slice(0, -1)}\n${comment};` : `${body}\n${comment}`;
+  return body.endsWith(";")
+    ? `${body.slice(0, -1)}\n${comment};`
+    : `${body}\n${comment}`;
 }
 
 /**
@@ -38,12 +46,23 @@ export function withTraceTag(text: string, runId: string, ref: string, options: 
  * the places before the comment by the same amount with tags on and off. Positions count code points, as the
  * adapter contract says; the comment is ASCII, so its length is the same in either count.
  */
-export function untagError<E extends { message: string; position?: number }>(err: E, text: string, runId: string, ref: string): E {
+export function untagError<E extends { message: string; position?: number }>(
+  err: E,
+  text: string,
+  runId: string,
+  ref: string,
+): E {
   const comment = traceComment(runId, ref);
   const body = text.trimEnd();
   const at = [...(body.endsWith(";") ? body.slice(0, -1) : body)].length;
   const length = comment.length + 1;
-  const message = err.message.split(`\n${comment}`).join("").split(comment).join("");
+  const message = err.message
+    .split(`\n${comment}`)
+    .join("")
+    .split(comment)
+    .join("");
   const p = err.position;
-  return p !== undefined && p > at + length ? { ...err, message, position: p - length } : { ...err, message };
+  return p !== undefined && p > at + length
+    ? { ...err, message, position: p - length }
+    : { ...err, message };
 }

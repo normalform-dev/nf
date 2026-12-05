@@ -22,12 +22,28 @@ import * as nf from "normalform";
 console.log(JSON.stringify(Object.keys(nf).sort()));
 `;
     writeFileSync(join(project, "keys.mjs"), program);
-    const keys = JSON.parse(execFileSync(process.execPath, ["keys.mjs"], { cwd: project, encoding: "utf8" }));
-    expect(keys).toEqual(expect.arrayContaining(["connectMapepire", "connectPostgres", "loadConfig", "run", "runConformance"]));
+    const keys = JSON.parse(
+      execFileSync(process.execPath, ["keys.mjs"], {
+        cwd: project,
+        encoding: "utf8",
+      }),
+    );
+    expect(keys).toEqual(
+      expect.arrayContaining([
+        "connectMapepire",
+        "connectPostgres",
+        "loadConfig",
+        "run",
+        "runConformance",
+      ]),
+    );
   });
 
   it("runs a script with an adapter the program defines, and reads nf.yaml", () => {
-    writeFileSync(join(project, "nf.yaml"), "sources:\n  shop:\n    type: postgres\n    host: db.example\n");
+    writeFileSync(
+      join(project, "nf.yaml"),
+      "sources:\n  shop:\n    type: postgres\n    host: db.example\n",
+    );
     const program = `
 import { loadConfig, run } from "normalform";
 const card = {
@@ -50,12 +66,25 @@ const cfg = loadConfig("nf.yaml");
 console.log(JSON.stringify({ exit, ok: envelope.ok, result: envelope.result, statement: envelope.evidence[0].statement, source: cfg.sources.shop.host }));
 `;
     writeFileSync(join(project, "run.mjs"), program);
-    const out = JSON.parse(execFileSync(process.execPath, ["run.mjs"], { cwd: project, encoding: "utf8" }));
-    expect(out).toEqual({ exit: 0, ok: true, result: 42, statement: "SELECT $1", source: "db.example" });
+    const out = JSON.parse(
+      execFileSync(process.execPath, ["run.mjs"], {
+        cwd: project,
+        encoding: "utf8",
+      }),
+    );
+    expect(out).toEqual({
+      exit: 0,
+      ok: true,
+      result: 42,
+      statement: "SELECT $1",
+      source: "db.example",
+    });
   });
 
   it("gives TypeScript the entry's types and the adapter contract's", () => {
-    writeFileSync(join(project, "typed.ts"), `
+    writeFileSync(
+      join(project, "typed.ts"),
+      `
 import { run, type Adapter, type DialectCard, type Envelope, type RunOptions } from "normalform";
 const level: DialectCard["level"] = 3;
 const options: Pick<RunOptions, "runsDir"> = { runsDir: null };
@@ -63,8 +92,30 @@ export async function go(adapter: Adapter): Promise<Envelope> {
   return (await run({ script: "", sources: { a: { connect: async () => adapter } }, ...options })).envelope;
 }
 export { level };
-`);
-    writeFileSync(join(project, "tsconfig.json"), JSON.stringify({ compilerOptions: { module: "NodeNext", moduleResolution: "NodeNext", target: "ES2023", strict: true, noEmit: true, skipLibCheck: false, types: ["node"], typeRoots: [join(root, "node_modules", "@types")] }, files: ["typed.ts"] }));
-    expect(() => execFileSync(join(root, "node_modules", ".bin", "tsc"), ["-p", "tsconfig.json"], { cwd: project, encoding: "utf8" })).not.toThrow();
+`,
+    );
+    writeFileSync(
+      join(project, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: {
+          module: "NodeNext",
+          moduleResolution: "NodeNext",
+          target: "ES2023",
+          strict: true,
+          noEmit: true,
+          skipLibCheck: false,
+          types: ["node"],
+          typeRoots: [join(root, "node_modules", "@types")],
+        },
+        files: ["typed.ts"],
+      }),
+    );
+    expect(() =>
+      execFileSync(
+        join(root, "node_modules", ".bin", "tsc"),
+        ["-p", "tsconfig.json"],
+        { cwd: project, encoding: "utf8" },
+      ),
+    ).not.toThrow();
   });
 });

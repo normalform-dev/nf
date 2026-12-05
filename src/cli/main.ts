@@ -5,29 +5,56 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
-import { acceptNote, checkNotes, type NotesConnect, type NoteStatus, rejectNote, STATUSES } from "../notes/index.js";
-import { DbError, EXIT, exitOf, SignOnError, STOP_EXIT, StopError, UsageError } from "../runtime/errors.js";
+import { serveStdio } from "../mcp/index.js";
+import {
+  acceptNote,
+  checkNotes,
+  type NoteStatus,
+  type NotesConnect,
+  rejectNote,
+  STATUSES,
+} from "../notes/index.js";
+import {
+  DbError,
+  EXIT,
+  exitOf,
+  SignOnError,
+  STOP_EXIT,
+  StopError,
+  UsageError,
+} from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
 import type { Limits } from "../runtime/meta.js";
 import { ensureNfDir, ensureNfDirHolding } from "../runtime/nf-dir.js";
-import { checkContract, type Mode, readMeta, run, type SourceSpec } from "../runtime/run.js";
+import {
+  checkContract,
+  type Mode,
+  readMeta,
+  run,
+  type SourceSpec,
+} from "../runtime/run.js";
+import {
+  listSavedScripts,
+  loadSavedScript,
+  saveScriptFromRun,
+  scriptsDir,
+} from "../scripts/index.js";
 import { loadToolbox } from "../toolbox/load.js";
 import { toolsetTools } from "../toolbox/tools.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
-import { type ConnectorAdapter, conformancePath, connectSource } from "./connector.js";
-import { tablesDts, tsconfig } from "./typesgen.js";
-import { listSavedScripts, loadSavedScript, saveScriptFromRun, scriptsDir } from "../scripts/index.js";
-import { listRuns, runsDirOf, showRun } from "./runs.js";
-import { listSources } from "./sources.js";
-import { serveStdio } from "../mcp/index.js";
-import { hintOf } from "../runtime/hints.js";
+import {
+  type ConnectorAdapter,
+  conformancePath,
+  connectSource,
+} from "./connector.js";
 import { guideCommand } from "./guide.js";
 import {
   BUDGET_KEYS,
   commandHelp,
   formOf,
   formOptions,
-  type OptionDoc,
   OPTIONS,
+  type OptionDoc,
   type OptionValues,
   optionsOf,
   parseOptionsOf,
@@ -36,13 +63,20 @@ import {
   topHelp,
   VERSION,
 } from "./options.js";
+import { listRuns, runsDirOf, showRun } from "./runs.js";
+import { listSources } from "./sources.js";
+import { tablesDts, tsconfig } from "./typesgen.js";
 
 // --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
 const COMPACT = process.argv.slice(2).includes("--compact");
-const out = (doc: unknown) => process.stdout.write(JSON.stringify(doc, null, COMPACT ? 0 : 2) + "\n");
-const err = (line: string) => process.stderr.write(line + "\n");
+const out = (doc: unknown) =>
+  process.stdout.write(`${JSON.stringify(doc, null, COMPACT ? 0 : 2)}\n`);
+const err = (line: string) => process.stderr.write(`${line}\n`);
 
-const unknownCommand = (cmd: string) => new UsageError(`unknown command ${cmd}: give the command first, then its options. Commands: ${TOP_COMMANDS.join(", ")}`);
+const unknownCommand = (cmd: string) =>
+  new UsageError(
+    `unknown command ${cmd}: give the command first, then its options. Commands: ${TOP_COMMANDS.join(", ")}`,
+  );
 
 function readScript(file: string | undefined): { text: string; path: string } {
   if (!file) throw new UsageError("give a script file, or - for stdin");
@@ -61,17 +95,26 @@ function parseJsonArg(v: string | undefined): unknown {
     try {
       text = readFileSync(v.slice(1), "utf8");
     } catch (e) {
-      throw new UsageError(`--args ${v}: cannot read the file: ${(e as Error).message}`, "BAD_ARGS");
+      throw new UsageError(
+        `--args ${v}: cannot read the file: ${(e as Error).message}`,
+        "BAD_ARGS",
+      );
     }
   }
   try {
     return JSON.parse(text);
   } catch (e) {
-    throw new UsageError(`--args is not JSON: ${(e as Error).message}`, "BAD_ARGS");
+    throw new UsageError(
+      `--args is not JSON: ${(e as Error).message}`,
+      "BAD_ARGS",
+    );
   }
 }
 
-function parseBudget(v: string | undefined, base?: Record<string, number>): Partial<Limits> {
+function parseBudget(
+  v: string | undefined,
+  base?: Record<string, number>,
+): Partial<Limits> {
   const b: Record<string, number> = { ...(base ?? {}) };
   if (v === undefined) return b;
   for (const kv of v.split(",")) {
@@ -82,8 +125,15 @@ function parseBudget(v: string | undefined, base?: Record<string, number>): Part
     // reports their limits as integers. A plain decimal pattern also refuses an empty value, which Number() reads as 0.
     const pattern = k === "seconds" ? /^\d+(\.\d+)?$/ : /^\d+$/;
     const num = Number(n);
-    if (eq < 0 || !(BUDGET_KEYS as readonly string[]).includes(k) || !pattern.test(n) || !Number.isFinite(num))
-      throw new UsageError(`--budget ${kv}: use key=value with a key of ${BUDGET_KEYS.join(", ")}, and a whole number of 0 or more (seconds may be fractional)`);
+    if (
+      eq < 0 ||
+      !(BUDGET_KEYS as readonly string[]).includes(k) ||
+      !pattern.test(n) ||
+      !Number.isFinite(num)
+    )
+      throw new UsageError(
+        `--budget ${kv}: use key=value with a key of ${BUDGET_KEYS.join(", ")}, and a whole number of 0 or more (seconds may be fractional)`,
+      );
     b[k] = base?.[k] !== undefined ? Math.min(base[k]!, num) : num;
   }
   return b as Partial<Limits>;
@@ -97,7 +147,10 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
       connect: () => connectSource(s, cfg.path),
       allowWritableReader: s.allowWritableReader === true,
       // loadConfig accepts allowSpecialAuthorities only on a Db2 for i source.
-      allowUnsafeIdentity: s.type === "mapepire" && s.engine === "db2i" && s.allowSpecialAuthorities === true,
+      allowUnsafeIdentity:
+        s.type === "mapepire" &&
+        s.engine === "db2i" &&
+        s.allowSpecialAuthorities === true,
       ...(s.restricted ? { restricted: s.restricted } : {}),
     };
   }
@@ -112,12 +165,18 @@ function parseAuth(items: string[]): Record<string, string> {
     const eq = item.indexOf("=");
     const service = item.slice(0, eq).trim();
     const file = item.slice(eq + 1).trim();
-    if (eq < 1 || !service || !file) throw new UsageError(`--auth ${item}: use <service>=<file that holds the token>`);
-    if (service in identity) throw new UsageError(`--auth: ${service} is given twice`);
+    if (eq < 1 || !service || !file)
+      throw new UsageError(
+        `--auth ${item}: use <service>=<file that holds the token>`,
+      );
+    if (service in identity)
+      throw new UsageError(`--auth: ${service} is given twice`);
     try {
       identity[service] = readFileSync(file, "utf8").trim();
     } catch (e) {
-      throw new UsageError(`--auth ${service}: cannot read the token file ${file}: ${(e as Error).message}`);
+      throw new UsageError(
+        `--auth ${service}: cannot read the token file ${file}: ${(e as Error).message}`,
+      );
     }
   }
   return identity;
@@ -127,13 +186,28 @@ function parseAuth(items: string[]): Record<string, string> {
 function unknownOption(cmd: string, e: Error & { code?: string }): UsageError {
   if (e instanceof UsageError) return e;
   const flag = /'(-[^' ]*)/.exec(e.message)?.[1];
-  if (e.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION" || !flag) return new UsageError(e.message);
+  if (e.code !== "ERR_PARSE_ARGS_UNKNOWN_OPTION" || !flag)
+    return new UsageError(e.message);
   // A short form that another command takes is named with its long name, such as -s (--source) on nf mcp.
-  const known = /^-[A-Za-z]$/.test(flag) ? (OPTIONS as readonly OptionDoc[]).find((o) => o.short === flag[1]) : undefined;
+  const known = /^-[A-Za-z]$/.test(flag)
+    ? (OPTIONS as readonly OptionDoc[]).find((o) => o.short === flag[1])
+    : undefined;
   const long = known ? `--${known.name}` : flag;
-  if (cmd === "mcp" && long === "--auth") return new UsageError("nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>");
-  if (cmd === "mcp" && long === "--source") return new UsageError("nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument");
-  return new UsageError(`nf ${cmd} takes no ${known ? `${flag} (${long})` : flag}. It takes --${optionsOf(cmd).map((o) => o.name).join(", --")}`);
+  if (cmd === "mcp" && long === "--auth")
+    return new UsageError(
+      "nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>",
+    );
+  if (cmd === "mcp" && long === "--source")
+    return new UsageError(
+      "nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument",
+    );
+  return new UsageError(
+    `nf ${cmd} takes no ${known ? `${flag} (${long})` : flag}. It takes --${optionsOf(
+      cmd,
+    )
+      .map((o) => o.name)
+      .join(", --")}`,
+  );
 }
 
 /**
@@ -158,20 +232,26 @@ function shortForms(args: string[]): string[] {
       return a;
     }
     const long = /^--([^=]+)$/.exec(a)?.[1];
-    const o = long ? all.find((o) => o.name === long) : /^-[A-Za-z]/.test(a) ? all.find((o) => o.short === a[1]) : undefined;
+    const o = long
+      ? all.find((o) => o.name === long)
+      : /^-[A-Za-z]/.test(a)
+        ? all.find((o) => o.short === a[1])
+        : undefined;
     if (long || a.length === 2) {
       value = o?.type === "string";
       return a;
     }
     if (!o) return a;
     if (a[2] === "=") return `--${o.name}${a.slice(2)}`;
-    throw new UsageError(`${a}: give each short option as a word of its own, such as -q -c nf.yaml, and its value as -c nf.yaml or -c=nf.yaml`);
+    throw new UsageError(
+      `${a}: give each short option as a word of its own, such as -q -c nf.yaml, and its value as -c nf.yaml or -c=nf.yaml`,
+    );
   });
 }
 
 /** Help prints text on stdout and exits 0, so that an agent whose shell tool keeps only stdout reads it. */
 function help(text: string): number {
-  process.stdout.write(text + "\n");
+  process.stdout.write(`${text}\n`);
   return EXIT.ok;
 }
 
@@ -190,9 +270,12 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "--help" || cmd === helpShort) return help(topHelp());
   if (cmd === "help") {
     // nf help --help and nf help -h ask for the help of help itself.
-    const topic = rest.map((a) => (a === "--help" || a === helpShort ? "help" : a)).join(" ");
+    const topic = rest
+      .map((a) => (a === "--help" || a === helpShort ? "help" : a))
+      .join(" ");
     if (!topic) return help(topHelp());
-    if (TOP_COMMANDS.includes(topic) || topic === "help") return help(commandHelp(topic));
+    if (TOP_COMMANDS.includes(topic) || topic === "help")
+      return help(commandHelp(topic));
     throw unknownCommand(topic);
   }
   // nf -v printed the version before -V existed, and still does; -v is no option letter of any command.
@@ -205,9 +288,13 @@ async function main(argv: string[]): Promise<number> {
   // --help anywhere after the command prints its help, even when the rest of the line would not parse.
   const wantsHelp = rest.some((a) => a === "--help" || a === helpShort);
   // parseArgs throws a plain error for an unknown option or a missing value; that is a usage error, not a script failure.
-  let parsed;
+  let parsed: { values: Record<string, unknown>; positionals: string[] };
   try {
-    parsed = parseArgs({ args: shortForms(rest), allowPositionals: true, options: parseOptionsOf(cmd) });
+    parsed = parseArgs({
+      args: shortForms(rest),
+      allowPositionals: true,
+      options: parseOptionsOf(cmd),
+    });
   } catch (e) {
     if (wantsHelp) return help(commandHelp(cmd));
     throw unknownOption(cmd, e as Error);
@@ -221,7 +308,10 @@ async function main(argv: string[]): Promise<number> {
   if (form) {
     const takes = formOptions(form).map((o) => o.name);
     const extra = Object.keys(values).find((k) => !takes.includes(k));
-    if (extra) throw new UsageError(`nf ${form} takes no --${extra}. It takes --${takes.join(", --")}`);
+    if (extra)
+      throw new UsageError(
+        `nf ${form} takes no --${extra}. It takes --${takes.join(", --")}`,
+      );
   }
 
   if (cmd === "check") {
@@ -229,29 +319,55 @@ async function main(argv: string[]): Promise<number> {
     // check reads no nf.yaml, so it knows the named tools of --tools-file only: a script that reads a tool at
     // module scope loads with them.
     const files = values["tools-file"] ?? [];
-    const tools = files.length ? toolsetTools(loadToolbox(files), values.toolset).map((t) => ({ name: t.name, source: t.source })) : undefined;
+    const tools = files.length
+      ? toolsetTools(loadToolbox(files), values.toolset).map((t) => ({
+          name: t.name,
+          source: t.source,
+        }))
+      : undefined;
     const meta = await readMeta(script.text, undefined, tools);
     const { schemaErrors } = await import("../runtime/meta.js");
     const problems = schemaErrors(meta.args, parseJsonArg(values.args));
-    if (problems.length) throw new UsageError(`args do not match meta.args: ${problems.join("; ")}`, "BAD_ARGS");
+    if (problems.length)
+      throw new UsageError(
+        `args do not match meta.args: ${problems.join("; ")}`,
+        "BAD_ARGS",
+      );
     out({ ok: true, script: script.path, meta });
     return EXIT.ok;
   }
 
   if (cmd === "runs") {
     const [sub, id, ...extra] = positionals;
-    if ((sub !== undefined && sub !== "show") || extra.length || (sub === undefined && id !== undefined)) throw new UsageError("nf runs takes no argument, or show <run id>");
+    if (
+      (sub !== undefined && sub !== "show") ||
+      extra.length ||
+      (sub === undefined && id !== undefined)
+    )
+      throw new UsageError("nf runs takes no argument, or show <run id>");
     // The runs folder needs no nf.yaml when --runs-dir or NF_RUNS_DIR names it, or when there is none to read.
     let configRunsDir: string | undefined;
     if (!values["runs-dir"] && !process.env.NF_RUNS_DIR) {
       try {
         configRunsDir = loadConfig(values.config).runsDir;
       } catch (e) {
-        if (!(e instanceof UsageError && e.code === "NO_CONFIG" && !values.config && !process.env.NF_CONFIG)) throw e;
+        if (
+          !(
+            e instanceof UsageError &&
+            e.code === "NO_CONFIG" &&
+            !values.config &&
+            !process.env.NF_CONFIG
+          )
+        )
+          throw e;
       }
     }
     const runsDir = runsDirOf(values["runs-dir"], configRunsDir);
-    out(sub === "show" ? showRun(runsDir, id) : { runsDir, runs: listRuns(runsDir) });
+    out(
+      sub === "show"
+        ? showRun(runsDir, id)
+        : { runsDir, runs: listRuns(runsDir) },
+    );
     return EXIT.ok;
   }
 
@@ -270,11 +386,20 @@ async function main(argv: string[]): Promise<number> {
   }
 
   // nf mcp reads nf.yaml from the folder it starts in and no further, because the MCP client chooses that folder.
-  const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [], walk: cmd !== "mcp" });
-  const names =values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
+  const cfg = loadConfig(values.config, {
+    toolsFiles: values["tools-file"] ?? [],
+    walk: cmd !== "mcp",
+  });
+  const names = values.source
+    ? values.source
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [Object.keys(cfg.sources)[0]!];
 
   if (cmd === "sources") {
-    if (positionals.length) throw new UsageError("nf sources takes no argument");
+    if (positionals.length)
+      throw new UsageError("nf sources takes no argument");
     const sources = await listSources(cfg, { check: values.check === true });
     out({ sources });
     const failed = sources.find((s) => s.check && !s.check.ok);
@@ -284,45 +409,88 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "scripts") {
     const [sub, name, ...extra] = positionals;
     if (sub === undefined) {
-      out({ dir: scriptsDir(cfg.path), scripts: await listSavedScripts(cfg.path) });
+      out({
+        dir: scriptsDir(cfg.path),
+        scripts: await listSavedScripts(cfg.path),
+      });
       return EXIT.ok;
     }
-    if (sub !== "save" || !name || extra.length || !values["from-run"]) throw new UsageError("nf scripts takes no argument, or save <name> --from-run <run id>");
-    out({ ok: true, ...(await saveScriptFromRun(cfg.path, runsDirOf(values["runs-dir"], cfg.runsDir), name, values["from-run"])) });
+    if (sub !== "save" || !name || extra.length || !values["from-run"])
+      throw new UsageError(
+        "nf scripts takes no argument, or save <name> --from-run <run id>",
+      );
+    out({
+      ok: true,
+      ...(await saveScriptFromRun(
+        cfg.path,
+        runsDirOf(values["runs-dir"], cfg.runsDir),
+        name,
+        values["from-run"],
+      )),
+    });
     return EXIT.ok;
   }
 
   if (cmd === "run") {
-    if (values.script !== undefined && positionals[0] !== undefined) throw new UsageError("give a script file or --script <name>, not both");
-    const saved = values.script !== undefined ? loadSavedScript(cfg.path, values.script) : undefined;
-    const script = saved ? { text: saved.text, path: saved.path } : readScript(positionals[0]);
+    if (values.script !== undefined && positionals[0] !== undefined)
+      throw new UsageError("give a script file or --script <name>, not both");
+    const saved =
+      values.script !== undefined
+        ? loadSavedScript(cfg.path, values.script)
+        : undefined;
+    const script = saved
+      ? { text: saved.text, path: saved.path }
+      : readScript(positionals[0]);
     const mode = (values.mode ?? "observe") as Mode;
     // The flags are checked before the runs folder is created, so that a mistyped flag leaves nothing behind.
-    if (!["observe", "propose", "apply"].includes(mode)) throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
+    if (!["observe", "propose", "apply"].includes(mode))
+      throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
     const args = parseJsonArg(values.args);
     const budget = parseBudget(values.budget, cfg.budget);
     const identity = parseAuth(values.auth ?? []);
-    if ((values.toolset !== undefined || Object.keys(identity).length) && !cfg.toolbox)
-      throw new UsageError("--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file");
-    const runsDir = values["no-journal"] ? null : runsDirOf(values["runs-dir"], cfg.runsDir);
+    if (
+      (values.toolset !== undefined || Object.keys(identity).length) &&
+      !cfg.toolbox
+    )
+      throw new UsageError(
+        "--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file",
+      );
+    const runsDir = values["no-journal"]
+      ? null
+      : runsDirOf(values["runs-dir"], cfg.runsDir);
     if (runsDir) {
       try {
         mkdirSync(runsDir, { recursive: true, mode: 0o700 });
         // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
         ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
       } catch (e) {
-        throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
+        throw new UsageError(
+          `cannot create the runs folder ${runsDir}: ${(e as Error).message}`,
+        );
       }
     }
     const outcome = await run({
       script: script.text,
       scriptPath: script.path,
       args,
-      sources: values.replay ? Object.fromEntries(names.map((n) => [n, { connect: () => Promise.reject(new Error("a replay connects to nothing")) }])) : sourceSpecs(cfg, names),
+      sources: values.replay
+        ? Object.fromEntries(
+            names.map((n) => [
+              n,
+              {
+                connect: () =>
+                  Promise.reject(new Error("a replay connects to nothing")),
+              },
+            ]),
+          )
+        : sourceSpecs(cfg, names),
       // A replay without --source keeps the default source of the run it replays.
       ...(values.replay && !values.source ? {} : { defaultSource: names[0] }),
       mode,
-      approve: values.approve?.split(",").map((s) => s.trim()).filter(Boolean),
+      approve: values.approve
+        ?.split(",")
+        .map((s) => s.trim())
+        .filter(Boolean),
       budget,
       runsDir,
       ...(values.resume ? { resume: values.resume } : {}),
@@ -332,7 +500,15 @@ async function main(argv: string[]): Promise<number> {
       tokenKeyFile: join(dirname(cfg.path), ".nf", "token.key"),
       traceTags: values["sql-commenter"] === true || cfg.traceTags === true,
       ...(saved?.argsSchema ? { argsSchema: saved.argsSchema } : {}),
-      ...(cfg.toolbox ? { toolbox: cfg.toolbox, identity, ...(values.toolset !== undefined ? { toolset: values.toolset } : {}) } : {}),
+      ...(cfg.toolbox
+        ? {
+            toolbox: cfg.toolbox,
+            identity,
+            ...(values.toolset !== undefined
+              ? { toolset: values.toolset }
+              : {}),
+          }
+        : {}),
     });
     out(outcome.envelope);
     return outcome.exit;
@@ -342,18 +518,28 @@ async function main(argv: string[]): Promise<number> {
     if (positionals.length) throw new UsageError("nf mcp takes no argument");
     const maxMode = values.mode ?? "observe";
     if (maxMode !== "observe" && maxMode !== "propose")
-      throw new UsageError(`--mode ${maxMode}: nf mcp serves observe or propose; apply a change from the CLI with nf run --mode apply --approve <token>`);
-    if (values.toolset !== undefined && !cfg.toolbox) throw new UsageError("--toolset needs an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file");
+      throw new UsageError(
+        `--mode ${maxMode}: nf mcp serves observe or propose; apply a change from the CLI with nf run --mode apply --approve <token>`,
+      );
+    if (values.toolset !== undefined && !cfg.toolbox)
+      throw new UsageError(
+        "--toolset needs an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file",
+      );
     // An unknown toolset is refused here, before the server starts.
-    if (values.toolset !== undefined) toolsetTools(cfg.toolbox!, values.toolset);
-    const runsDir = values["no-journal"] ? null : runsDirOf(values["runs-dir"], cfg.runsDir);
+    if (values.toolset !== undefined)
+      toolsetTools(cfg.toolbox!, values.toolset);
+    const runsDir = values["no-journal"]
+      ? null
+      : runsDirOf(values["runs-dir"], cfg.runsDir);
     if (runsDir) {
       try {
         mkdirSync(runsDir, { recursive: true, mode: 0o700 });
         // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
         ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
       } catch (e) {
-        throw new UsageError(`cannot create the runs folder ${runsDir}: ${(e as Error).message}`);
+        throw new UsageError(
+          `cannot create the runs folder ${runsDir}: ${(e as Error).message}`,
+        );
       }
     }
     // Every source of the configuration: a call picks the ones it uses.
@@ -387,36 +573,66 @@ async function main(argv: string[]): Promise<number> {
         await adapter.close();
         throw e;
       }
-      return { columns: (t) => adapter.catalog.columns(t), close: () => adapter.close() };
+      return {
+        columns: (t) => adapter.catalog.columns(t),
+        close: () => adapter.close(),
+      };
     };
     if ((sub === "list" || sub === "check") && !id) {
       const status = values.status;
       // nf notes check takes no --status: the check of each form's options refused it already.
-      if (status !== undefined && !STATUSES.includes(status as NoteStatus)) throw new UsageError(`--status ${status}: use ${STATUSES.join(", ")}`);
+      if (status !== undefined && !STATUSES.includes(status as NoteStatus))
+        throw new UsageError(`--status ${status}: use ${STATUSES.join(", ")}`);
       const r = await checkNotes(dir, configured, connect);
       if (sub === "list") {
-        out({ notes: r.notes.filter((n) => status === undefined || n.status === status), invalid: r.invalid, unchecked: r.unchecked });
+        out({
+          notes: r.notes.filter(
+            (n) => status === undefined || n.status === status,
+          ),
+          invalid: r.invalid,
+          unchecked: r.unchecked,
+        });
         return EXIT.ok;
       }
-      out({ ok: !r.invalid.length, checked: r.notes.length, stale: r.stale, invalid: r.invalid, unchecked: r.unchecked });
+      out({
+        ok: !r.invalid.length,
+        checked: r.notes.length,
+        stale: r.stale,
+        invalid: r.invalid,
+        unchecked: r.unchecked,
+      });
       return r.invalid.length ? EXIT.script : EXIT.ok;
     }
     if (sub === "accept" && id && !extra.length) {
-      if (!values.by) throw new UsageError("nf notes accept <id> --by <name>: name the person who accepts the note");
-      out({ ok: true, note: await acceptNote(dir, id, values.by, configured, connect) });
+      if (!values.by)
+        throw new UsageError(
+          "nf notes accept <id> --by <name>: name the person who accepts the note",
+        );
+      out({
+        ok: true,
+        note: await acceptNote(dir, id, values.by, configured, connect),
+      });
       return EXIT.ok;
     }
     if (sub === "reject" && id && !extra.length) {
       out({ ok: true, note: rejectNote(dir, id) });
       return EXIT.ok;
     }
-    throw new UsageError("nf notes takes list [--status s], accept <id> --by <name>, reject <id> or check");
+    throw new UsageError(
+      "nf notes takes list [--status s], accept <id> --by <name>, reject <id> or check",
+    );
   }
 
   if (cmd === "adapter") {
     const [sub, source, ...extra] = positionals;
-    if (sub !== "test" || extra.length) throw new UsageError("nf adapter takes one subcommand: nf adapter test [source]");
-    if (source && values.source) throw new UsageError("nf adapter test: name the source once, as an argument or with --source");
+    if (sub !== "test" || extra.length)
+      throw new UsageError(
+        "nf adapter takes one subcommand: nf adapter test [source]",
+      );
+    if (source && values.source)
+      throw new UsageError(
+        "nf adapter test: name the source once, as an argument or with --source",
+      );
     const name = source ?? (names.length === 1 ? names[0] : undefined);
     if (!name) throw new UsageError("nf adapter test reads one source");
     const s = resolveSource(cfg, name);
@@ -429,16 +645,27 @@ async function main(argv: string[]): Promise<number> {
         return adapter;
       },
       allowWritableReader: s.allowWritableReader === true,
-      allowUnsafeIdentity: s.type === "mapepire" && s.engine === "db2i" && s.allowSpecialAuthorities === true,
+      allowUnsafeIdentity:
+        s.type === "mapepire" &&
+        s.engine === "db2i" &&
+        s.allowSpecialAuthorities === true,
     });
-    const doc = { source: name, connector: connector ? { package: connector.package, version: connector.version } : null, ...report };
+    const doc = {
+      source: name,
+      connector: connector
+        ? { package: connector.package, version: connector.version }
+        : null,
+      ...report,
+    };
     const file = conformancePath(dirname(cfg.path), name);
     try {
       ensureNfDir(join(dirname(cfg.path), ".nf"));
       mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(file, JSON.stringify(doc, null, 2) + "\n");
+      writeFileSync(file, `${JSON.stringify(doc, null, 2)}\n`);
     } catch (e) {
-      throw new UsageError(`cannot write the conformance report to ${file}: ${(e as Error).message}`);
+      throw new UsageError(
+        `cannot write the conformance report to ${file}: ${(e as Error).message}`,
+      );
     }
     out(doc);
     return report.reached === report.declared ? EXIT.ok : EXIT.script;
@@ -453,26 +680,60 @@ async function main(argv: string[]): Promise<number> {
       checkContract(names[0]!, adapter.card?.contract);
       if (cmd === "catalog") {
         const table = positionals[0];
-        if (table) out({ source: adapter.name, columns: await adapter.catalog.columns(table), keys: await adapter.catalog.keys(table) });
-        else out({ source: adapter.name, card: adapter.card, identity: adapter.identity, schemas: await adapter.catalog.schemas(), tables: await adapter.catalog.tables(values.schema) });
+        if (table)
+          out({
+            source: adapter.name,
+            columns: await adapter.catalog.columns(table),
+            keys: await adapter.catalog.keys(table),
+          });
+        else
+          out({
+            source: adapter.name,
+            card: adapter.card,
+            identity: adapter.identity,
+            schemas: await adapter.catalog.schemas(),
+            tables: await adapter.catalog.tables(values.schema),
+          });
         return EXIT.ok;
       }
       // The defaults sit beside nf.yaml, so that they agree with nf scripts about where scripts/ is. A value on
       // the command line is relative to the current folder, as every path there is.
       const nfDir = join(dirname(cfg.path), ".nf");
       const dir = resolve(values.out ?? join(nfDir, "types"));
-      const scripts = resolve(values.scripts ?? join(dirname(cfg.path), "scripts"));
-      const tables = await tablesDts(adapter, values.schema, { notesDir: cfg.notesDir ?? null, ...(s.restricted ? { restricted: s.restricted } : {}) });
+      const scripts = resolve(
+        values.scripts ?? join(dirname(cfg.path), "scripts"),
+      );
+      const tables = await tablesDts(adapter, values.schema, {
+        notesDir: cfg.notesDir ?? null,
+        ...(s.restricted ? { restricted: s.restricted } : {}),
+      });
       try {
         mkdirSync(dir, { recursive: true });
         ensureNfDirHolding(nfDir, dir);
-        writeFileSync(join(dir, "script.d.ts"), readFileSync(new URL("../../spec/script.d.ts", import.meta.url), "utf8"));
+        writeFileSync(
+          join(dir, "script.d.ts"),
+          readFileSync(
+            new URL("../../spec/script.d.ts", import.meta.url),
+            "utf8",
+          ),
+        );
         writeFileSync(join(dir, "tables.d.ts"), tables);
-        writeFileSync(join(dir, "tsconfig.json"), JSON.stringify(tsconfig(relative(dir, scripts) || "."), null, 2) + "\n");
+        writeFileSync(
+          join(dir, "tsconfig.json"),
+          JSON.stringify(tsconfig(relative(dir, scripts) || "."), null, 2) +
+            "\n",
+        );
       } catch (e) {
-        throw new UsageError(`cannot write the types to ${dir}: ${(e as Error).message}`);
+        throw new UsageError(
+          `cannot write the types to ${dir}: ${(e as Error).message}`,
+        );
       }
-      out({ ok: true, wrote: ["script.d.ts", "tables.d.ts", "tsconfig.json"].map((f) => join(dir, f)) });
+      out({
+        ok: true,
+        wrote: ["script.d.ts", "tables.d.ts", "tsconfig.json"].map((f) =>
+          join(dir, f),
+        ),
+      });
       return EXIT.ok;
     } finally {
       await adapter.close();
@@ -482,7 +743,10 @@ async function main(argv: string[]): Promise<number> {
 }
 
 /** The command whose help a USAGE failure points to: the command nf was given, when it is one. */
-const helpFor = (argv: string[]) => (argv[0] && TOP_COMMANDS.includes(argv[0]) ? `nf ${argv[0]} --help` : "nf --help");
+const helpFor = (argv: string[]) =>
+  argv[0] && TOP_COMMANDS.includes(argv[0])
+    ? `nf ${argv[0]} --help`
+    : "nf --help";
 
 main(process.argv.slice(2)).then(
   (code) => process.exit(code),
@@ -493,13 +757,18 @@ main(process.argv.slice(2)).then(
     let exit: number = EXIT.script;
     // The raise site's own next, which only nf's own errors carry; the code's entry in hints.ts is the default.
     let own: string | undefined;
-    if (e instanceof UsageError) [code, exit, own] = [e.code, exitOf(e.code), e.next];
-    else if (e instanceof SignOnError) [code, exit, own] = [e.code, EXIT.signOn, e.next];
-    else if (e instanceof DbError) [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
-    else if (e instanceof StopError && process.argv[2] === "mcp") [code, exit, own] = [e.code, STOP_EXIT[e.code] ?? EXIT.script, e.next];
+    if (e instanceof UsageError)
+      [code, exit, own] = [e.code, exitOf(e.code), e.next];
+    else if (e instanceof SignOnError)
+      [code, exit, own] = [e.code, EXIT.signOn, e.next];
+    else if (e instanceof DbError)
+      [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
+    else if (e instanceof StopError && process.argv[2] === "mcp")
+      [code, exit, own] = [e.code, STOP_EXIT[e.code] ?? EXIT.script, e.next];
     let message = (e as Error).message;
     // Every USAGE message ends by naming the help that lists what the command takes.
-    if (code === "USAGE") message = `${message.replace(/[.\s]+$/, "")}. Run ${helpFor(process.argv.slice(2))}.`;
+    if (code === "USAGE")
+      message = `${message.replace(/[.\s]+$/, "")}. Run ${helpFor(process.argv.slice(2))}.`;
     const { next, see } = hintOf(code, own);
     // stdout of nf mcp carries only the protocol, so its failures go to stderr.
     if (process.argv[2] === "mcp") {

@@ -3,16 +3,46 @@
 // with invokeTool, which runs it through the same runtime as any script.
 import { connectPostgres } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
-import { type Mode, type RunOptions, type RunOutcome, run, type SourceSpec } from "../runtime/run.js";
+import {
+  type Mode,
+  type RunOptions,
+  type RunOutcome,
+  run,
+  type SourceSpec,
+} from "../runtime/run.js";
 import { postgresConfig, type Toolbox } from "./load.js";
 
 export { verifyToken } from "./auth.js";
-export { type AuthService, expandEnv, loadToolbox, type NamedTool, postgresConfig, type TemplateParameter, type Toolbox, type ToolboxSource, type ToolParameter, writeProblem } from "./load.js";
-export { authEnvName, bindTools, type BoundTools, identityFromEnv, listTools, type ToolListing, toolsetTools } from "./tools.js";
+export {
+  type AuthService,
+  expandEnv,
+  loadToolbox,
+  type NamedTool,
+  postgresConfig,
+  type TemplateParameter,
+  type Toolbox,
+  type ToolboxSource,
+  type ToolParameter,
+  writeProblem,
+} from "./load.js";
+export {
+  authEnvName,
+  type BoundTools,
+  bindTools,
+  identityFromEnv,
+  listTools,
+  type ToolListing,
+  toolsetTools,
+} from "./tools.js";
 
 /** A source spec for each source of a toolbox, connected through the native PostgreSQL adapter. */
 export function toolboxSources(tb: Toolbox): Record<string, SourceSpec> {
-  return Object.fromEntries(Object.values(tb.sources).map((s) => [s.name, { connect: () => connectPostgres(postgresConfig(s)) }]));
+  return Object.fromEntries(
+    Object.values(tb.sources).map((s) => [
+      s.name,
+      { connect: () => connectPostgres(postgresConfig(s)) },
+    ]),
+  );
 }
 
 export interface InvokeOptions {
@@ -35,10 +65,20 @@ export interface InvokeOptions {
  * goes through run(), so it has the guard, the budgets, the journal and the envelope of any script; the envelope's
  * result is the rows.
  */
-export async function invokeTool(tb: Toolbox, name: string, values: Record<string, unknown> | undefined, opts: InvokeOptions = {}): Promise<RunOutcome> {
+export async function invokeTool(
+  tb: Toolbox,
+  name: string,
+  values: Record<string, unknown> | undefined,
+  opts: InvokeOptions = {},
+): Promise<RunOutcome> {
   // An unknown tool is refused before any source signs on.
-  const source = Object.hasOwn(tb.tools, name) ? tb.tools[name]!.source : undefined;
-  if (!source) throw new UsageError(`there is no tool ${name}. Tools: ${Object.keys(tb.tools).join(", ") || "none"}`);
+  const source = Object.hasOwn(tb.tools, name)
+    ? tb.tools[name]!.source
+    : undefined;
+  if (!source)
+    throw new UsageError(
+      `there is no tool ${name}. Tools: ${Object.keys(tb.tools).join(", ") || "none"}`,
+    );
   const sources = opts.sources ?? { [source]: toolboxSources(tb)[source]! };
   return run({
     script: `export const meta = { name: "tool", description: "Calls one named tool", sources: "many" };

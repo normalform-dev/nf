@@ -1,4 +1,4 @@
-# Type check, unit tests and the PostgreSQL integration tests, on every push and pull request.
+# Type check, lint, unit tests and the PostgreSQL integration tests, on every push and pull request.
 name: ci
 on:
   push:
@@ -35,6 +35,7 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm run build
       - run: npm test
       # The service container cannot mount a file from the checkout, so the roles are created here.

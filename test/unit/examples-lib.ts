@@ -54,14 +54,23 @@ export interface RecoveryRun {
   /** Both runs are configured by examples/tools.yaml alone, with --tools-file and no nf.yaml, so they have no notes folder. */
   toolboxOnly?: boolean;
   /** Options that differ for fixed.ts, when the fix is in how the script is run rather than in its text. */
-  fixed?: { args?: unknown; mode?: "observe" | "propose"; budget?: Record<string, number>; source?: string; noJournal?: boolean };
+  fixed?: {
+    args?: unknown;
+    mode?: "observe" | "propose";
+    budget?: Record<string, number>;
+    source?: string;
+    noJournal?: boolean;
+  };
 }
 
 /** The first two lines of an example: `// Question: <one sentence>` and `// Uses: <names>`. */
 export function readHeader(text: string): { question: string; uses: string[] } {
   const [q, u] = text.split("\n");
   const question = /^\/\/ Question: (.+)$/.exec(q ?? "")?.[1] ?? "";
-  const uses = (/^\/\/ Uses: (.+)$/.exec(u ?? "")?.[1] ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const uses = (/^\/\/ Uses: (.+)$/.exec(u ?? "")?.[1] ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
   return { question, uses };
 }
 
@@ -71,24 +80,49 @@ export function readHeader(text: string): { question: string; uses: string[] } {
  * rows.<member> and meta.<field> for Query, the rows' Provenance and ScriptMeta.
  */
 export function surfaceNames(root: string): string[] {
-  const file = ts.createSourceFile("script.d.ts", readFileSync(join(root, "spec", "script.d.ts"), "utf8"), ts.ScriptTarget.ES2022, true);
+  const file = ts.createSourceFile(
+    "script.d.ts",
+    readFileSync(join(root, "spec", "script.d.ts"), "utf8"),
+    ts.ScriptTarget.ES2022,
+    true,
+  );
   const interfaces = new Map<string, ts.InterfaceDeclaration>();
   const globals: { name: string; type?: ts.TypeNode }[] = [];
   for (const s of file.statements) {
     if (ts.isInterfaceDeclaration(s)) interfaces.set(s.name.text, s);
-    if (ts.isFunctionDeclaration(s) && s.name) globals.push({ name: s.name.text });
-    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) globals.push({ name: d.name.getText(file), ...(d.type ? { type: d.type } : {}) });
+    if (ts.isFunctionDeclaration(s) && s.name)
+      globals.push({ name: s.name.text });
+    if (ts.isVariableStatement(s))
+      for (const d of s.declarationList.declarations)
+        globals.push({
+          name: d.name.getText(file),
+          ...(d.type ? { type: d.type } : {}),
+        });
   }
-  const members = (node: ts.InterfaceDeclaration | ts.TypeLiteralNode | undefined) =>
-    (node?.members ?? []).map((m) => m.name?.getText(file)).filter((n): n is string => !!n);
+  const members = (
+    node: ts.InterfaceDeclaration | ts.TypeLiteralNode | undefined,
+  ) =>
+    (node?.members ?? [])
+      .map((m) => m.name?.getText(file))
+      .filter((n): n is string => !!n);
   const names = new Set<string>();
   for (const g of globals) {
     names.add(g.name);
     const t = g.type;
-    const own = t && ts.isTypeLiteralNode(t) ? members(t) : t && ts.isTypeReferenceNode(t) ? members(interfaces.get(t.typeName.getText(file))) : [];
+    const own =
+      t && ts.isTypeLiteralNode(t)
+        ? members(t)
+        : t && ts.isTypeReferenceNode(t)
+          ? members(interfaces.get(t.typeName.getText(file)))
+          : [];
     for (const m of own) names.add(`${g.name}.${m}`);
   }
-  for (const [prefix, iface] of [["source", "Source"], ["query", "Query"], ["rows", "Provenance"], ["meta", "ScriptMeta"]] as const)
+  for (const [prefix, iface] of [
+    ["source", "Source"],
+    ["query", "Query"],
+    ["rows", "Provenance"],
+    ["meta", "ScriptMeta"],
+  ] as const)
     for (const m of members(interfaces.get(iface))) names.add(`${prefix}.${m}`);
   return [...names].sort();
 }
@@ -98,13 +132,28 @@ export function surfaceNames(root: string): string[] {
  * evidence entry of which at least one must appear, because the bare sql tag can build a statement that is only
  * described or explained.
  */
-export function impliedKinds(uses: string[]): { kinds: string[][]; notes: boolean; artifacts: boolean } {
+export function impliedKinds(uses: string[]): {
+  kinds: string[][];
+  notes: boolean;
+  artifacts: boolean;
+} {
   const kinds = new Map<string, string[]>();
   const need = (...k: string[]) => kinds.set(k.join("|"), k);
   for (const u of uses) {
     if (u === "sql" || u.startsWith("sql.")) need("sql", "describe", "explain");
-    if (u === "source.sql" || u === "local.sql" || u === "catalog.sample" || u === "catalog.profile") need("sql");
-    if (u === "catalog" || (u.startsWith("catalog.") && u !== "catalog.sample") || u === "source.catalog") need("catalog");
+    if (
+      u === "source.sql" ||
+      u === "local.sql" ||
+      u === "catalog.sample" ||
+      u === "catalog.profile"
+    )
+      need("sql");
+    if (
+      u === "catalog" ||
+      (u.startsWith("catalog.") && u !== "catalog.sample") ||
+      u === "source.catalog"
+    )
+      need("catalog");
     if (u === "query.describe") need("describe");
     if (u === "query.explain") need("explain");
     if (u === "propose") need("propose");
@@ -112,5 +161,9 @@ export function impliedKinds(uses: string[]): { kinds: string[][]; notes: boolea
     if (u === "tools") need("tool");
     if (u === "local.table") need("load");
   }
-  return { kinds: [...kinds.values()], notes: uses.includes("notes.propose") || uses.includes("source.notes"), artifacts: uses.includes("save") };
+  return {
+    kinds: [...kinds.values()],
+    notes: uses.includes("notes.propose") || uses.includes("source.notes"),
+    artifacts: uses.includes("save"),
+  };
 }

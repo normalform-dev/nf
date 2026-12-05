@@ -5,7 +5,12 @@
 // spends the budgets, keeps the evidence and the journal, and sends each statement through its normal sql path.
 // Every statement here is built from names the catalog returned, each written as a quoted identifier exactly as the
 // catalog stores it, never from text the script passed.
-import type { CatalogColumn, CatalogTable, Column, DialectCard } from "../../spec/adapter.js";
+import type {
+  CatalogColumn,
+  CatalogTable,
+  Column,
+  DialectCard,
+} from "../../spec/adapter.js";
 import { type InvalidNote, noteSearchRows } from "../notes/index.js";
 import type { CatalogReader } from "../toolbox/tools.js";
 import type { Part } from "./render.js";
@@ -28,8 +33,19 @@ export interface SearchRow {
   text: string;
 }
 
-const col = (name: string, type: Column["type"]): Column => ({ name, type, nativeType: null });
-export const SEARCH_COLUMNS: Column[] = ["source", "kind", "schema", "table", "column", "text"].map((n) => col(n, "text"));
+const col = (name: string, type: Column["type"]): Column => ({
+  name,
+  type,
+  nativeType: null,
+});
+export const SEARCH_COLUMNS: Column[] = [
+  "source",
+  "kind",
+  "schema",
+  "table",
+  "column",
+  "text",
+].map((n) => col(n, "text"));
 
 /** A source's catalog as the run keeps it. `onRead` runs before a read the run has not made, and may throw to refuse it. */
 export interface CachedCatalog extends CatalogReader {
@@ -49,7 +65,9 @@ export function cachedCatalog(reader: CatalogReader): CachedCatalog {
   let known: CatalogTable[] | undefined;
   const columns = new Map<string, Promise<CatalogColumn[]>>();
   const keyOf = (table: string) => {
-    const t = /[."]/.test(table) ? undefined : known?.find((k) => k.name === table);
+    const t = /[."]/.test(table)
+      ? undefined
+      : known?.find((k) => k.name === table);
     return t ? `${t.schema}.${t.name}` : table;
   };
   return {
@@ -109,26 +127,60 @@ export async function searchCatalog(
   const hit = (s: string) => s.toLowerCase().includes(needle);
   const rows: SearchRow[] = [];
   const enough = () => rows.length > SEARCH_LIMIT;
-  const tables: { source: string; catalog: CatalogReader; table: CatalogTable }[] = [];
+  const tables: {
+    source: string;
+    catalog: CatalogReader;
+    table: CatalogTable;
+  }[] = [];
   for (const s of sources) {
     if (enough()) break;
     for (const t of await s.catalog.tables()) {
       tables.push({ source: s.name, catalog: s.catalog, table: t });
-      if (hit(t.name)) rows.push({ source: s.name, kind: "table", schema: t.schema, table: t.name, column: null, text: t.name });
+      if (hit(t.name))
+        rows.push({
+          source: s.name,
+          kind: "table",
+          schema: t.schema,
+          table: t.name,
+          column: null,
+          text: t.name,
+        });
     }
   }
   for (const { source, catalog, table } of tables) {
     if (enough()) break;
-    const columns = [...(await catalog.columns(`${table.schema}.${table.name}`))].sort((a, b) => a.position - b.position);
-    for (const c of columns) if (hit(c.name)) rows.push({ source, kind: "column", schema: c.schema, table: c.table, column: c.name, text: c.name });
+    const columns = [
+      ...(await catalog.columns(`${table.schema}.${table.name}`)),
+    ].sort((a, b) => a.position - b.position);
+    for (const c of columns)
+      if (hit(c.name))
+        rows.push({
+          source,
+          kind: "column",
+          schema: c.schema,
+          table: c.table,
+          column: c.name,
+          text: c.name,
+        });
   }
   if (notesDir) {
     for (const s of sources) {
       if (enough()) break;
-      const { rows: notes, invalid } = await noteSearchRows(notesDir, s.name, s.catalog);
+      const { rows: notes, invalid } = await noteSearchRows(
+        notesDir,
+        s.name,
+        s.catalog,
+      );
       warn(invalid);
-      const order = (n: SearchRow) => [n.schema, n.table, n.column ?? "", n.text].join("\0");
-      rows.push(...notes.filter((n) => hit(n.text)).sort((a, b) => (order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0)));
+      const order = (n: SearchRow) =>
+        [n.schema, n.table, n.column ?? "", n.text].join("\0");
+      rows.push(
+        ...notes
+          .filter((n) => hit(n.text))
+          .sort((a, b) =>
+            order(a) < order(b) ? -1 : order(a) > order(b) ? 1 : 0,
+          ),
+      );
     }
   }
   return rows.slice(0, SEARCH_LIMIT + 1);
@@ -141,13 +193,21 @@ export function quoteStored(card: DialectCard, name: string): string {
   return q + name.replaceAll(end, end + end) + end;
 }
 
-const tableName = (card: DialectCard, schema: string, table: string) => `${quoteStored(card, schema)}.${quoteStored(card, table)}`;
+const tableName = (card: DialectCard, schema: string, table: string) =>
+  `${quoteStored(card, schema)}.${quoteStored(card, table)}`;
 const limitOf = (n: number): Part => ({ f: "limit", args: [n] });
 
 /** `SELECT * FROM table` with the card's limit form for n rows, as statement parts. */
-export function sampleParts(card: DialectCard, schema: string, table: string, n: number): Part[] {
+export function sampleParts(
+  card: DialectCard,
+  schema: string,
+  table: string,
+  n: number,
+): Part[] {
   const from = tableName(card, schema, table);
-  return card.limit === "top" ? ["SELECT ", limitOf(n), ` * FROM ${from}`] : [`SELECT * FROM ${from} `, limitOf(n)];
+  return card.limit === "top"
+    ? ["SELECT ", limitOf(n), ` * FROM ${from}`]
+    : [`SELECT * FROM ${from} `, limitOf(n)];
 }
 
 /**
@@ -163,11 +223,21 @@ export type Measures = "counts" | "distinct" | "top" | "full";
  * character strings get a range, because MIN and MAX do not exist for every other type on every engine: PostgreSQL
  * has them neither for a boolean nor for a uuid.
  */
-export function measuresOf(column: Pick<CatalogColumn, "type" | "nativeType">, restricted: boolean): Measures {
-  const comparable = !["json", "bytes", "unknown"].includes(column.type) && !/LOB|XML/i.test(column.nativeType);
+export function measuresOf(
+  column: Pick<CatalogColumn, "type" | "nativeType">,
+  restricted: boolean,
+): Measures {
+  const comparable =
+    !["json", "bytes", "unknown"].includes(column.type) &&
+    !/LOB|XML/i.test(column.nativeType);
   if (!comparable) return "counts";
   if (restricted) return "distinct";
-  const ranged = ["integer", "decimal", "float", "date", "timestamp"].includes(column.type) || (column.type === "text" && /CHAR|TEXT|GRAPHIC|STRING/i.test(column.nativeType));
+  const ranged =
+    ["integer", "decimal", "float", "date", "timestamp"].includes(
+      column.type,
+    ) ||
+    (column.type === "text" &&
+      /CHAR|TEXT|GRAPHIC|STRING/i.test(column.nativeType));
   return ranged ? "full" : "top";
 }
 
@@ -176,21 +246,50 @@ export function measuresOf(column: Pick<CatalogColumn, "type" | "nativeType">, r
  * most common values with the card's limit form, so that a table with no rows still returns the counts. Every name is
  * quoted, the column aliases included, so they come back in the same case on every engine.
  */
-export function profileParts(card: DialectCard, schema: string, table: string, column: string, measures: Measures): Part[] {
+export function profileParts(
+  card: DialectCard,
+  schema: string,
+  table: string,
+  column: string,
+  measures: Measures,
+): Part[] {
   const q = (n: string) => quoteStored(card, n);
   const from = tableName(card, schema, table);
   const c = q(column);
-  const stats = [`COUNT(*) AS ${q("total")}`, `COUNT(*) - COUNT(${c}) AS ${q("nulls")}`];
-  if (measures !== "counts") stats.push(`COUNT(DISTINCT ${c}) AS ${q("distinct_values")}`);
-  if (measures === "full") stats.push(`MIN(${c}) AS ${q("min_value")}`, `MAX(${c}) AS ${q("max_value")}`);
+  const stats = [
+    `COUNT(*) AS ${q("total")}`,
+    `COUNT(*) - COUNT(${c}) AS ${q("nulls")}`,
+  ];
+  if (measures !== "counts")
+    stats.push(`COUNT(DISTINCT ${c}) AS ${q("distinct_values")}`);
+  if (measures === "full")
+    stats.push(
+      `MIN(${c}) AS ${q("min_value")}`,
+      `MAX(${c}) AS ${q("max_value")}`,
+    );
   const statsSql = `SELECT ${stats.join(", ")} FROM ${from}`;
   if (measures === "counts" || measures === "distinct") return [statsSql];
-  const outer = [...stats.map((s) => `s.${s.slice(s.lastIndexOf(" ") + 1)}`), `t.${q("value")}`, `t.${q("n")}`].join(", ");
+  const outer = [
+    ...stats.map((s) => `s.${s.slice(s.lastIndexOf(" ") + 1)}`),
+    `t.${q("value")}`,
+    `t.${q("n")}`,
+  ].join(", ");
   const top: Part[] =
     card.limit === "top"
-      ? ["SELECT ", limitOf(PROFILE_TOP), ` ${c} AS ${q("value")}, COUNT(*) AS ${q("n")} FROM ${from} GROUP BY ${c} ORDER BY 2 DESC, 1`]
-      : [`SELECT ${c} AS ${q("value")}, COUNT(*) AS ${q("n")} FROM ${from} GROUP BY ${c} ORDER BY 2 DESC, 1 `, limitOf(PROFILE_TOP)];
-  return [`SELECT ${outer} FROM (${statsSql}) s LEFT JOIN (`, ...top, ") t ON 1 = 1"];
+      ? [
+          "SELECT ",
+          limitOf(PROFILE_TOP),
+          ` ${c} AS ${q("value")}, COUNT(*) AS ${q("n")} FROM ${from} GROUP BY ${c} ORDER BY 2 DESC, 1`,
+        ]
+      : [
+          `SELECT ${c} AS ${q("value")}, COUNT(*) AS ${q("n")} FROM ${from} GROUP BY ${c} ORDER BY 2 DESC, 1 `,
+          limitOf(PROFILE_TOP),
+        ];
+  return [
+    `SELECT ${outer} FROM (${statsSql}) s LEFT JOIN (`,
+    ...top,
+    ") t ON 1 = 1",
+  ];
 }
 
 /** A row of catalog.profile: one per column of the table, in the catalog's order. */
@@ -217,26 +316,50 @@ export interface ProfileRow {
 }
 
 export const PROFILE_COLUMNS: Column[] = [
-  col("ref", "text"), col("column", "text"), col("type", "text"), col("nativeType", "text"), col("rows", "integer"), col("nullShare", "float"),
-  col("distinct", "integer"), col("min", "unknown"), col("max", "unknown"), col("top", "json"), col("restricted", "boolean"), col("error", "text"),
+  col("ref", "text"),
+  col("column", "text"),
+  col("type", "text"),
+  col("nativeType", "text"),
+  col("rows", "integer"),
+  col("nullShare", "float"),
+  col("distinct", "integer"),
+  col("min", "unknown"),
+  col("max", "unknown"),
+  col("top", "json"),
+  col("restricted", "boolean"),
+  col("error", "text"),
 ];
 
 const num = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
 /** A column's profile row, from the rows its statement returned, or from the error it failed with. */
-export function profileRow(column: CatalogColumn, measures: Measures, restricted: boolean, ref: string, answer: { rows?: Record<string, unknown>[]; error?: { code: string } }): ProfileRow {
+export function profileRow(
+  column: CatalogColumn,
+  measures: Measures,
+  restricted: boolean,
+  ref: string,
+  answer: { rows?: Record<string, unknown>[]; error?: { code: string } },
+): ProfileRow {
   const rows = answer.rows ?? [];
   const first = rows[0] ?? {};
   const total = num(first.total);
   const nulls = num(first.nulls);
   return {
-    ref, column: column.name, type: column.type, nativeType: column.nativeType,
+    ref,
+    column: column.name,
+    type: column.type,
+    nativeType: column.nativeType,
     rows: total,
     nullShare: total && nulls !== null ? nulls / total : null,
     distinct: measures === "counts" ? null : num(first.distinct_values),
     min: measures === "full" ? (first.min_value ?? null) : null,
     max: measures === "full" ? (first.max_value ?? null) : null,
-    top: measures === "counts" || measures === "distinct" ? [] : rows.filter((r) => r.n !== null && r.n !== undefined).map((r) => ({ value: r.value ?? null, count: Number(r.n) })),
+    top:
+      measures === "counts" || measures === "distinct"
+        ? []
+        : rows
+            .filter((r) => r.n !== null && r.n !== undefined)
+            .map((r) => ({ value: r.value ?? null, count: Number(r.n) })),
     restricted,
     error: answer.error ? answer.error.code : null,
   };

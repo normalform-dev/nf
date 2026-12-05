@@ -27,7 +27,9 @@ function bad(message: string): never {
 
 function checkNames(args: unknown[]): string[] {
   if (!args.length) bad("sql.id: give at least one name");
-  for (const n of args) if (typeof n !== "string" || n === "" || n.includes("\0")) bad(`sql.id: ${JSON.stringify(n)} is not a name`);
+  for (const n of args)
+    if (typeof n !== "string" || n === "" || n.includes("\0"))
+      bad(`sql.id: ${JSON.stringify(n)} is not a name`);
   return args as string[];
 }
 
@@ -41,7 +43,13 @@ function identifier(card: DialectCard, names: string[]): string {
   const fold = card.identifiers.unquotedFold;
   return names
     .map((n) => {
-      const name = !PLAIN.test(n) ? n : fold === "lower" ? n.toLowerCase() : fold === "upper" ? n.toUpperCase() : n;
+      const name = !PLAIN.test(n)
+        ? n
+        : fold === "lower"
+          ? n.toLowerCase()
+          : fold === "upper"
+            ? n.toUpperCase()
+            : n;
       return q + name.replaceAll(end, end + end) + end;
     })
     .join(".");
@@ -77,9 +85,18 @@ export function render(dialect: Dialect | null, parts: unknown): Rendered {
       } else if (part !== null && typeof part === "object" && "p" in part) {
         params.push(part.p);
         n++;
-        nat += dialect ? (dialect.card.parameters.style === "numbered" ? `$${n}` : "?") : "";
+        nat += dialect
+          ? dialect.card.parameters.style === "numbered"
+            ? `$${n}`
+            : "?"
+          : "";
         can += "?";
-      } else if (part !== null && typeof part === "object" && "f" in part && Array.isArray(part.args)) {
+      } else if (
+        part !== null &&
+        typeof part === "object" &&
+        "f" in part &&
+        Array.isArray(part.args)
+      ) {
         const { f, args } = part;
         if (f === "id") {
           const ns = checkNames(args);
@@ -88,18 +105,38 @@ export function render(dialect: Dialect | null, parts: unknown): Rendered {
           can += `{id ${JSON.stringify(ns)}}`;
         } else if (f === "limit") {
           const k = args[0];
-          if (typeof k !== "number" || !Number.isSafeInteger(k) || k < 0) bad("sql.limit: a whole number of rows");
-          if (dialect) nat += dialect.card.limit === "fetch-first" ? `FETCH FIRST ${k} ROWS ONLY` : dialect.card.limit === "top" ? `TOP (${k})` : `LIMIT ${k}`;
+          if (typeof k !== "number" || !Number.isSafeInteger(k) || k < 0)
+            bad("sql.limit: a whole number of rows");
+          if (dialect)
+            nat +=
+              dialect.card.limit === "fetch-first"
+                ? `FETCH FIRST ${k} ROWS ONLY`
+                : dialect.card.limit === "top"
+                  ? `TOP (${k})`
+                  : `LIMIT ${k}`;
           can += `{limit ${k}}`;
         } else if (f === "bucket") {
           const unit = args[0];
-          if (typeof unit !== "string" || !UNITS.has(unit)) bad(`sql.bucket: unit ${JSON.stringify(unit)} is not year, month or day`);
+          if (typeof unit !== "string" || !UNITS.has(unit))
+            bad(
+              `sql.bucket: unit ${JSON.stringify(unit)} is not year, month or day`,
+            );
           const [a, b] = walk(args[1]);
-          if (dialect) nat += dialect.fragments.bucket(unit as "year" | "month" | "day", a);
+          if (dialect)
+            nat += dialect.fragments.bucket(
+              unit as "year" | "month" | "day",
+              a,
+            );
           can += `{bucket ${unit} ${b}}`;
         } else if (f === "decimal") {
           const scale = args[1];
-          if (typeof scale !== "number" || !Number.isInteger(scale) || scale < 0 || scale > 38) bad("sql.decimal: scale is a whole number from 0 to 38");
+          if (
+            typeof scale !== "number" ||
+            !Number.isInteger(scale) ||
+            scale < 0 ||
+            scale > 38
+          )
+            bad("sql.decimal: scale is a whole number from 0 to 38");
           const [a, b] = walk(args[0]);
           if (dialect) nat += dialect.fragments.decimal(a, scale);
           can += `{decimal ${b} ${scale}}`;

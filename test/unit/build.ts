@@ -7,6 +7,9 @@ import { fileURLToPath } from "node:url";
 export default function setup() {
   // Other files may have type errors while they are being edited; tsc still emits, so a failed build is tolerated.
   try {
-    execFileSync("npm", ["run", "build"], { cwd: fileURLToPath(new URL("../..", import.meta.url)), stdio: "ignore" });
+    execFileSync("npm", ["run", "build"], {
+      cwd: fileURLToPath(new URL("../..", import.meta.url)),
+      stdio: "ignore",
+    });
   } catch {}
 }

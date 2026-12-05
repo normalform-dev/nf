@@ -7,22 +7,29 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { seed } from "../../examples/seed.mjs";
 import { connectPostgres } from "../../src/adapters/postgres/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { REVENUE_2025 } from "../../src/conformance/oracle.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { seed } from "../../examples/seed.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
-const adminUrl = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
-const shop = resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop");
+const adminUrl =
+  process.env.NF_ADMIN_URL ??
+  `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
+const shop = resolveSource(
+  loadConfig(join(root, "examples", "nf.yaml")),
+  "shop",
+);
 const reader = { ...shop, writer: undefined };
-const validate = new Ajv2020({ strict: false }).compile(JSON.parse(readFileSync(join(root, "spec", "envelope.schema.json"), "utf8")));
+const validate = new Ajv2020({ strict: false }).compile(
+  JSON.parse(readFileSync(join(root, "spec", "envelope.schema.json"), "utf8")),
+);
 
 /** The design's cross-source script: neither query is awaited, so their rows go from each source to the workspace. */
-export const CROSS_SOURCE = `export const meta = { name: "cross-source", description: "revenue by region, joined in the workspace", sources: "many" };
+const CROSS_SOURCE = `export const meta = { name: "cross-source", description: "revenue by region, joined in the workspace", sources: "many" };
 export default async function (args) {
   const crm = source(args.customers), books = source(args.orders);
   const from = \`\${args.year}-01-01\`, to = \`\${args.year + 1}-01-01\`;
@@ -54,23 +61,35 @@ describe("the workspace on PostgreSQL", () => {
     const { exit, envelope } = await run({
       script: CROSS_SOURCE,
       args: { customers: "crm", orders: "books", year: 2025 },
-      sources: { crm: { connect: () => connectPostgres({ ...reader, name: "crm" }) }, books: { connect: () => connectPostgres({ ...reader, name: "books" }) } },
+      sources: {
+        crm: { connect: () => connectPostgres({ ...reader, name: "crm" }) },
+        books: { connect: () => connectPostgres({ ...reader, name: "books" }) },
+      },
       runsDir: null,
       progress: () => {},
     });
     expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
     expect(validate(envelope), JSON.stringify(validate.errors)).toBe(true);
     expect(envelope.result).toEqual(REVENUE_2025);
-    expect((envelope.result as Record<string, string>).Central).toBe("1463915.10");
+    expect((envelope.result as Record<string, string>).Central).toBe(
+      "1463915.10",
+    );
     // Two loads, each a sql entry on its source and a load entry naming it, and one workspace statement.
     const loads = envelope.evidence.filter((e) => e.kind === "load");
     expect(loads.map((e) => e.table).sort()).toEqual(["customers", "revenue"]);
-    for (const l of loads) expect(envelope.evidence.find((e) => e.ref === l.from)?.source).toBe(l.table === "customers" ? "crm" : "books");
+    for (const l of loads)
+      expect(envelope.evidence.find((e) => e.ref === l.from)?.source).toBe(
+        l.table === "customers" ? "crm" : "books",
+      );
     expect(loads.find((l) => l.table === "customers")?.rows).toBe(2000);
-    const ws = envelope.evidence.filter((e) => e.source === "local" && e.kind === "sql");
+    const ws = envelope.evidence.filter(
+      (e) => e.source === "local" && e.kind === "sql",
+    );
     expect(ws.map((e) => e.rows)).toEqual([5]);
     // Every row read from a source counts, and only five rows entered the sandbox.
-    expect(envelope.budget.rows.spent).toBe(2000 + loads.find((l) => l.table === "revenue")!.rows! + 5);
+    expect(envelope.budget.rows.spent).toBe(
+      2000 + loads.find((l) => l.table === "revenue")!.rows! + 5,
+    );
   }, 60_000);
 
   it("refuses a write in local.sql in apply mode as in observe mode, and leaves the sources unread by it", async () => {

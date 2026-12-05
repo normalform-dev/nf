@@ -17,11 +17,26 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
  * decimal with a scale becomes DECIMAL(38, scale), an integer BIGINT, a date DATE and a timestamp TIMESTAMP.
  * Everything else, a decimal without a scale included, becomes VARCHAR, so the script casts it in SQL.
  */
-export function workspaceType(col: Pick<Column, "type" | "scale">): { sqlType: string; type: PortableType; scale?: number } {
-  if (col.type === "decimal" && Number.isInteger(col.scale) && col.scale! >= 0 && col.scale! <= 38) return { sqlType: `DECIMAL(38, ${col.scale})`, type: "decimal", scale: col.scale! };
+export function workspaceType(col: Pick<Column, "type" | "scale">): {
+  sqlType: string;
+  type: PortableType;
+  scale?: number;
+} {
+  if (
+    col.type === "decimal" &&
+    Number.isInteger(col.scale) &&
+    col.scale! >= 0 &&
+    col.scale! <= 38
+  )
+    return {
+      sqlType: `DECIMAL(38, ${col.scale})`,
+      type: "decimal",
+      scale: col.scale!,
+    };
   if (col.type === "integer") return { sqlType: "BIGINT", type: "integer" };
   if (col.type === "date") return { sqlType: "DATE", type: "date" };
-  if (col.type === "timestamp") return { sqlType: "TIMESTAMP", type: "timestamp" };
+  if (col.type === "timestamp")
+    return { sqlType: "TIMESTAMP", type: "timestamp" };
   return { sqlType: "VARCHAR", type: "text" };
 }
 
@@ -30,8 +45,19 @@ export function workspaceType(col: Pick<Column, "type" | "scale">): { sqlType: s
  * is not null is a whole number, and text otherwise.
  */
 function inferred(rows: Record<string, unknown>[], name: string): Column {
-  const values = rows.map((r) => r[name]).filter((v) => v !== null && v !== undefined);
-  return { name, type: values.length && values.every((v) => typeof v === "number" && Number.isSafeInteger(v)) ? "integer" : "text", nativeType: null, inferred: true };
+  const values = rows
+    .map((r) => r[name])
+    .filter((v) => v !== null && v !== undefined);
+  return {
+    name,
+    type:
+      values.length &&
+      values.every((v) => typeof v === "number" && Number.isSafeInteger(v))
+        ? "integer"
+        : "text",
+    nativeType: null,
+    inferred: true,
+  };
 }
 
 /** A timestamp's text as DuckDB's TIMESTAMP takes it: in UTC, with no zone. DuckDB's cast drops an offset rather than applying it. */
@@ -39,15 +65,24 @@ function utc(text: string): string {
   // A year before 1 as PostgreSQL writes it, with BC after the time. DuckDB's cast would read BC as a zone and drop
   // it, which gives the same date AD, so it is written as DuckDB writes such a value: (BC) after the date. With a
   // zone other than UTC the text stays as it is, and the cast refuses it.
-  const bc = /^(\d{4,}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(?:Z|[+-]00(?::?00)?)? BC$/.exec(text);
+  const bc =
+    /^(\d{4,}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(?:Z|[+-]00(?::?00)?)? BC$/.exec(
+      text,
+    );
   if (bc) return `${bc[1]} (BC) ${bc[2]}`;
-  const m = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}(?::?\d{2})?)$/.exec(text);
+  const m =
+    /^(\d{4}-\d{2}-\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}(?::?\d{2})?)$/.exec(
+      text,
+    );
   if (!m) return text;
   const [, date, hh, mm, ss, frac = "", zone] = m;
-  if (zone === "Z" || /^[+-]00(?::?00)?$/.test(zone!)) return `${date} ${hh}:${mm}:${ss}${frac}`;
+  if (zone === "Z" || /^[+-]00(?::?00)?$/.test(zone!))
+    return `${date} ${hh}:${mm}:${ss}${frac}`;
   const sign = zone![0] === "-" ? -1 : 1;
   const z = zone!.slice(1).replace(":", "");
-  const t = Date.parse(`${date}T${hh}:${mm}:${ss}Z`) - sign * (Number(z.slice(0, 2)) * 60 + Number(z.slice(2) || 0)) * 60_000;
+  const t =
+    Date.parse(`${date}T${hh}:${mm}:${ss}Z`) -
+    sign * (Number(z.slice(0, 2)) * 60 + Number(z.slice(2) || 0)) * 60_000;
   if (!Number.isFinite(t)) return text;
   return `${new Date(t).toISOString().slice(0, 19).replace("T", " ")}${frac}`;
 }
@@ -56,7 +91,8 @@ function utc(text: string): string {
 function textOf(v: unknown, sqlType: string): string | null {
   if (v === null || v === undefined) return null;
   if (typeof v === "string") return sqlType === "TIMESTAMP" ? utc(v) : v;
-  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint") return String(v);
+  if (typeof v === "number" || typeof v === "boolean" || typeof v === "bigint")
+    return String(v);
   return JSON.stringify(v);
 }
 
@@ -74,7 +110,9 @@ export class Workspace {
 
   /** Open DuckDB on first use. The adapter module is imported only here, so that a run without `local` never loads it. */
   open(): Promise<Adapter> {
-    this.opening ??= import("../adapters/duckdb/index.js").then((m) => m.openDuckdb(WORKSPACE));
+    this.opening ??= import("../adapters/duckdb/index.js").then((m) =>
+      m.openDuckdb(WORKSPACE),
+    );
     return this.opening.then((o) => o.adapter);
   }
 
@@ -84,8 +122,15 @@ export class Workspace {
    */
   claim(name: unknown): string {
     if (typeof name !== "string" || !NAME.test(name))
-      throw new UsageError(`local.table: ${JSON.stringify(name) ?? typeof name} is not a table name. Use letters, digits and _, starting with a letter or _, at most 63 characters`, "BAD_ARGS");
-    if (this.names.has(name.toLowerCase())) throw new UsageError(`local.table: the workspace already has a table named ${name}`, "BAD_ARGS");
+      throw new UsageError(
+        `local.table: ${JSON.stringify(name) ?? typeof name} is not a table name. Use letters, digits and _, starting with a letter or _, at most 63 characters`,
+        "BAD_ARGS",
+      );
+    if (this.names.has(name.toLowerCase()))
+      throw new UsageError(
+        `local.table: the workspace already has a table named ${name}`,
+        "BAD_ARGS",
+      );
     this.names.add(name.toLowerCase());
     return name;
   }
@@ -103,13 +148,26 @@ export class Workspace {
   plan(given: Column[] | undefined, rows: Record<string, unknown>[]): Planned {
     const keys: string[] = given?.length ? given.map((c) => c.name) : [];
     const seen = new Set(keys);
-    for (const row of rows) for (const k of Object.keys(row)) if (!seen.has(k)) (seen.add(k), keys.push(k));
+    for (const row of rows)
+      for (const k of Object.keys(row))
+        if (!seen.has(k)) {
+          seen.add(k);
+          keys.push(k);
+        }
     const lower = new Set<string>();
     for (const k of keys) {
-      if (lower.has(k.toLowerCase())) throw new UsageError(`local.table: two columns are named ${k} (the workspace compares names without regard to case). Give one of them an alias`, "BAD_ARGS");
+      if (lower.has(k.toLowerCase()))
+        throw new UsageError(
+          `local.table: two columns are named ${k} (the workspace compares names without regard to case). Give one of them an alias`,
+          "BAD_ARGS",
+        );
       lower.add(k.toLowerCase());
     }
-    if (!keys.length) throw new UsageError("local.table: the rows have no columns, so the workspace cannot make a table of them", "BAD_ARGS");
+    if (!keys.length)
+      throw new UsageError(
+        "local.table: the rows have no columns, so the workspace cannot make a table of them",
+        "BAD_ARGS",
+      );
     const byName = new Map((given ?? []).map((c) => [c.name, c]));
     const columns: Column[] = [];
     const load: LoadColumn[] = [];
@@ -117,9 +175,16 @@ export class Workspace {
       const source = byName.get(k) ?? inferred(rows, k);
       const t = workspaceType(source);
       load.push({ name: k, sqlType: t.sqlType });
-      columns.push({ name: k, type: t.type, nativeType: t.sqlType, ...(t.scale !== undefined ? { scale: t.scale } : {}) });
+      columns.push({
+        name: k,
+        type: t.type,
+        nativeType: t.sqlType,
+        ...(t.scale !== undefined ? { scale: t.scale } : {}),
+      });
     }
-    const values = rows.map((row) => load.map((c) => textOf(row[c.name], c.sqlType)));
+    const values = rows.map((row) =>
+      load.map((c) => textOf(row[c.name], c.sqlType)),
+    );
     return { columns, load, values };
   }
 

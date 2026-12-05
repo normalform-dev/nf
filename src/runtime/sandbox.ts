@@ -7,7 +7,16 @@
 // JSON text that functions captured before the script ran produce, under a slice.
 import { readFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
-import { type CustomizeVariantOptions, newQuickJSWASMModuleFromVariant, newVariant, type QuickJSContext, type QuickJSDeferredPromise, type QuickJSHandle, type QuickJSSyncVariant, type QuickJSWASMModule } from "quickjs-emscripten-core";
+import {
+  type CustomizeVariantOptions,
+  newQuickJSWASMModuleFromVariant,
+  newVariant,
+  type QuickJSContext,
+  type QuickJSDeferredPromise,
+  type QuickJSHandle,
+  type QuickJSSyncVariant,
+  type QuickJSWASMModule,
+} from "quickjs-emscripten-core";
 import { UsageError } from "./errors.js";
 
 const PRELUDE = readFileSync(new URL("./prelude.js", import.meta.url), "utf8");
@@ -30,8 +39,15 @@ const onAbort = (what: unknown) => {
 // The variant's types describe its CommonJS build; imported as ESM, its default export is the variant itself.
 // onAbort is an Emscripten module option that quickjs-emscripten passes through but does not declare.
 const quickjs = () =>
-  (modulePromise ??= import("@jitl/quickjs-wasmfile-release-sync").then(({ default: base }) =>
-    newQuickJSWASMModuleFromVariant(newVariant(base as unknown as QuickJSSyncVariant, { emscriptenModule: { onAbort } as CustomizeVariantOptions["emscriptenModule"] })),
+  (modulePromise ??= import("@jitl/quickjs-wasmfile-release-sync").then(
+    ({ default: base }) =>
+      newQuickJSWASMModuleFromVariant(
+        newVariant(base as unknown as QuickJSSyncVariant, {
+          emscriptenModule: {
+            onAbort,
+          } as CustomizeVariantOptions["emscriptenModule"],
+        }),
+      ),
   ));
 
 // Made inside the VM before the prelude and the script run, and never put on the global object, so the
@@ -82,7 +98,10 @@ export function strip(source: string): string {
     return stripTypeScriptTypes(source, { mode: "strip" });
   } catch (e) {
     const err = e as Error & { code?: string };
-    throw new UsageError(`the script is not valid TypeScript with erasable syntax only: ${err.message}`, "SCRIPT_SYNTAX");
+    throw new UsageError(
+      `the script is not valid TypeScript with erasable syntax only: ${err.message}`,
+      "SCRIPT_SYNTAX",
+    );
   } finally {
     process.emitWarning = emit;
   }
@@ -113,7 +132,9 @@ export interface Evaluation {
   hasDefault: boolean;
 }
 
-export type Outcome = { ok: true; value: unknown } | { ok: false; failure: ScriptFailure };
+export type Outcome =
+  | { ok: true; value: unknown }
+  | { ok: false; failure: ScriptFailure };
 
 export interface Sandbox {
   /** Evaluate the script module and read its meta. */
@@ -132,13 +153,32 @@ function lineOf(stack: unknown): number | undefined {
 }
 
 /** The CPU slice ran out. run.ts reports this shape as SCRIPT_CPU_LIMIT. */
-const interruptedFailure = (line?: number): ScriptFailure => ({ name: "InternalError", message: "interrupted", details: {}, ...(line ? { line } : {}) });
+const interruptedFailure = (line?: number): ScriptFailure => ({
+  name: "InternalError",
+  message: "interrupted",
+  details: {},
+  ...(line ? { line } : {}),
+});
 /** A stack ran out. run.ts reports this shape as SCRIPT_STACK_LIMIT. */
-const overflowFailure = (): ScriptFailure => ({ name: "InternalError", message: "stack overflow", details: {} });
+const overflowFailure = (): ScriptFailure => ({
+  name: "InternalError",
+  message: "stack overflow",
+  details: {},
+});
 /** The memory limit was reached. run.ts reports this shape as SCRIPT_MEMORY_LIMIT. */
-const outOfMemoryFailure = (): ScriptFailure => ({ name: "InternalError", message: "out of memory", details: {} });
-const isInterrupt = (f: ScriptFailure) => f.name === "InternalError" && f.message === "interrupted";
-const resultFailure = (message: string, line?: number): ScriptFailure => ({ name: "ResultError", message, details: {}, ...(line ? { line } : {}) });
+const outOfMemoryFailure = (): ScriptFailure => ({
+  name: "InternalError",
+  message: "out of memory",
+  details: {},
+});
+const isInterrupt = (f: ScriptFailure) =>
+  f.name === "InternalError" && f.message === "interrupted";
+const resultFailure = (message: string, line?: number): ScriptFailure => ({
+  name: "ResultError",
+  message,
+  details: {},
+  ...(line ? { line } : {}),
+});
 
 /** A failure found on the host side of a slice, thrown to the method that entered the VM. */
 class Stopped extends Error {
@@ -158,7 +198,12 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
   let interrupted = false;
   /** Whether any slice was cut short. A cut can leave objects QuickJS cannot free, so dispose() skips the frees. */
   let everInterrupted = false;
-  runtime.setInterruptHandler(() => Date.now() > sliceDeadline && (interrupted = everInterrupted = true));
+  runtime.setInterruptHandler(() => {
+    if (Date.now() <= sliceDeadline) return false;
+    interrupted = true;
+    everInterrupted = true;
+    return true;
+  });
   const vm: QuickJSContext = runtime.newContext();
   const pending = new Set<QuickJSDeferredPromise>();
   const owned: QuickJSHandle[] = [];
@@ -198,7 +243,8 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
     try {
       if (cut) {
         const stackH = slice(() => vm.getProp(errH, "stack"));
-        const stack = vm.typeof(stackH) === "string" ? vm.getString(stackH) : undefined;
+        const stack =
+          vm.typeof(stackH) === "string" ? vm.getString(stackH) : undefined;
         stackH.dispose();
         return interruptedFailure(lineOf(stack));
       }
@@ -206,12 +252,30 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       if (r.error) {
         const cutNow = interrupted;
         r.error.dispose();
-        return cutNow ? interruptedFailure() : { name: "Error", message: "the script threw a value that cannot be read", details: {} };
+        return cutNow
+          ? interruptedFailure()
+          : {
+              name: "Error",
+              message: "the script threw a value that cannot be read",
+              details: {},
+            };
       }
-      const d = JSON.parse(vm.getString(r.value)) as { name: string; message: string; stack: string; details: Record<string, string> };
+      const d = JSON.parse(vm.getString(r.value)) as {
+        name: string;
+        message: string;
+        stack: string;
+        details: Record<string, string>;
+      };
       r.value.dispose();
-      const details = Object.fromEntries(Object.entries(d.details).map(([k, v]) => [k, JSON.parse(v)]));
-      return { name: d.name, message: d.message, details, line: lineOf(d.stack) };
+      const details = Object.fromEntries(
+        Object.entries(d.details).map(([k, v]) => [k, JSON.parse(v)]),
+      );
+      return {
+        name: d.name,
+        message: d.message,
+        details,
+        line: lineOf(d.stack),
+      };
     } catch (e) {
       if (e instanceof Stopped) return e.failure;
       throw e;
@@ -229,11 +293,24 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       if (r.error) {
         const f = failureOf(r.error, interrupted);
         if (isInterrupt(f)) return { ok: false, failure: f };
-        return { ok: false, failure: resultFailure(`the return value has no JSON form: ${f.name}: ${f.message}`, f.line) };
+        return {
+          ok: false,
+          failure: resultFailure(
+            `the return value has no JSON form: ${f.name}: ${f.message}`,
+            f.line,
+          ),
+        };
       }
-      const json = vm.typeof(r.value) === "string" ? vm.getString(r.value) : undefined;
+      const json =
+        vm.typeof(r.value) === "string" ? vm.getString(r.value) : undefined;
       r.value.dispose();
-      if (json === undefined) return { ok: false, failure: resultFailure(`the return value is ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}, which has no JSON form`) };
+      if (json === undefined)
+        return {
+          ok: false,
+          failure: resultFailure(
+            `the return value is ${/^[aeiou]/.test(kind) ? "an" : "a"} ${kind}, which has no JSON form`,
+          ),
+        };
       return { ok: true, value: JSON.parse(json) };
     } catch (e) {
       if (e instanceof Stopped) return { ok: false, failure: e.failure };
@@ -280,7 +357,10 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       .call(op, payload)
       .then(
         (reply) => JSON.stringify(reply),
-        (e: Error) => JSON.stringify({ error: { code: "INTERNAL", message: e.message, stop: true } }),
+        (e: Error) =>
+          JSON.stringify({
+            error: { code: "INTERNAL", message: e.message, stop: true },
+          }),
       )
       .then((json) => {
         if (disposed || wrecked || !pending.has(d)) return;
@@ -310,7 +390,9 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
   const jsonObj = vm.getProp(vm.global, "JSON");
   const jsonParse = vm.getProp(jsonObj, "parse");
   const jsonStringify = vm.getProp(jsonObj, "stringify");
-  const helpers = vm.unwrapResult(vm.evalCode(HELPERS, "helpers.js", { type: "global", strict: true }));
+  const helpers = vm.unwrapResult(
+    vm.evalCode(HELPERS, "helpers.js", { type: "global", strict: true }),
+  );
   const describeError = vm.getProp(helpers, "error");
   const watch = vm.getProp(helpers, "watch");
   owned.push(jsonObj, jsonParse, jsonStringify, helpers, describeError, watch);
@@ -323,24 +405,40 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
    * the script runs, so it has the same code and exit, not the usage code of a bad script or bad meta.
    */
   const cpuLimit = (f: ScriptFailure) => {
-    if (isInterrupt(f)) throw new UsageError(`the script ran ${CPU_SLICE_MS / 1000} s without awaiting a call while it loaded${f.line ? ` (line ${f.line})` : ""}`, "SCRIPT_CPU_LIMIT");
+    if (isInterrupt(f))
+      throw new UsageError(
+        `the script ran ${CPU_SLICE_MS / 1000} s without awaiting a call while it loaded${f.line ? ` (line ${f.line})` : ""}`,
+        "SCRIPT_CPU_LIMIT",
+      );
     return f;
   };
 
   const loadModule = (): Evaluation => {
-    const pr = slice(() => vm.evalCode(PRELUDE, "prelude.js", { type: "global", strict: true }));
-    if (pr.error) throw new Error(`prelude failed: ${failureOf(pr.error, interrupted).message}`);
+    const pr = slice(() =>
+      vm.evalCode(PRELUDE, "prelude.js", { type: "global", strict: true }),
+    );
+    if (pr.error)
+      throw new Error(
+        `prelude failed: ${failureOf(pr.error, interrupted).message}`,
+      );
     pr.value.dispose();
     const r = slice(() => vm.evalCode(js, "script.ts", { type: "module" }));
     if (r.error) {
       const f = cpuLimit(failureOf(r.error, interrupted));
       const code = f.name === "SyntaxError" ? "SCRIPT_SYNTAX" : "SCRIPT_ERROR";
-      throw new UsageError(`${f.name}: ${f.message}${f.line ? ` (line ${f.line})` : ""}`, code);
+      throw new UsageError(
+        `${f.name}: ${f.message}${f.line ? ` (line ${f.line})` : ""}`,
+        code,
+      );
     }
     mod = r.value;
     owned.push(mod);
     const state = vm.getPromiseState(mod);
-    if (state.type === "pending") throw new UsageError("the script's module did not finish loading: top-level await is not allowed", "SCRIPT_ERROR");
+    if (state.type === "pending")
+      throw new UsageError(
+        "the script's module did not finish loading: top-level await is not allowed",
+        "SCRIPT_ERROR",
+      );
     if (state.type === "rejected") {
       const f = cpuLimit(failureOf(state.error, false));
       throw new UsageError(`${f.name}: ${f.message}`, "SCRIPT_ERROR");
@@ -356,10 +454,16 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
         const r = slice(() => vm.callFunction(jsonStringify, jsonObj, metaH));
         if (r.error) {
           const f = cpuLimit(failureOf(r.error, interrupted));
-          throw new UsageError(`meta: it has no JSON form: ${f.name}: ${f.message}`, "BAD_META");
+          throw new UsageError(
+            `meta: it has no JSON form: ${f.name}: ${f.message}`,
+            "BAD_META",
+          );
         }
         // A meta with no JSON form at all, such as a function, reads as missing.
-        meta = vm.typeof(r.value) === "string" ? JSON.parse(vm.getString(r.value)) : undefined;
+        meta =
+          vm.typeof(r.value) === "string"
+            ? JSON.parse(vm.getString(r.value))
+            : undefined;
         r.value.dispose();
       }
     } finally {
@@ -375,7 +479,11 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       try {
         return loadModule();
       } catch (e) {
-        if (e instanceof Stopped) throw new UsageError(`${e.failure.name}: ${e.failure.message}`, "SCRIPT_ERROR");
+        if (e instanceof Stopped)
+          throw new UsageError(
+            `${e.failure.name}: ${e.failure.message}`,
+            "SCRIPT_ERROR",
+          );
         throw e;
       }
     },
@@ -383,7 +491,9 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
     async call(args) {
       if (!main) throw new Error("load() first");
       let settle!: (s: { ok: boolean; h: QuickJSHandle }) => void;
-      const reached = new Promise<{ ok: boolean; h: QuickJSHandle }>((resolve) => (settle = resolve));
+      const reached = new Promise<{ ok: boolean; h: QuickJSHandle }>(
+        (resolve) => (settle = resolve),
+      );
       try {
         const argsH = slice(() => {
           const s = vm.newString(JSON.stringify(args ?? {}));
@@ -391,18 +501,28 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
           s.dispose();
           return vm.unwrapResult(parsed);
         });
-        const started = slice(() => vm.callFunction(main!, vm.undefined, argsH));
+        const started = slice(() =>
+          vm.callFunction(main!, vm.undefined, argsH),
+        );
         const startCut = interrupted;
         argsH.dispose();
-        if (started.error) return { ok: false, failure: failureOf(started.error, startCut) };
-        const onOk = vm.newFunction("ok", (h) => settle({ ok: true, h: h.dup() }));
-        const onFail = vm.newFunction("fail", (h) => settle({ ok: false, h: h.dup() }));
-        const watched = slice(() => vm.callFunction(watch, vm.undefined, started.value, onOk, onFail));
+        if (started.error)
+          return { ok: false, failure: failureOf(started.error, startCut) };
+        const onOk = vm.newFunction("ok", (h) =>
+          settle({ ok: true, h: h.dup() }),
+        );
+        const onFail = vm.newFunction("fail", (h) =>
+          settle({ ok: false, h: h.dup() }),
+        );
+        const watched = slice(() =>
+          vm.callFunction(watch, vm.undefined, started.value, onOk, onFail),
+        );
         const watchCut = interrupted;
         started.value.dispose();
         onOk.dispose();
         onFail.dispose();
-        if (watched.error) return { ok: false, failure: failureOf(watched.error, watchCut) };
+        if (watched.error)
+          return { ok: false, failure: failureOf(watched.error, watchCut) };
         watched.value.dispose();
       } catch (e) {
         if (e instanceof Stopped) return { ok: false, failure: e.failure };
@@ -416,7 +536,14 @@ export async function createSandbox(js: string, host: Host): Promise<Sandbox> {
       const settled = reached.then(({ ok, h }): Outcome => {
         if (aborted || disposed) {
           free(h);
-          return { ok: false, failure: aborted ?? { name: "Error", message: "the sandbox is closed", details: {} } };
+          return {
+            ok: false,
+            failure: aborted ?? {
+              name: "Error",
+              message: "the sandbox is closed",
+              details: {},
+            },
+          };
         }
         return ok ? readResult(h) : { ok: false, failure: failureOf(h, false) };
       });

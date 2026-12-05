@@ -12,21 +12,35 @@ const pool = new pg.Pool({
   user: "nf_reader",
   password: process.env.NF_READER_PASSWORD ?? "nf-reader-dev",
   max: 1,
-  options: "-c default_transaction_read_only=on -c statement_timeout=5000 -c TimeZone=UTC",
+  options:
+    "-c default_transaction_read_only=on -c statement_timeout=5000 -c TimeZone=UTC",
 });
 afterAll(() => pool.end());
 
-const value = async (text: string) => (await runOne(pool, text, 10)).rows[0]?.[0];
-const sqlstate = (text: string) => runOne(pool, text, 10).then(() => null, (e: { code?: string }) => e.code ?? "none");
+const value = async (text: string) =>
+  (await runOne(pool, text, 10)).rows[0]?.[0];
+const sqlstate = (text: string) =>
+  runOne(pool, text, 10).then(
+    () => null,
+    (e: { code?: string }) => e.code ?? "none",
+  );
 
 describe("runOne", () => {
   it("keeps the session read-only after a SET that turns read-only off", async () => {
-    const before = await value("SELECT count(*)::int FROM pg_largeobject_metadata");
+    const before = await value(
+      "SELECT count(*)::int FROM pg_largeobject_metadata",
+    );
     await runOne(pool, "SET default_transaction_read_only = off", 10);
-    await runOne(pool, "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE", 10);
+    await runOne(
+      pool,
+      "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE",
+      10,
+    );
     expect(await sqlstate("SELECT lo_from_bytea(0, 'x'::bytea)")).toBe("25006");
     expect(await sqlstate("SET TRANSACTION READ WRITE")).toBe(null);
-    expect(await value("SELECT count(*)::int FROM pg_largeobject_metadata")).toBe(before);
+    expect(
+      await value("SELECT count(*)::int FROM pg_largeobject_metadata"),
+    ).toBe(before);
     expect(await value("SHOW default_transaction_read_only")).toBe("on");
   });
 
@@ -37,7 +51,11 @@ describe("runOne", () => {
     expect(await value("SHOW search_path")).toBe('"$user", public');
     await runOne(pool, "SET TimeZone = 'Asia/Tokyo'", 10);
     expect(await value("SHOW TimeZone")).toBe("UTC");
-    await runOne(pool, "SELECT set_config('statement_timeout', '0', false)", 10);
+    await runOne(
+      pool,
+      "SELECT set_config('statement_timeout', '0', false)",
+      10,
+    );
     expect(await value("SHOW statement_timeout")).toBe("5s");
   });
 

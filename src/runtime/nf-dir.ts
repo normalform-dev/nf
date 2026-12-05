@@ -12,7 +12,11 @@ import { basename, isAbsolute, join, relative, sep } from "node:path";
 export function writeNfGitignore(dir: string): void {
   if (basename(dir) !== ".nf") return;
   try {
-    writeFileSync(join(dir, ".gitignore"), "# Created by nf automatically.\n*\n", { flag: "wx" });
+    writeFileSync(
+      join(dir, ".gitignore"),
+      "# Created by nf automatically.\n*\n",
+      { flag: "wx" },
+    );
   } catch {}
 }
 
@@ -34,5 +38,6 @@ export function ensureNfDirHolding(nfDir: string, dir: string): void {
   } catch {
     return;
   }
-  if (inside !== ".." && !inside.startsWith(".." + sep) && !isAbsolute(inside)) ensureNfDir(nfDir);
+  if (inside !== ".." && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
+    ensureNfDir(nfDir);
 }

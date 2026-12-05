@@ -5,10 +5,20 @@ import { existsSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import type { Adapter, AdapterError, ErrorCode, Transaction } from "../../spec/adapter.js";
+import type {
+  Adapter,
+  AdapterError,
+  ErrorCode,
+  Transaction,
+} from "../../spec/adapter.js";
 import { connectMapepire } from "../adapters/mapepire/index.js";
 import { connectPostgres } from "../adapters/postgres/index.js";
-import { DbError, SignOnError, StopError, UsageError } from "../runtime/errors.js";
+import {
+  DbError,
+  SignOnError,
+  StopError,
+  UsageError,
+} from "../runtime/errors.js";
 import type { SourceConfig } from "./config.js";
 
 /** Where a connector came from. The package and version are null for a connector named by a path. */
@@ -23,31 +33,57 @@ export interface ConnectorInfo {
 export type ConnectorAdapter = Adapter & { readonly connector: ConnectorInfo };
 
 /** Where `nf adapter test` writes the conformance report of a source: under .nf/conformance beside nf.yaml. */
-export const conformancePath = (configDir: string, source: string) => join(configDir, ".nf", "conformance", `${source}.json`);
+export const conformancePath = (configDir: string, source: string) =>
+  join(configDir, ".nf", "conformance", `${source}.json`);
 
 /**
  * Whether the kit proved the connector's level. It did when the source's conformance report names the same
  * package and version and shows that the connector reached the level its card states. A connector named by a
  * path has no version that the report could be tied to, so its level is always declared.
  */
-export function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknown): "proven" | "declared" {
+export function levelOf(
+  source: string,
+  dir: string,
+  info: ConnectorInfo,
+  level: unknown,
+): "proven" | "declared" {
   if (!info.package || !info.version) return "declared";
   try {
-    const r = JSON.parse(readFileSync(conformancePath(dir, source), "utf8")) as { connector?: { package?: unknown; version?: unknown }; declared?: unknown; reached?: unknown };
-    return r.connector?.package === info.package && r.connector.version === info.version && r.declared === level && r.reached === level ? "proven" : "declared";
+    const r = JSON.parse(
+      readFileSync(conformancePath(dir, source), "utf8"),
+    ) as {
+      connector?: { package?: unknown; version?: unknown };
+      declared?: unknown;
+      reached?: unknown;
+    };
+    return r.connector?.package === info.package &&
+      r.connector.version === info.version &&
+      r.declared === level &&
+      r.reached === level
+      ? "proven"
+      : "declared";
   } catch {
     return "declared";
   }
 }
 
 /** Connect one source of nf.yaml, whose path is configPath. */
-export function connectSource(s: SourceConfig, configPath: string): Promise<Adapter> {
+export function connectSource(
+  s: SourceConfig,
+  configPath: string,
+): Promise<Adapter> {
   if (s.type === "module") return connectModule(s, dirname(configPath));
-  if (s.type === "mapepire") return connectMapepire({ ...s, engine: s.engine! });
+  if (s.type === "mapepire")
+    return connectMapepire({ ...s, engine: s.engine! });
   return connectPostgres(s);
 }
 
-const isPath = (m: string) => m === "." || m === ".." || m.startsWith("./") || m.startsWith("../") || isAbsolute(m);
+const isPath = (m: string) =>
+  m === "." ||
+  m === ".." ||
+  m.startsWith("./") ||
+  m.startsWith("../") ||
+  isAbsolute(m);
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 const RESOLVE = "nf-connector-resolve:";
@@ -61,7 +97,9 @@ function resolveImport(name: string, dir: string): string {
   const parentURL = pathToFileURL(join(dir, "nf.yaml")).href;
   const hooks = registerHooks({
     resolve: (specifier, context, next) =>
-      specifier.startsWith(RESOLVE) ? next(specifier.slice(RESOLVE.length), { ...context, parentURL }) : next(specifier, context),
+      specifier.startsWith(RESOLVE)
+        ? next(specifier.slice(RESOLVE.length), { ...context, parentURL })
+        : next(specifier, context),
   });
   try {
     return import.meta.resolve(RESOLVE + name);
@@ -71,8 +109,13 @@ function resolveImport(name: string, dir: string): string {
 }
 
 /** The file a source's module names, and for a package, its name and version. */
-export function locate(name: string, module: string, dir: string): ConnectorInfo {
-  const bad = (why: string) => new UsageError(`sources.${name}.module: ${why}`, "BAD_CONFIG");
+export function locate(
+  name: string,
+  module: string,
+  dir: string,
+): ConnectorInfo {
+  const bad = (why: string) =>
+    new UsageError(`sources.${name}.module: ${why}`, "BAD_CONFIG");
   if (isPath(module)) {
     const path = resolve(dir, module);
     if (!existsSync(path)) throw bad(`${path} does not exist`);
@@ -82,18 +125,34 @@ export function locate(name: string, module: string, dir: string): ConnectorInfo
   try {
     url = resolveImport(module, dir);
   } catch (e) {
-    throw bad(`cannot find the package ${module} from ${dir}: ${message(e)}. Install it in that folder`);
+    throw bad(
+      `cannot find the package ${module} from ${dir}: ${message(e)}. Install it in that folder`,
+    );
   }
-  if (!url.startsWith("file:")) throw bad(`${module} is not a package installed in ${dir}: it resolves to ${url}`);
+  if (!url.startsWith("file:"))
+    throw bad(
+      `${module} is not a package installed in ${dir}: it resolves to ${url}`,
+    );
   const path = fileURLToPath(url);
   // The package's own package.json is the nearest one above its entry file that carries its name.
-  const pkg = module.startsWith("@") ? module.split("/").slice(0, 2).join("/") : module.split("/")[0]!;
+  const pkg = module.startsWith("@")
+    ? module.split("/").slice(0, 2).join("/")
+    : module.split("/")[0]!;
   for (let d = dirname(path); ; d = dirname(d)) {
     const file = join(d, "package.json");
     if (existsSync(file)) {
       try {
-        const json = JSON.parse(readFileSync(file, "utf8")) as { name?: unknown; version?: unknown };
-        if (json.name === pkg) return { module, path, package: pkg, version: typeof json.version === "string" ? json.version : null };
+        const json = JSON.parse(readFileSync(file, "utf8")) as {
+          name?: unknown;
+          version?: unknown;
+        };
+        if (json.name === pkg)
+          return {
+            module,
+            path,
+            package: pkg,
+            version: typeof json.version === "string" ? json.version : null,
+          };
       } catch {
         /* not this one */
       }
@@ -102,33 +161,64 @@ export function locate(name: string, module: string, dir: string): ConnectorInfo
   }
 }
 
-async function connectModule(s: SourceConfig, dir: string): Promise<ConnectorAdapter> {
+async function connectModule(
+  s: SourceConfig,
+  dir: string,
+): Promise<ConnectorAdapter> {
   const { type: _type, module = "", ...fields } = s;
   const info = locate(s.name, module, dir);
-  const label = info.package ? `${info.package}${info.version ? `@${info.version}` : ""}` : info.path;
+  const label = info.package
+    ? `${info.package}${info.version ? `@${info.version}` : ""}`
+    : info.path;
   let loaded: { default?: unknown };
   try {
-    loaded = (await import(pathToFileURL(info.path).href)) as { default?: unknown };
+    loaded = (await import(pathToFileURL(info.path).href)) as {
+      default?: unknown;
+    };
   } catch (e) {
-    throw new UsageError(`source ${s.name}: cannot load the connector ${label}: ${message(e)}`, "BAD_CONFIG");
+    throw new UsageError(
+      `source ${s.name}: cannot load the connector ${label}: ${message(e)}`,
+      "BAD_CONFIG",
+    );
   }
   const connect = loaded.default;
-  if (typeof connect !== "function") throw new UsageError(`source ${s.name}: the connector ${label} has no default export connect(options)`, "BAD_CONFIG");
+  if (typeof connect !== "function")
+    throw new UsageError(
+      `source ${s.name}: the connector ${label} has no default export connect(options)`,
+      "BAD_CONFIG",
+    );
   let adapter: Adapter;
   try {
-    adapter = (await connect({ ...fields, name: s.name, configDir: dir })) as Adapter;
+    adapter = (await connect({
+      ...fields,
+      name: s.name,
+      configDir: dir,
+    })) as Adapter;
   } catch (e) {
     if (e instanceof UsageError || e instanceof SignOnError) throw e;
-    throw new SignOnError(s.name, `source ${s.name}: the connector ${label} could not connect: ${message(e)}`);
+    throw new SignOnError(
+      s.name,
+      `source ${s.name}: the connector ${label} could not connect: ${message(e)}`,
+    );
   }
   const a = adapter as Partial<Adapter> | null | undefined;
-  const missing = !a || typeof a !== "object" ? ["everything"] : [
-    ...(["card", "identity", "fragments", "catalog"] as const).filter((k) => !a[k] || typeof a[k] !== "object"),
-    ...(["describe", "execute", "explain", "cancel", "close"] as const).filter((k) => typeof a[k] !== "function"),
-  ];
+  const missing =
+    !a || typeof a !== "object"
+      ? ["everything"]
+      : [
+          ...(["card", "identity", "fragments", "catalog"] as const).filter(
+            (k) => !a[k] || typeof a[k] !== "object",
+          ),
+          ...(
+            ["describe", "execute", "explain", "cancel", "close"] as const
+          ).filter((k) => typeof a[k] !== "function"),
+        ];
   if (missing.length) {
     await Promise.resolve(a?.close?.()).catch(() => {});
-    throw new UsageError(`source ${s.name}: the connector ${label} did not return an adapter: it lacks ${missing.join(", ")}`, "BAD_CONFIG");
+    throw new UsageError(
+      `source ${s.name}: the connector ${label} did not return an adapter: it lacks ${missing.join(", ")}`,
+      "BAD_CONFIG",
+    );
   }
   // A level 1 connector cannot make the engine refuse a write, so the person who configures the source must
   // state that its account may only read.
@@ -139,16 +229,42 @@ async function connectModule(s: SourceConfig, dir: string): Promise<ConnectorAda
       "BAD_CONFIG",
     );
   }
-  return wrap(adapter, s.name, { ...info, level: levelOf(s.name, dir, info, adapter.card.level) });
+  return wrap(adapter, s.name, {
+    ...info,
+    level: levelOf(s.name, dir, info, adapter.card.level),
+  });
 }
 
-const ERROR_CODES = new Set<string>(["UNKNOWN_COLUMN", "UNKNOWN_TABLE", "SYNTAX", "READ_ONLY", "DENIED", "TYPE", "TIMEOUT", "SIGN_ON_FAILED", "OTHER"] satisfies ErrorCode[]);
+const ERROR_CODES = new Set<string>([
+  "UNKNOWN_COLUMN",
+  "UNKNOWN_TABLE",
+  "SYNTAX",
+  "READ_ONLY",
+  "DENIED",
+  "TYPE",
+  "TIMEOUT",
+  "SIGN_ON_FAILED",
+  "OTHER",
+] satisfies ErrorCode[]);
 
 /** A connector's error in the common shape becomes the runtime's DbError. Anything else passes through. */
 function toDbError(e: unknown): unknown {
-  if (e instanceof DbError || e instanceof StopError || e instanceof UsageError || e instanceof SignOnError) return e;
+  if (
+    e instanceof DbError ||
+    e instanceof StopError ||
+    e instanceof UsageError ||
+    e instanceof SignOnError
+  )
+    return e;
   const o = e as Partial<AdapterError> | null;
-  if (o && typeof o === "object" && typeof o.code === "string" && ERROR_CODES.has(o.code) && typeof o.message === "string") return new DbError(o as AdapterError);
+  if (
+    o &&
+    typeof o === "object" &&
+    typeof o.code === "string" &&
+    ERROR_CODES.has(o.code) &&
+    typeof o.message === "string"
+  )
+    return new DbError(o as AdapterError);
   return e;
 }
 const guard =
@@ -165,7 +281,11 @@ const guard =
  * The connector's adapter under the source's name, with its errors as DbError, which is how the bridge tells a
  * failed call from a fault in nf, and with where it came from.
  */
-function wrap(a: Adapter, name: string, connector: ConnectorInfo): ConnectorAdapter {
+function wrap(
+  a: Adapter,
+  name: string,
+  connector: ConnectorInfo,
+): ConnectorAdapter {
   return {
     name,
     card: a.card,
@@ -173,8 +293,16 @@ function wrap(a: Adapter, name: string, connector: ConnectorInfo): ConnectorAdap
     ...(a.writerUser ? { writerUser: a.writerUser } : {}),
     fragments: a.fragments,
     describe: guard((text: string) => a.describe(text)),
-    execute: guard((text: string, params: unknown[], options: Parameters<Adapter["execute"]>[2]) => a.execute(text, params, options)),
-    explain: guard((text: string, params: unknown[]) => a.explain(text, params)),
+    execute: guard(
+      (
+        text: string,
+        params: unknown[],
+        options: Parameters<Adapter["execute"]>[2],
+      ) => a.execute(text, params, options),
+    ),
+    explain: guard((text: string, params: unknown[]) =>
+      a.explain(text, params),
+    ),
     catalog: {
       schemas: guard(() => a.catalog.schemas()),
       tables: guard((schema?: string) => a.catalog.tables(schema)),
@@ -183,8 +311,21 @@ function wrap(a: Adapter, name: string, connector: ConnectorInfo): ConnectorAdap
     },
     ...(a.transaction
       ? {
-          transaction: <T>(fn: (tx: Transaction) => Promise<T>, options: { commit: boolean; timeoutMs: number }) =>
-            guard(() => a.transaction!((tx) => fn({ execute: guard((text: string, params: unknown[]) => tx.execute(text, params)) }), options))(),
+          transaction: <T>(
+            fn: (tx: Transaction) => Promise<T>,
+            options: { commit: boolean; timeoutMs: number },
+          ) =>
+            guard(() =>
+              a.transaction!(
+                (tx) =>
+                  fn({
+                    execute: guard((text: string, params: unknown[]) =>
+                      tx.execute(text, params),
+                    ),
+                  }),
+                options,
+              ),
+            )(),
         }
       : {}),
     cancel: (callId?: string) => a.cancel(callId),

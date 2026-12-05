@@ -2,7 +2,13 @@
 // functions. The adapter (../index.ts) is the same for every engine; it asks the profile for the JDBC URL and
 // driver properties, the identity check, the dialect card, the fragments, explain, and how to map columns,
 // values and errors.
-import type { Column, DialectCard, ErrorCode, Identity, PortableType } from "../../../../spec/adapter.js";
+import type {
+  Column,
+  DialectCard,
+  ErrorCode,
+  Identity,
+  PortableType,
+} from "../../../../spec/adapter.js";
 import { lex } from "../../../runtime/lexer.js";
 import type { MapepireColumn } from "../client.js";
 
@@ -20,7 +26,10 @@ export interface ProfileConfig {
 }
 
 /** Run a statement on the read path and return its rows as arrays in column order. */
-export type ReadRows = (text: string, params?: unknown[]) => Promise<unknown[][]>;
+export type ReadRows = (
+  text: string,
+  params?: unknown[],
+) => Promise<unknown[][]>;
 
 export interface SignOn {
   identity: Identity;
@@ -52,7 +61,11 @@ export interface EngineProfile {
     decimal(expr: string, scale: number): string;
   };
   /** The optimizer's estimate, or null with a plan text where the engine gives none cheaply. */
-  explain(read: ReadRows, text: string, params: unknown[]): Promise<{ estimatedRows: number | null; plan: string }>;
+  explain(
+    read: ReadRows,
+    text: string,
+    params: unknown[],
+  ): Promise<{ estimatedRows: number | null; plan: string }>;
   /**
    * Refuse a statement the adapter cannot run safely on this engine. The adapter asks before every statement a
    * script sends, on every path and in every mode. Returns the error to throw, or null.
@@ -61,9 +74,16 @@ export interface EngineProfile {
   /** The name a result column has in a row. */
   columnName(label: string): string;
   /** The common error code of an engine error, given the statement that failed when there was one. */
-  errorCode(sqlstate: string | undefined, sqlCode: number | undefined, text?: string): ErrorCode;
+  errorCode(
+    sqlstate: string | undefined,
+    sqlCode: number | undefined,
+    text?: string,
+  ): ErrorCode;
   /** The position and candidate names an engine writes into its message, when it does. */
-  errorDetail?(message: string, params: unknown[]): { position?: number; candidates?: string[] };
+  errorDetail?(
+    message: string,
+    params: unknown[],
+  ): { position?: number; candidates?: string[] };
 }
 
 /**
@@ -72,9 +92,18 @@ export interface EngineProfile {
  * engine as a CALL that the bridge's guard, which reads the statement as written, does not see. Neither engine's
  * own SQL has a brace outside a string, so a profile refuses every one.
  */
-export function jdbcEscape(text: string, dollarQuotes: boolean): { code: ErrorCode; message: string } | null {
-  return lex(text, { quote: '"', dollarQuotes }).some((t) => t.kind === "punct" && (t.text === "{" || t.text === "}"))
-    ? { code: "SYNTAX", message: "a JDBC escape clause, such as {call ...} or {fn ...}, cannot be used through the mapepire adapter: write the statement in the engine's own SQL" }
+export function jdbcEscape(
+  text: string,
+  dollarQuotes: boolean,
+): { code: ErrorCode; message: string } | null {
+  return lex(text, { quote: '"', dollarQuotes }).some(
+    (t) => t.kind === "punct" && (t.text === "{" || t.text === "}"),
+  )
+    ? {
+        code: "SYNTAX",
+        message:
+          "a JDBC escape clause, such as {call ...} or {fn ...}, cannot be used through the mapepire adapter: write the statement in the engine's own SQL",
+      }
     : null;
 }
 
@@ -140,7 +169,8 @@ export function columnOf(c: MapepireColumn, name: string): Column {
 
 const MAX_SAFE = BigInt(Number.MAX_SAFE_INTEGER);
 // "2025-01-31 10:00:00.123456" and "2025-01-31 10:00:00+00" (pgjdbc, in UTC) or "-06" or "+05:30".
-const TIMESTAMP = /^(\d{4,}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(?:([+-])(\d{2})(?::?(\d{2}))?)?$/;
+const TIMESTAMP =
+  /^(\d{4,}-\d{2}-\d{2})[ T](\d{2}:\d{2}:\d{2}(?:\.\d+)?)(?:([+-])(\d{2})(?::?(\d{2}))?)?$/;
 
 /** The portable wire value of one value of a column (see spec/adapter.d.ts). */
 export function wireValue(v: unknown, col: Column): unknown {
@@ -159,7 +189,9 @@ export function wireValue(v: unknown, col: Column): unknown {
       if (!m) return s;
       const [, date, time, sign, hh, mm] = m;
       if (!sign) return `${date}T${time}`;
-      return hh === "00" && (mm ?? "00") === "00" ? `${date}T${time}Z` : `${date}T${time}${sign}${hh}:${mm ?? "00"}`;
+      return hh === "00" && (mm ?? "00") === "00"
+        ? `${date}T${time}Z`
+        : `${date}T${time}${sign}${hh}:${mm ?? "00"}`;
     }
     case "json":
       if (typeof v !== "string") return v;

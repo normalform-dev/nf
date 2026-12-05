@@ -6,12 +6,18 @@ import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { run } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;
-const shop = { ...resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop"), writer: undefined };
+const shop = {
+  ...resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop"),
+  writer: undefined,
+};
 
 it("reads every row when the limit is above 2^32 - 1", async () => {
   const adapter = await connectPostgres(shop);
   try {
-    const r = await adapter.execute("SELECT id FROM regions ORDER BY id", [], { maxRows: 2 ** 40, timeoutMs: 10_000 });
+    const r = await adapter.execute("SELECT id FROM regions ORDER BY id", [], {
+      maxRows: 2 ** 40,
+      timeoutMs: 10_000,
+    });
     expect(r.rows).toHaveLength(5);
     expect(r.truncated).toBe(false);
   } finally {
