@@ -134,9 +134,13 @@ interface NoteProposal {
   table: string;
   /** The column, when the note is about one column of the table. */
   column?: string;
-  /** What the note says, in plain words for the next agent. */
+  /** What the note says, in plain words for the next agent, in at most 2000 characters. */
   text: string;
-  /** Refs of this run's evidence entries on the same source whose results support the note, such as ["q2", "q3"]. */
+  /**
+   * Refs of this run's evidence entries on the same source whose results support the note, such as ["q2", "q3"].
+   * Each call must have returned its result before the proposal: a call that failed, or that the script has not
+   * awaited, supports nothing.
+   */
   evidence: string[];
 }
 /**
@@ -146,8 +150,9 @@ interface NoteProposal {
 interface Notes {
   /**
    * Propose a note. Every mode allows it, because a note changes nothing until a person accepts it. The run ends
-   * with BAD_ARGS when a ref is not an evidence entry of this run or ran on another source, or when the table,
-   * the column or the text is missing or unknown. Returns the note's id, which the envelope's notes also list.
+   * with BAD_ARGS when a ref is not an evidence entry of this run, ran on another source, failed or has not
+   * finished, when the table, the column or the text is missing or unknown, or when the text is longer than 2000
+   * characters. Returns the note's id, which the envelope's notes also list.
    */
   propose(note: NoteProposal): Promise<{ id: string }>;
 }

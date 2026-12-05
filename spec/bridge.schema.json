@@ -174,8 +174,8 @@
         "source": { "type": "string", "description": "The source the note is about: the default source for the global notes, and the named one for source(name).notes." },
         "table": { "description": "The table, as the script passed it. The host refuses anything but the name of a table the source's catalog knows with BAD_ARGS." },
         "column": { "description": "The column, as the script passed it, or absent for a note about the whole table. The host refuses anything but the name of one of the table's columns with BAD_ARGS." },
-        "text": { "description": "What the note says, as the script passed it. The host refuses anything but a non-empty string with BAD_ARGS." },
-        "evidence": { "description": "The evidence refs, as the script passed them. The host refuses with BAD_ARGS anything but a non-empty list of distinct refs, each naming an evidence entry of this run on the note's source." }
+        "text": { "description": "What the note says, as the script passed it. The host refuses anything but a non-empty string of at most 2000 characters with BAD_ARGS." },
+        "evidence": { "description": "The evidence refs, as the script passed them. The host refuses with BAD_ARGS anything but a non-empty list of distinct refs, each naming an evidence entry of this run on the note's source whose call has finished without an error." }
       }
     },
     "noteAnswer": {

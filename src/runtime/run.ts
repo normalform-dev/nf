@@ -1057,13 +1057,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     // Field notes are written only by a run that returned, as proposed. A replay writes none: the run it replays did.
     noteIds.push(...replayedNoteIds);
     if (proposedNotes.size && opts.notesDir) {
-      try {
-        const { written, existing } = writeProposed(opts.notesDir, [...proposedNotes.values()]);
-        noteIds.push(...written, ...existing.map((n) => n.id));
-        for (const n of existing) warnings.push(`field note ${n.id} already exists with status ${n.status}; it was left as it is`);
-      } catch (e) {
-        warnings.push(`the proposed field notes were not written: ${(e as Error).message}`);
-      }
+      // Each note is written on its own: the envelope lists every note that is on disk, and warns about each that is not.
+      const { written, existing, failed } = writeProposed(opts.notesDir, [...proposedNotes.values()]);
+      noteIds.push(...written, ...existing.map((n) => n.id));
+      for (const n of existing) warnings.push(`field note ${n.id} already exists with status ${n.status}; it was left as it is`);
+      for (const f of failed) warnings.push(`field note ${f.id} was not written: ${f.problem}`);
     }
     return finish({ result }, EXIT.ok);
   } catch (e) {

@@ -20,7 +20,7 @@
         "column": { "type": "string", "minLength": 1, "description": "The column's name, when the note is about one column." }
       }
     },
-    "text": { "type": "string", "minLength": 1, "description": "What the note says, in plain words for the next agent." },
+    "text": { "type": "string", "minLength": 1, "maxLength": 2000, "description": "What the note says, in plain words for the next agent, in at most 2000 characters." },
     "evidence": {
       "type": "array",
       "description": "The evidence refs, such as \"q3\", of the calls in the proposing run whose results support the note. Each ref names an entry of that run's envelope evidence.",

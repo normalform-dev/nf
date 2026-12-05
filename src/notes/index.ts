@@ -80,7 +80,8 @@ export function columnsDigest(rows: readonly CatalogColumn[], column?: string): 
 /**
  * A note's id: a digest of its source, subject, text and columns digest. The same proposal on the same columns
  * gets the same id, so a run that proposes a note again finds the existing file instead of adding a copy, and
- * the same text proposed after the columns changed gets a new id beside the stale one.
+ * the same text proposed after the columns changed gets a new id beside the stale one. When the columns change
+ * back, the proposal gets the stale note's id again, and writeProposed() replaces the stale note with it.
  */
 export function noteId(source: string, subject: Note["subject"], text: string, digest: string): string {
   const h = createHash("sha256").update(JSON.stringify([source, subject.schema, subject.table, subject.column ?? null, text, digest])).digest("hex");
@@ -142,7 +143,8 @@ export function writeNote(path: string, note: Note): void {
 /**
  * Recompute the staleness of notes, and write the status stale to the file of each note whose subject's columns
  * no longer match its digest. Only proposed and accepted notes go stale: a rejected note keeps the decision a
- * person made, and a stale note stays stale until a run proposes it again, even if its columns change back.
+ * person made, and a stale note stays stale until a run proposes it again, even if its columns change back. Such a
+ * proposal has the stale note's id, and writeProposed() writes it over the stale note as proposed.
  * `columnsOf` reads a table's columns, given as "schema.table"; each table is read once per call.
  * Returns the notes that this call found stale.
  */
@@ -212,15 +214,26 @@ export interface NoteRequest {
 const bad = (message: string) => new UsageError(`notes.propose: ${message}`, "BAD_ARGS");
 
 /**
- * Check a proposal against the run, before anything is read: the table, column and text are non-empty strings,
- * and the evidence is a non-empty list of distinct refs, each of which names an evidence entry of this run on the
- * note's source. Throws BAD_ARGS otherwise.
+ * The most characters a note's text may have, as the maxLength of text in spec/note.schema.json. A run may propose
+ * one note per statement of its budget, so this bounds what a run can write to the notes folder.
  */
-export function checkProposal(req: NoteRequest, evidence: readonly { ref: string; source: string }[]): { source: string; table: string; column?: string; text: string; evidence: string[] } {
+export const MAX_TEXT = 2000;
+
+/**
+ * Check a proposal against the run, before anything is read: the table, column and text are non-empty strings,
+ * the text has at most MAX_TEXT characters, and the evidence is a non-empty list of distinct refs, each of which
+ * names an evidence entry of this run on the note's source that finished without an error, because only a call
+ * that returned its result can support a note. Throws BAD_ARGS otherwise.
+ */
+export function checkProposal(
+  req: NoteRequest,
+  evidence: readonly { ref: string; source: string; elapsed_ms?: number; error?: { code: string } }[],
+): { source: string; table: string; column?: string; text: string; evidence: string[] } {
   const { source, table, column, text } = req;
   if (typeof table !== "string" || !table) throw bad("table is the name of a table, as catalog.columns takes it");
   if (column !== undefined && (typeof column !== "string" || !column)) throw bad("column, when given, is the name of one column of the table");
   if (typeof text !== "string" || !text.trim()) throw bad("text is what the note says, as a non-empty string");
+  if (text.length > MAX_TEXT) throw bad(`text has ${text.length} characters, and a note allows at most ${MAX_TEXT}`);
   const refs = req.evidence;
   if (!Array.isArray(refs) || !refs.length) throw bad('evidence is a non-empty list of evidence refs of this run, such as ["q1"]');
   const seen = new Set<string>();
@@ -231,6 +244,8 @@ export function checkProposal(req: NoteRequest, evidence: readonly { ref: string
     const ev = evidence.find((e) => e.ref === ref);
     if (!ev) throw bad(`${ref} is not an evidence entry of this run`);
     if (ev.source !== source) throw bad(`${ref} ran on source ${ev.source}, and the note is about source ${source}: its evidence must come from its own source`);
+    if (ev.error) throw bad(`${ref} failed with ${ev.error.code}, so it has no result that can support the note`);
+    if (ev.elapsed_ms === undefined) throw bad(`${ref} has not finished: await the call before naming it as evidence`);
   }
   return { source, table, ...(column !== undefined ? { column: column as string } : {}), text, evidence: refs as string[] };
 }
@@ -253,28 +268,39 @@ export async function buildNote(p: ReturnType<typeof checkProposal>, run: string
 }
 
 /**
- * Write the notes a run proposed, when it ends. A note is created only where no file is: a note with the same id
- * has the same subject, text and columns, so the existing file, and whatever a person decided about it, is kept.
- * Returns the ids written and the existing notes that were kept.
+ * Write the notes a run proposed, when it ends. A note is created where no file is. A note with the same id has the
+ * same subject, text and columns, so an existing proposed, accepted or rejected note, and whatever a person decided
+ * about it, is kept. An existing stale note is replaced by the new proposal, because its columns have changed back
+ * to the ones the proposal was checked against, and a person reviews it again. Each note is written on its own, so
+ * a note that cannot be written leaves the others as they are. Returns the ids written, the existing notes that were
+ * kept, and the notes that could not be written, with the reason.
  */
-export function writeProposed(dir: string, notes: Note[]): { written: string[]; existing: Note[] } {
+export function writeProposed(dir: string, notes: Note[]): { written: string[]; existing: Note[]; failed: { id: string; problem: string }[] } {
   const written: string[] = [];
   const existing: Note[] = [];
+  const failed: { id: string; problem: string }[] = [];
   for (const note of notes) {
-    const problem = noteProblem(note);
-    if (problem) throw new Error(`refusing to write an invalid note ${note.id}: ${problem}`);
-    mkdirSync(join(dir, note.source), { recursive: true });
     try {
-      writeFileSync(notePath(dir, note), JSON.stringify(note, null, 2) + "\n", { flag: "wx" });
-      written.push(note.id);
+      const problem = noteProblem(note);
+      if (problem) throw new Error(`refusing to write an invalid note ${note.id}: ${problem}`);
+      mkdirSync(join(dir, note.source), { recursive: true });
+      try {
+        writeFileSync(notePath(dir, note), JSON.stringify(note, null, 2) + "\n", { flag: "wx" });
+        written.push(note.id);
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        const found = readNotes(dir, note.source).notes.find((f) => f.note.id === note.id);
+        if (!found) throw new Error(`${notePath(dir, note)} exists and is not a valid note`);
+        if (found.note.status === "stale") {
+          writeNote(found.path, note);
+          written.push(note.id);
+        } else existing.push(found.note);
+      }
     } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const found = readNotes(dir, note.source).notes.find((f) => f.note.id === note.id);
-      if (!found) throw new Error(`${notePath(dir, note)} exists and is not a valid note`);
-      existing.push(found.note);
+      failed.push({ id: note.id, problem: (e as Error).message });
     }
   }
-  return { written, existing };
+  return { written, existing, failed };
 }
 
 // ------------------------------------------------------------------ nf notes

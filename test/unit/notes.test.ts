@@ -125,6 +125,62 @@ export default async () => {
     expect(other.notes).toBeUndefined();
   });
 
+  it("refuses as evidence a call that failed or has not finished, with BAD_ARGS", async () => {
+    // The fake answers no rule for this statement, so the call fails with UNKNOWN_TABLE and the script catches it.
+    await refused(
+      `(async () => { try { await sql\`SELECT nope FROM no_such_table\`; } catch (e) {} await notes.propose({ table: "orders", text: "x", evidence: ["q2"] }); })()`,
+      "BAD_ARGS", /q2 failed with UNKNOWN_TABLE/,
+    );
+    const slow = source("db", table);
+    const rules = [{ match: /SELECT status/, rows: [{ status: "open" }] }, { match: /SELECT slow/, rows: [{ x: 1 }], delayMs: 200 }];
+    const withSlow = Object.assign(fakeAdapter("db", rules), { catalog: slow.catalog });
+    await refused(
+      `(async () => { sql\`SELECT slow\`.then(() => {}); await notes.propose({ table: "orders", text: "x", evidence: ["q2"] }); })()`,
+      "BAD_ARGS", /q2 has not finished/, [withSlow],
+    );
+  });
+
+  it("refuses a text longer than 2000 characters with BAD_ARGS", async () => {
+    await refused(`notes.propose({ table: "orders", text: "x".repeat(2001), evidence: ["q1"] })`, "BAD_ARGS", /text has 2001 characters, and a note allows at most 2000/);
+    const { exit, envelope } = await go(`export default async () => {
+  const rows = await sql\`SELECT status FROM orders\`;
+  return (await notes.propose({ table: "orders", text: "x".repeat(2000), evidence: [rows.ref] })).id;
+}`);
+    expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+    expect(readNote(envelope.result as string).text).toHaveLength(2000);
+  });
+
+  it("writes each note on its own: a note that cannot be written leaves the others written and listed", async () => {
+    const ids = (await go(PROPOSE)).envelope.notes!;
+    rmSync(dir, { recursive: true });
+    mkdirSync(join(dir, "db"), { recursive: true });
+    writeFileSync(fileOf(ids[1]!), "garbage");
+    const { exit, envelope } = await go(PROPOSE);
+    expect(exit, JSON.stringify(envelope.error)).toBe(EXIT.ok);
+    expect(envelope.notes).toEqual([ids[0]]);
+    expect(readNote(ids[0]!).status).toBe("proposed");
+    expect(envelope.warnings).toContainEqual(expect.stringMatching(new RegExp(`field note ${ids[1]} was not written: .*${ids[1]}\\.json exists and is not a valid note`)));
+    expect(readFileSync(fileOf(ids[1]!), "utf8")).toBe("garbage");
+  });
+
+  it("replaces a stale note with a new proposal once its columns change back, so a person can accept it again", async () => {
+    const first = await go(PROPOSE);
+    const [tableNote] = first.envelope.notes!;
+    await acceptNote(dir, tableNote!, "Ada", ["db"], connect);
+    const original = table.columns;
+    table.columns = [...original, col("x", 3)];
+    await go(READ);
+    expect(readNote(tableNote!).status).toBe("stale");
+    table.columns = original;
+
+    const again = await go(PROPOSE);
+    expect(again.envelope.notes).toEqual(first.envelope.notes);
+    expect(again.envelope.warnings.filter((w) => w.includes(tableNote!))).toEqual([]);
+    expect(readNote(tableNote!)).toMatchObject({ status: "proposed", run: again.envelope.run.id, accepted_by: null, accepted_at: null });
+    await acceptNote(dir, tableNote!, "Ada", ["db"], connect);
+    expect(readNote(tableNote!).status).toBe("accepted");
+  });
+
   it("refuses an unknown table or column and an empty text with BAD_ARGS", async () => {
     await refused(`notes.propose({ table: "nowhere", text: "x", evidence: ["q1"] })`, "BAD_ARGS", /has no table nowhere/);
     await refused(`notes.propose({ table: "orders", column: "colour", text: "x", evidence: ["q1"] })`, "BAD_ARGS", /no column colour. Its columns: id, status/);
