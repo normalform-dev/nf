@@ -6,6 +6,7 @@
 // jar is missing.
 //   NF_MAPEPIRE_DIR   where build-mapepire.sh put the jars; default .nf/mapepire
 //   NF_PGHOST, NF_PGPORT    default 127.0.0.1:54329
+//   NF_PGDATABASE           default shop
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -14,7 +15,7 @@ import { MapepireClient, MapepireError, type MapepireServerConfig, startMapepire
 const root = new URL("../../", import.meta.url).pathname;
 const dir = process.env.NF_MAPEPIRE_DIR ?? join(root, ".nf", "mapepire");
 const server: MapepireServerConfig = { jar: join(dir, "mapepire-server.jar"), drivers: [join(dir, "postgresql.jar")] };
-const url = `jdbc:postgresql://${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/shop`;
+const url = `jdbc:postgresql://${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
 const reader = { url, user: "nf_reader", password: "nf-reader-dev", application: "nf-mapepire-test" };
 const writer = { url, user: "nf_writer", password: "nf-writer-dev", application: "nf-mapepire-test" };
 const missing = !existsSync(server.jar) || !existsSync(server.drivers?.[0] ?? "");

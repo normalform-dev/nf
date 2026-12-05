@@ -6,6 +6,7 @@ import { registerHooks } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import type { Adapter, AdapterError, ErrorCode, Transaction } from "../../spec/adapter.js";
+import { connectMapepire } from "../adapters/mapepire/index.js";
 import { connectPostgres } from "../adapters/postgres/index.js";
 import { DbError, SignOnError, StopError, UsageError } from "../runtime/errors.js";
 import type { SourceConfig } from "./config.js";
@@ -41,7 +42,9 @@ function levelOf(source: string, dir: string, info: ConnectorInfo, level: unknow
 
 /** Connect one source of nf.yaml, whose path is configPath. */
 export function connectSource(s: SourceConfig, configPath: string): Promise<Adapter> {
-  return s.type === "module" ? connectModule(s, dirname(configPath)) : connectPostgres(s);
+  if (s.type === "module") return connectModule(s, dirname(configPath));
+  if (s.type === "mapepire") return connectMapepire({ ...s, engine: s.engine! });
+  return connectPostgres(s);
 }
 
 const isPath = (m: string) => m === "." || m === ".." || m.startsWith("./") || m.startsWith("../") || isAbsolute(m);

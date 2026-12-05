@@ -76,6 +76,10 @@
                 "description": "proven when the source's conformance report (.nf/conformance/<source>.json beside nf.yaml, written by nf adapter test) names this package and version and shows that it reached the level its card states; declared otherwise, and always for a connector named by a path. Runs recorded before this field existed lack it"
               }
             }
+          },
+          "job": {
+            "type": "string",
+            "description": "The qualified name (number/user/name) of the database job that the source's reader signed on in, on engines that run each connection as a job, such as Db2 for i. A reader that the adapter had to replace runs its later reads in another job"
           }
         }
       }
