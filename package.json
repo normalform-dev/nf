@@ -1,0 +1,42 @@
+{
+  "name": "normalform",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Normal Form: an agent writes one script per question; the database side answers with one evidence envelope",
+  "type": "module",
+  "license": "UNLICENSED",
+  "bin": {
+    "nf": "dist/src/cli/main.js"
+  },
+  "files": [
+    "dist",
+    "spec"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run test/unit",
+    "test:pg": "vitest run test/pg",
+    "db:up": "podman compose up -d --wait || docker compose up -d --wait",
+    "db:down": "podman compose down -v || docker compose down -v",
+    "db:seed": "node examples/seed.mjs"
+  },
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
+    "ajv": "^8.20.0",
+    "pg": "^8.23.1",
+    "pg-cursor": "^2.22.1",
+    "quickjs-emscripten-core": "^0.32.0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@types/pg-cursor": "^2.7.2",
+    "typescript": "5.9",
+    "vitest": "^5.1.2"
+  }
+}

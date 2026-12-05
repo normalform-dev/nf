@@ -1,0 +1,17 @@
+# A local PostgreSQL for the examples and the integration tests. Development only: the passwords
+# below are fixed test values for this container, and the port listens on 127.0.0.1 only.
+services:
+  postgres:
+    image: docker.io/library/postgres:17
+    environment:
+      POSTGRES_DB: shop
+      POSTGRES_PASSWORD: nf-admin-dev
+    ports:
+      - "127.0.0.1:54329:5432"
+    volumes:
+      - ./examples/db/roles.sql:/docker-entrypoint-initdb.d/01-roles.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres", "-d", "shop"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

@@ -1,0 +1,83 @@
+// nf.yaml: the sources a run may use. Values may name environment variables as ${NAME} or
+// ${NAME:-default}, so that a password never has to be written into the file.
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { parse } from "yaml";
+import type { PostgresConfig } from "../adapters/postgres/index.js";
+import { UsageError } from "../runtime/errors.js";
+
+export interface SourceConfig extends PostgresConfig {
+  type: "postgres";
+  allowWritableReader?: boolean;
+}
+
+export interface Config {
+  path: string;
+  sources: Record<string, SourceConfig>;
+  /** Where run folders are kept, relative to the config file. */
+  runsDir?: string;
+  budget?: Record<string, number>;
+}
+
+const ENV = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
+
+function interpolate(v: unknown, path: string): unknown {
+  if (typeof v === "string") {
+    let missing: string | undefined;
+    const out = v.replace(ENV, (_, name: string, dflt: string | undefined) => {
+      const val = process.env[name];
+      if (val !== undefined && val !== "") return val;
+      if (dflt !== undefined) return dflt;
+      missing ??= name;
+      return "";
+    });
+    if (missing) throw new UsageError(`${path}: the environment variable ${missing} is not set`, "BAD_CONFIG");
+    return out;
+  }
+  if (Array.isArray(v)) return v.map((x, i) => interpolate(x, `${path}[${i}]`));
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, interpolate(x, `${path}.${k}`)]));
+  return v;
+}
+
+export function findConfig(explicit?: string): string {
+  const candidates = explicit ? [explicit] : [process.env.NF_CONFIG, "nf.yaml", "nf.yml"].filter((x): x is string => !!x);
+  for (const c of candidates) if (existsSync(c)) return resolve(c);
+  throw new UsageError(explicit ? `config ${explicit} not found` : "no nf.yaml here: pass --config, or set NF_CONFIG", "NO_CONFIG");
+}
+
+export function loadConfig(explicit?: string): Config {
+  const path = findConfig(explicit);
+  let doc: unknown;
+  try {
+    doc = parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    throw new UsageError(`${path}: ${(e as Error).message}`, "BAD_CONFIG");
+  }
+  if (!doc || typeof doc !== "object" || !("sources" in doc)) throw new UsageError(`${path}: needs a sources: map`, "BAD_CONFIG");
+  const raw = doc as { sources: Record<string, Record<string, unknown>>; runsDir?: string; budget?: Record<string, number> };
+  const sources: Record<string, SourceConfig> = {};
+  for (const [name, s] of Object.entries(raw.sources ?? {})) {
+    if (!/^[A-Za-z_][A-Za-z0-9_-]*$/.test(name)) throw new UsageError(`${path}: source name ${JSON.stringify(name)} is not a plain name`, "BAD_CONFIG");
+    if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
+    // Only the fields this source uses are interpolated, so an unrelated source's variables need not be set.
+    const v = s as Record<string, unknown>;
+    if (v.type !== "postgres") throw new UsageError(`${path}: sources.${name}.type ${JSON.stringify(v.type)}: this version has the postgres adapter only`, "BAD_CONFIG");
+    sources[name] = { ...(v as object), name, type: "postgres" } as SourceConfig;
+  }
+  if (!Object.keys(sources).length) throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
+  return {
+    path,
+    sources,
+    ...(raw.runsDir ? { runsDir: resolve(dirname(path), raw.runsDir) } : {}),
+    ...(raw.budget ? { budget: raw.budget } : {}),
+  };
+}
+
+/** The connection settings of one source, with its environment variables filled in. */
+export function resolveSource(cfg: Config, name: string): SourceConfig {
+  const s = cfg.sources[name];
+  if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
+  const out = interpolate(s, `sources.${name}`) as SourceConfig;
+  if (typeof out.port === "string") out.port = Number(out.port);
+  return out;
+}

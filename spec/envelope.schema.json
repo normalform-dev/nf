@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/normalform-dev/normalform/spec/envelope.schema.json",
+  "title": "Normal Form run envelope",
+  "description": "The one document every run returns, with the same fields on every database: the answer first, then what proves it.",
+  "type": "object",
+  "required": ["ok", "script", "run", "sources", "evidence", "changes", "artifacts", "warnings", "budget"],
+  "additionalProperties": false,
+  "properties": {
+    "ok": { "type": "boolean", "description": "Whether the script returned" },
+    "script": {
+      "type": "object",
+      "required": ["name", "sha256", "path"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": ["string", "null"] },
+        "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+        "path": { "type": ["string", "null"], "description": "Where the copy that ran is kept; null when the run keeps no journal" }
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": ["id", "mode", "elapsed_ms", "resumed_from", "replay"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "type": "string" },
+        "mode": { "enum": ["observe", "propose", "apply"] },
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "resumed_from": { "type": ["string", "null"] },
+        "replay": { "type": "boolean", "description": "True when nothing was sent: every call was answered from an earlier run's journal" }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["name", "engine", "version", "level", "identity", "read_only"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string" },
+          "engine": { "type": "string" },
+          "version": { "type": "string" },
+          "level": { "enum": [1, 2, 3] },
+          "identity": {
+            "type": "object",
+            "required": ["user", "can_write"],
+            "additionalProperties": false,
+            "properties": {
+              "user": { "type": "string" },
+              "can_write": { "type": "boolean" }
+            }
+          },
+          "read_only": {
+            "type": "array",
+            "description": "The mechanisms that refused writes on the read path during this run",
+            "items": { "enum": ["identity", "transaction", "connection"] }
+          }
+        }
+      }
+    },
+    "result": { "description": "What the script returned, checked against meta.returns. Present when ok is true." },
+    "error": { "$ref": "#/$defs/error" },
+    "evidence": { "type": "array", "items": { "$ref": "#/$defs/call" } },
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["token", "source", "verb", "table", "affected", "applied"],
+        "additionalProperties": false,
+        "properties": {
+          "token": { "type": "string" },
+          "source": { "type": "string" },
+          "verb": { "enum": ["INSERT", "UPDATE", "DELETE"] },
+          "table": { "type": "string" },
+          "affected": { "type": "integer", "minimum": 0 },
+          "applied": { "type": "boolean" }
+        }
+      }
+    },
+    "artifacts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["artifact", "path", "rows", "columns"],
+        "additionalProperties": false,
+        "properties": {
+          "artifact": { "type": "string" },
+          "path": { "type": "string" },
+          "rows": { "type": "integer", "minimum": 0 },
+          "columns": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "warnings": { "type": "array", "items": { "type": "string" } },
+    "budget": {
+      "type": "object",
+      "required": ["statements", "rows", "seconds", "result_bytes"],
+      "additionalProperties": false,
+      "properties": {
+        "statements": { "$ref": "#/$defs/meter" },
+        "rows": { "$ref": "#/$defs/meter" },
+        "seconds": { "$ref": "#/$defs/meter" },
+        "result_bytes": { "$ref": "#/$defs/meter" },
+        "estimated_rows": {
+          "type": "object",
+          "description": "Present when the run limits the optimizer's estimate of a statement. The limit applies to each statement, before it is sent",
+          "required": ["limit"],
+          "additionalProperties": false,
+          "properties": { "limit": { "type": "integer", "minimum": 0 } }
+        }
+      }
+    }
+  },
+  "oneOf": [
+    { "properties": { "ok": { "const": true } }, "required": ["result"], "not": { "required": ["error"] } },
+    { "properties": { "ok": { "const": false } }, "required": ["error"], "not": { "required": ["result"] } }
+  ],
+  "$defs": {
+    "meter": {
+      "type": "object",
+      "required": ["total", "spent"],
+      "additionalProperties": false,
+      "properties": { "total": { "type": "number", "minimum": 0 }, "spent": { "type": "number", "minimum": 0 } }
+    },
+    "error": {
+      "type": "object",
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "ref": { "type": "string", "description": "The call that failed, when one did" },
+        "at": {
+          "type": "object",
+          "required": ["line"],
+          "properties": { "line": { "type": "integer" } }
+        },
+        "sqlstate": { "type": "string" },
+        "position": { "type": "integer" },
+        "candidates": { "type": "array", "items": { "type": "string" } }
+      }
+    },
+    "call": {
+      "type": "object",
+      "required": ["ref", "phase", "label", "kind", "source"],
+      "properties": {
+        "ref": { "type": "string", "pattern": "^q[0-9]+$" },
+        "phase": { "type": ["string", "null"] },
+        "label": { "type": "string" },
+        "kind": { "enum": ["sql", "describe", "explain", "catalog", "propose", "apply"] },
+        "source": { "type": "string" },
+        "statement": { "type": "string", "description": "The statement as sent, in the engine's dialect, with its parameter markers" },
+        "portable": { "type": "string", "description": "The canonical form: fragments as {name ...}, parameters as ?. The same on every engine. Present when it differs from statement" },
+        "params": { "type": "array" },
+        "rows": { "type": "integer", "minimum": 0 },
+        "truncated": { "type": "boolean" },
+        "columns": { "type": "integer", "minimum": 0, "description": "For describe: how many columns the statement returns" },
+        "estimated_rows": { "type": ["number", "null"] },
+        "affected": { "type": "integer", "minimum": 0 },
+        "token": { "type": "string" },
+        "committed": { "type": "boolean" },
+        "elapsed_ms": { "type": "integer", "minimum": 0 },
+        "cached": { "type": "boolean" },
+        "ran_at": { "type": "string", "description": "When the database answered. On a cached call, the time of the first run" },
+        "error": { "$ref": "#/$defs/error" }
+      }
+    }
+  }
+}

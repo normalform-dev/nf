@@ -1,0 +1,158 @@
+// adapter.d.ts: what one database implements so that a Normal Form script can run on it.
+//
+// The runtime (sandbox, bridge, guard, budgets, evidence, journal, propose and apply) is shared by
+// every engine. Everything in this file is per engine. An adapter is mostly a mapping from a driver
+// that already exists: prepare and describe, a row limit, the metadata calls, SQLSTATE, cancel.
+
+/** The portable types a value has when it crosses from an adapter to the runtime. */
+export type PortableType = "integer" | "decimal" | "float" | "text" | "boolean" | "date" | "timestamp" | "json" | "bytes" | "unknown";
+
+/**
+ * The wire value of each portable type. An adapter converts to exactly this:
+ *   integer   -> number when |v| <= 2^53 - 1, else a decimal string
+ *   decimal   -> string with the column's scale ("10.10"), never a float
+ *   float     -> number;  text -> string;  boolean -> true | false
+ *   date      -> "YYYY-MM-DD";  timestamp -> ISO 8601 string
+ *   json      -> the parsed value;  bytes -> base64 string;  NULL -> null
+ */
+export interface Column {
+  name: string;
+  type: PortableType;
+  /** The engine's own type name, or null when the engine gives none. */
+  nativeType: string | null;
+  /** Digits after the point, for decimals with a declared scale. */
+  scale?: number;
+  /** True when the engine gave no type and the adapter read it off the first value. */
+  inferred?: boolean;
+}
+
+/** A dialect card: what an agent and the runtime need to know about an engine, as data. */
+export interface DialectCard {
+  engine: string;
+  version: string;
+  /**
+   * The conformance level the adapter reaches with this configuration.
+   * 1 Query: execute with parameters, a row limit, a deadline, the common errors, the catalog.
+   * 2 Check: also describe, explain, read-only enforced by the engine, cancel.
+   * 3 Change: also the transaction path, so propose and apply work.
+   */
+  level: 1 | 2 | 3;
+  parameters: { style: "question" | "numbered" };
+  identifiers: { quote: '"' | "`" | "["; unquotedFold: "lower" | "upper" | "none" };
+  limit: "limit" | "fetch-first" | "top";
+  /** Where the engine keeps its own catalog. */
+  catalog: string;
+  features: {
+    /** Column names and types of a statement without running it. */
+    describe: boolean;
+    /** False: an expression column has no type until a row is read. */
+    describeExpressionTypes: boolean;
+    /** False: DECIMAL is stored as a float. */
+    exactDecimal: boolean;
+    /** explain() returns a number of rows. */
+    rowEstimate: boolean;
+    /** INSERT, UPDATE and DELETE ... RETURNING. */
+    returning: boolean;
+    /** What refuses a write on the read path, besides the identity. */
+    readOnly: "connection" | "transaction" | "identity";
+    /** False: the engine runs one statement at a time per session. */
+    concurrentStatements: boolean;
+  };
+  /** Free text for the agent: the traps of this dialect, a few lines. */
+  notes: string[];
+}
+
+/** Who the adapter signed on as, and what that identity may do. Recorded in every envelope. */
+export interface Identity {
+  user: string;
+  /** False when the identity holds a privilege that bypasses the engine's read-only mode. */
+  safe: boolean;
+  /** True when the identity holds a write privilege on some table. The read path is then guarded by the session alone. */
+  canWrite: boolean;
+  /** Why the identity is not safe, when it is not. */
+  reasons: string[];
+}
+
+export interface ExecuteResult {
+  rows: Record<string, unknown>[];
+  columns: Column[];
+  /** True when the statement had more than maxRows rows. Only maxRows are returned. */
+  truncated: boolean;
+  /** Rows an INSERT, UPDATE or DELETE touched, when the engine reports it. */
+  affectedRows?: number;
+}
+
+/**
+ * The six codes of the design, plus two: DENIED (the identity lacks a privilege, which is the floor of
+ * read-only) and TIMEOUT (the statement ran past its deadline and was cancelled).
+ */
+export type ErrorCode = "UNKNOWN_COLUMN" | "UNKNOWN_TABLE" | "SYNTAX" | "READ_ONLY" | "DENIED" | "TYPE" | "TIMEOUT" | "OTHER";
+
+/** Every error an adapter throws has this shape. `code` is the same on every engine. */
+export interface AdapterError {
+  code: ErrorCode;
+  sqlstate?: string;
+  /** The engine's own message. */
+  message: string;
+  /** 1-based character position in the statement, when the engine gives one. */
+  position?: number;
+  /** The real column or table names, from the engine or from the catalog. */
+  candidates?: string[];
+}
+
+/** The same rows on every engine. */
+export interface CatalogSchema { schema: string; default: boolean }
+export interface CatalogTable { schema: string; name: string; kind: "table" | "view"; rows: number | null }
+export interface CatalogColumn {
+  schema: string; table: string; name: string; position: number;
+  type: PortableType; nativeType: string; scale?: number; nullable: boolean; default: string | null; primaryKey: boolean;
+}
+export interface CatalogKey {
+  schema: string; table: string; kind: "primary" | "foreign" | "unique"; name: string | null; columns: string[];
+  references: { schema: string; table: string; columns: string[] } | null;
+}
+
+export interface Transaction {
+  execute(text: string, params: unknown[]): Promise<ExecuteResult>;
+}
+
+export interface ExecuteOptions {
+  /** Fetch at most maxRows + 1 rows, so that a cut-off result is known. */
+  maxRows: number;
+  /** The statement must finish within this many milliseconds; the adapter cancels it otherwise. */
+  timeoutMs: number;
+}
+
+export interface Adapter {
+  /** The source name the script uses. */
+  readonly name: string;
+  readonly card: DialectCard;
+  readonly identity: Identity;
+  /** Per-engine SQL for the portable fragments that are not plain text substitution. `expr` appears once. */
+  readonly fragments: {
+    /** -> text 'YYYY', 'YYYY-MM' or 'YYYY-MM-DD'. */
+    bucket(unit: "year" | "month" | "day", expr: string): string;
+    /** -> a value that arrives as a fixed-scale string. */
+    decimal(expr: string, scale: number): string;
+  };
+  /** Prepare only. Nothing runs. Throws an AdapterError for a statement the engine does not accept. */
+  describe(text: string): Promise<Column[]>;
+  /** Run on the read path. The engine itself refuses a write. One statement only. */
+  execute(text: string, params: unknown[], options: ExecuteOptions): Promise<ExecuteResult>;
+  /** The optimizer's estimate, without running. A number the engine does not give is null. */
+  explain(text: string, params: unknown[]): Promise<{ estimatedRows: number | null; plan: string }>;
+  catalog: {
+    schemas(): Promise<CatalogSchema[]>;
+    tables(schema?: string): Promise<CatalogTable[]>;
+    columns(table: string): Promise<CatalogColumn[]>;
+    keys(table: string): Promise<CatalogKey[]>;
+  };
+  /**
+   * The write path, on a separate identity that may write. Commits only when `commit` is true and
+   * `fn` resolves; otherwise rolls back. Absent when the source has no writer (level 2).
+   */
+  transaction?<T>(fn: (tx: Transaction) => Promise<T>, options: { commit: boolean; timeoutMs: number }): Promise<T>;
+  /** Stop every statement this adapter has in flight. */
+  cancel(): Promise<void>;
+  close(): Promise<void>;
+}

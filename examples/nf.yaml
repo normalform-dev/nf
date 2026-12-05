@@ -1,0 +1,15 @@
+# The sources of the examples: the compose container (npm run db:up, then npm run db:seed).
+# Each value can come from the environment as ${NAME} or ${NAME:-default}.
+sources:
+  shop:
+    type: postgres
+    host: ${NF_PGHOST:-127.0.0.1}
+    port: ${NF_PGPORT:-54329}
+    database: shop
+    user: nf_reader
+    password: ${NF_READER_PASSWORD:-nf-reader-dev}
+    # The write path, for propose and apply. Remove it and the source is read-only (level 2).
+    writer:
+      user: nf_writer
+      password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
+runsDir: ../.nf/runs
