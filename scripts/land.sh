@@ -4,12 +4,12 @@
 #   scripts/land.sh <pr-number>
 #
 # The script takes a lock that every session shares (the branch land-lock on origin), so only one
-# pull request lands at a time. Holding it, the script rebases the pull request onto the current main,
-# pushes it, and waits for CI on that exact head commit. If main moved while CI ran, it rebases and
+# pull request lands at a time. Holding it, the script merges the current main into the pull request's
+# branch, pushes it, and waits for CI on that exact head commit. If main moved while CI ran, it merges and
 # waits again. It then merges only that head commit (gh --match-head-commit), waits for main's own CI
 # run on the merge commit, and releases the lock. A green run on an older base never counts.
 #
-# Exit codes: 0 landed and main is green; 14 another session took over the lock; 10 the rebase conflicts (the worktree is kept, resolve the
+# Exit codes: 0 landed and main is green; 14 another session took over the lock; 10 the merge of main conflicts (the worktree is kept, resolve the
 # conflict there, push the branch, and run the script again); 11 main kept moving; 12 the pull request's
 # CI failed; 13 main's CI failed on the merge commit; 2 usage.
 set -euo pipefail
@@ -105,10 +105,12 @@ for _ in 1 2 3; do
   git -C "$WT" fetch -q origin main
   base=$(git -C "$WT" rev-parse origin/main)
   if ! git -C "$WT" merge-base --is-ancestor "$base" HEAD; then
-    say "rebasing onto main at ${base:0:7}"
-    if ! git -C "$WT" rebase -q "$base"; then
+    # A merge, not a rebase: the landing squashes anyway, and a merge meets each conflict once, where a
+    # rebase replays every commit of the branch and can meet the same conflict again and again.
+    say "merging main at ${base:0:7} into $branch"
+    if ! git -C "$WT" merge -q --no-edit "$base"; then
       KEEP_WT=1
-      say "the rebase conflicts; resolve it in $WT (git rebase --continue), push to $branch, then rerun"
+      say "merging main conflicts; resolve it in $WT (git commit), push to $branch, then rerun"
       exit 10
     fi
     git -C "$WT" push -q --force-with-lease="$branch:$(git rev-parse "origin/$branch")" origin "HEAD:refs/heads/$branch"
