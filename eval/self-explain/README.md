@@ -11,7 +11,7 @@ Every arm uses `claude-sonnet-5-5` at effort `medium`, and each transcript may t
 | Arm | What the agent has |
 |---|---|
 | `cold` | One tool, `nf`, which takes `{args, stdin?}` and runs the built `nf` in a fresh temporary folder outside any git repository. The folder holds only `nf.yaml`, `notes/`, `tools.yaml` and `scripts/`. The system prompt is exactly `You can run the nf command in this folder. Answer the question.` |
-| `skill` | The `cold` arm, with `skills/normalform/SKILL.md` added to the system prompt. The harness refuses to run this arm when the file is missing. |
+| `skill` | The `cold` arm, with `skills/normalform/SKILL.md` added to the system prompt. The harness refuses to run this arm when the file is missing, as it is until the skill lands on `main`. |
 | `mcp` | Every tool that `nf mcp --config <folder>/nf.yaml --mode propose` lists, called through the MCP SDK client. The server's instructions, when it gives any, follow the system prompt. |
 | `pasted` | The benchmark's arm C, unchanged, whose prompt holds `bench/lib/script-api-full.d.ts`. The harness refuses to run this arm when that file is missing, and it never falls back to `spec/script.d.ts`. This arm answers only the accuracy questions. |
 
@@ -100,7 +100,7 @@ Then estimate the cost of a full run from a small sample of real transcripts:
 node eval/self-explain/run.mjs --estimate 3
 ```
 
-The estimate runs three tasks per arm, projects the cost of every arm over every task and trial, and adds the runs that the `nf catalog --search` comparison needs. It writes the projection to `eval/results/self-explain-estimate-<date>.json`. Go ahead with the full run only when the projection is $40 or less.
+The estimate runs three tasks per arm, projects the cost of every arm over every task and trial, and adds the runs that the `nf catalog --search` comparison needs. It writes the projection to `eval/results/self-explain-estimate-<date>.json`, and prints whether the projection allows a full run. Go ahead with the full run only when the projection is $40 or less. The full run does not read the estimate, so this rule is yours to keep, while `--max-spend` is the limit the harness itself enforces.
 
 The full run reads `ANTHROPIC_API_KEY` from the environment:
 
@@ -121,6 +121,7 @@ node eval/self-explain/run.mjs --max-spend 50
 | `--resume` | Run only the transcripts that today's results file lacks or that stopped on an API or harness error | off |
 | `--concurrency` | How many transcripts run at once | 4 |
 | `--shop-db` | The name of the shop copy; the writable copy adds `_w` | `nf_eval_shop` |
+| `--model`, `--effort`, `--max-turns` | The model, its effort and the turn limit of each transcript | `claude-sonnet-5-5`, `medium`, 25 |
 
 The harness writes every transcript to `eval/results/self-explain-<date>.json` as soon as it ends, so a run that stops can go on with `--resume`. A later run on the same day merges its transcripts into the same file, keyed by arm, variant, task and trial, and it refuses to do so when its model, effort, turn limit, seed or trials differ from the file's.
 
@@ -136,7 +137,7 @@ An open question is whether `nf` should gain a `catalog --search` command, so th
 node eval/self-explain/run.mjs --arms cold --tasks F2,F3,tuning --nf-bin ../nf-search/dist/src/cli/main.js --variant catalog-search
 ```
 
-The harness then compares the variant with the default build on F2, F3 and the tuning questions, using only the task-trials that both builds ran. It reports each build's correct answers, its median number of `nf` calls and its number of throwaway search scripts. The rule is to merge the command only if the variant answers correctly at least as often as the default build and needs either fewer `nf` calls or fewer throwaway search scripts. The verdict appears under `catalog_search_comparison` in the results file.
+Always pass `--arms cold` with a variant. The `pasted` arm does not run `nf`, so its transcripts always carry the name `default`, and a variant run that included it would replace the default run's `pasted` transcripts. The harness then compares the variant with the default build on F2, F3 and the tuning questions, using only the task-trials that both builds ran. It reports each build's correct answers, its median number of `nf` calls and its number of throwaway search scripts. The rule is to merge the command only if the variant answers correctly at least as often as the default build and needs either fewer `nf` calls or fewer throwaway search scripts. The verdict appears under `catalog_search_comparison` in the results file.
 
 ## Tests
 
