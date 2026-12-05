@@ -5,7 +5,7 @@ sources:
     type: postgres
     host: ${NF_PGHOST:-127.0.0.1}
     port: ${NF_PGPORT:-54329}
-    database: shop
+    database: ${NF_PGDATABASE:-shop}
     user: nf_reader
     password: ${NF_READER_PASSWORD:-nf-reader-dev}
     # The write path, for propose and apply. Remove it and the source is read-only (level 2).

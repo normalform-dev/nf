@@ -1,10 +1,10 @@
 // Seed the shop: 5 regions, 2,000 customers, 20,000 orders and 60,000 order lines from a
 // deterministic generator, the same rows as the Assay prototype. Runs as the admin role.
-//   NF_ADMIN_URL  default postgres://postgres:nf-admin-dev@127.0.0.1:54329/shop (the compose container)
+//   NF_ADMIN_URL  default postgres://postgres:nf-admin-dev@127.0.0.1:54329/$NF_PGDATABASE, where NF_PGDATABASE defaults to shop (the compose container)
 import pg from "pg";
 import { pathToFileURL } from "node:url";
 
-const url = process.env.NF_ADMIN_URL ?? "postgres://postgres:nf-admin-dev@127.0.0.1:54329/shop";
+const url = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
 export const DDL = [
   "CREATE TABLE regions (id INTEGER PRIMARY KEY, name VARCHAR(40) NOT NULL)",
   "CREATE TABLE customers (id INTEGER PRIMARY KEY, name VARCHAR(80) NOT NULL, region_id INTEGER NOT NULL REFERENCES regions(id), signup_date DATE NOT NULL)",

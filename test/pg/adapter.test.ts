@@ -98,7 +98,7 @@ describe("the url and the separate fields", () => {
     const b = await connectPostgres(cfg);
     try {
       expect(b.identity.user).toBe("nf_reader");
-      expect((await read(b, "SELECT current_database() AS db")).rows).toEqual([{ db: "shop" }]);
+      expect((await read(b, "SELECT current_database() AS db")).rows).toEqual([{ db: process.env.NF_PGDATABASE ?? "shop" }]);
     } finally {
       await b.close();
     }

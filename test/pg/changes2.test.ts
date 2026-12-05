@@ -15,7 +15,7 @@ import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;
-const adminUrl = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/shop`;
+const adminUrl = process.env.NF_ADMIN_URL ?? `postgres://postgres:nf-admin-dev@${process.env.NF_PGHOST ?? "127.0.0.1"}:${process.env.NF_PGPORT ?? "54329"}/${process.env.NF_PGDATABASE ?? "shop"}`;
 const shop = resolveSource(loadConfig(join(root, "examples", "nf.yaml")), "shop");
 const validate = new Ajv2020({ strict: false }).compile(JSON.parse(readFileSync(join(root, "spec", "envelope.schema.json"), "utf8")));
 const admin = new pg.Client({ connectionString: adminUrl });
