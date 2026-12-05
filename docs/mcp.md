@@ -6,7 +6,7 @@ We'll do this in three steps: check that the server starts, add it to the client
 
 ## What you need
 
-- `nf` built as the [README](../README.md#build-nf) describes, and an `nf.yaml` that names your sources, or an MCP Toolbox `tools.yaml` as [Use an MCP Toolbox tools.yaml](toolbox.md) describes.
+- `nf` built as the [quickstart](quickstart.md#build-nf) describes, and an `nf.yaml` that names your sources, or an MCP Toolbox `tools.yaml` as [Use an MCP Toolbox tools.yaml](toolbox.md) describes.
 - The environment variables that the file refers to as `${NAME}`, such as the reader's password. The client starts `nf` with only a few variables of its own environment, such as `PATH` and `HOME`, so you list these in the client's configuration in the second step.
 
 ## Check that the server starts

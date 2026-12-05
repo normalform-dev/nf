@@ -326,9 +326,9 @@ function noConfigSection(): string {
 
 /**
  * The default guide's sections, in order, with the globals' lines cut to width, or without either index. Brief
- * lists the saved scripts by name only.
+ * lists the saved scripts by name only, and skill false leaves out the skill's path.
  */
-type Compose = (o: { width: number; globals: boolean; errors: boolean; brief?: boolean }) => string;
+type Compose = (o: { width: number; globals: boolean; errors: boolean; brief?: boolean; skill?: boolean }) => string;
 
 /** Sign on to the sources once, and return a function that composes the default guide from its sections. */
 async function composer(input: GuideInput): Promise<Compose> {
@@ -343,7 +343,7 @@ async function composer(input: GuideInput): Promise<Compose> {
       o.globals ? globalsSection(input.mcp, o.width) : "",
       o.errors ? errorsSection(input.mcp) : "",
       topicsSection(input.mcp),
-      skillSection(),
+      o.skill === false ? "" : skillSection(),
     ]
       .filter(Boolean)
       .join("\n\n") + "\n";
@@ -374,7 +374,8 @@ function fitDefault(compose: Compose): string {
  * replace the default's indexes of globals and errors. When the topics do not all fit, they are taken in the order
  * of what a script needs most, a topic that does not fit is named at the end instead, and the index it would have
  * replaced stays in the default. A topic that fits only when the saved scripts are listed by name gets them listed so,
- * and the envelope topic that does not fit in full is taken without its fields' detail.
+ * and the envelope topic that does not fit in full is taken without its fields' detail. The default's skill section is
+ * left out, because its length depends on where nf is installed and would decide which topics fit.
  */
 function allText(compose: Compose, mcp: boolean | undefined): string {
   // A third text is a shorter form of the topic, taken when the full one does not fit.
@@ -389,7 +390,7 @@ function allText(compose: Compose, mcp: boolean | undefined): string {
   const textOf = (taken: Set<string>, brief: boolean) => {
     const left = topics.filter(([t]) => !taken.has(t)).map(([t]) => topicRef(mcp, t));
     return (
-      compose({ width: 160, globals: !taken.has("script"), errors: !taken.has("errors"), brief }) +
+      compose({ width: 160, globals: !taken.has("script"), errors: !taken.has("errors"), brief, skill: false }) +
       topics
         .filter(([t]) => taken.has(t))
         .map(([, part]) => `\n${part}\n`)
