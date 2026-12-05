@@ -1,5 +1,6 @@
 // tsc copies neither .js sources nor hand-written .d.ts files nor JSON; the runtime reads these at run time.
 import { copyFileSync, mkdirSync } from "node:fs";
+
 mkdirSync("dist/src/runtime", { recursive: true });
 mkdirSync("dist/src/generated", { recursive: true });
 mkdirSync("dist/spec", { recursive: true });

@@ -27,9 +27,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { CODES } from "../../src/runtime/errors.js";
 // @ts-expect-error: a plain JavaScript module without types
 import { seed } from "../../examples/seed.mjs";
+import { CODES } from "../../src/runtime/errors.js";
 import {
   impliedKinds,
   type Manifest,

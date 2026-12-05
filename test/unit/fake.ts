@@ -4,10 +4,12 @@
 // conformance suite can run against it; a rule still wins over the database there.
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+// @ts-expect-error: a plain JavaScript module without types
+import { DDL, generate } from "../../examples/seed.mjs";
 import {
-  defineAdapter,
   type DriverColumn,
   type DriverRow,
+  defineAdapter,
   portableType,
 } from "../../packages/adapter-kit/src/index.js";
 import type {
@@ -22,8 +24,6 @@ import type {
 import { DbError } from "../../src/runtime/errors.js";
 import { render } from "../../src/runtime/render.js";
 import type { RunOptions } from "../../src/runtime/run.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { DDL, generate } from "../../examples/seed.mjs";
 
 export interface Rule {
   match: RegExp;

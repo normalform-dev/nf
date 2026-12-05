@@ -2,8 +2,8 @@
 // journal, and the envelope's shape. No database is needed.
 import {
   mkdtempSync,
-  readFileSync,
   readdirSync,
+  readFileSync,
   rmSync,
   statSync,
 } from "node:fs";

@@ -1,6 +1,6 @@
 // The bridge against a fake adapter: budgets under parallel calls, save(), calls the script did not
 // await, the journal of resumed and replayed runs, the table of exit codes, and change tokens.
-import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";

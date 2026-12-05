@@ -23,15 +23,15 @@ import type {
   Transaction,
 } from "../../../spec/adapter.js";
 import { DbError, SignOnError } from "../../runtime/errors.js";
-import { leadingKeywords, lex } from "../../runtime/lexer.js";
 import { cutName } from "../../runtime/guard.js";
+import { leadingKeywords, lex } from "../../runtime/lexer.js";
 import {
   classifyEffects,
   EFFECTS_FUNCTIONS_SQL,
   EFFECTS_VIEWS_SQL,
-  statementActsOutside,
   type Effects,
   type FunctionRow,
+  statementActsOutside,
   type ViewRow,
 } from "./effects.js";
 

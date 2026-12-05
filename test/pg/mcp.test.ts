@@ -20,10 +20,10 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { listRuns } from "../../src/cli/runs.js";
-import { REVENUE_2025 } from "../../src/conformance/oracle.js";
 // @ts-expect-error: a plain JavaScript module without types
 import { seed } from "../../examples/seed.mjs";
+import { listRuns } from "../../src/cli/runs.js";
+import { REVENUE_2025 } from "../../src/conformance/oracle.js";
 
 const root = new URL("../../", import.meta.url).pathname;
 const cli = join(root, "dist", "src", "cli", "main.js");

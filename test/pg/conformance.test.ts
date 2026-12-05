@@ -4,11 +4,11 @@
 //   NF_ADMIN_URL            the admin connection the seed uses
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { seed } from "../../examples/seed.mjs";
 import { connectPostgres } from "../../src/adapters/postgres/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { runConformance } from "../../src/conformance/index.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { seed } from "../../examples/seed.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const adminUrl =

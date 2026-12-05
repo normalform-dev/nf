@@ -19,6 +19,8 @@ import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { seed } from "../../examples/seed.mjs";
 import {
   connectPostgres,
   type PostgresConfig,
@@ -26,8 +28,6 @@ import {
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { seed } from "../../examples/seed.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const adminUrl =

@@ -9,7 +9,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import type { CatalogColumn } from "../../spec/adapter.js";
 import {
   C_CALLS,
   countEvidence,
@@ -21,7 +20,6 @@ import {
   formatComparison,
   verdict,
 } from "../../bench/lib/compare.mjs";
-import { harnessVersion } from "../../bench/lib/version.mjs";
 import { filterDump, lex } from "../../bench/lib/dump.mjs";
 import {
   applyPolicy,
@@ -31,8 +29,8 @@ import {
   freshCounts,
   killCriterion,
   killSentence,
-  policyDecision,
   POLICY_BY,
+  policyDecision,
   reusePlan,
   reuseRecord,
   splitWarmup,
@@ -46,6 +44,8 @@ import {
   sameRows,
   score,
 } from "../../bench/lib/score.mjs";
+import { harnessVersion } from "../../bench/lib/version.mjs";
+import type { CatalogColumn } from "../../spec/adapter.js";
 import { acceptNote, type Note, readNotes } from "../../src/notes/index.js";
 import { run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts } from "./fake.js";

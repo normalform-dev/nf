@@ -37,8 +37,8 @@ import {
   loadTasks,
   main,
   nfYaml,
-  selectTasks,
   SYSTEM_COLD,
+  selectTasks,
 } from "../../eval/self-explain/lib/harness.mjs";
 import { verdict } from "../../eval/self-explain/lib/predicates.mjs";
 import {

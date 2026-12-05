@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   classifyEffects,
-  statementActsOutside,
   type Effects,
   type FunctionRow,
+  statementActsOutside,
   type ViewRow,
 } from "../../src/adapters/postgres/effects.js";
 import { lex } from "../../src/runtime/lexer.js";

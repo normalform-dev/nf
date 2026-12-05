@@ -40,8 +40,8 @@ import { postgresql } from "./profiles/postgresql.js";
 import {
   columnOf,
   type EngineProfile,
-  portableType,
   type ProfileConfig,
+  portableType,
   wireValue,
 } from "./profiles/profile.js";
 

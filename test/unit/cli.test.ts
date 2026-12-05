@@ -27,7 +27,7 @@ import {
   notePath,
   writeNote,
 } from "../../src/notes/index.js";
-import { type Code, CODES } from "../../src/runtime/errors.js";
+import { CODES, type Code } from "../../src/runtime/errors.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const cli = join(root, "dist", "src", "cli", "main.js");

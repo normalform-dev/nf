@@ -5,11 +5,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { runConformance } from "../conformance/index.js";
+import { serveStdio } from "../mcp/index.js";
 import {
   acceptNote,
   checkNotes,
-  type NotesConnect,
   type NoteStatus,
+  type NotesConnect,
   rejectNote,
   STATUSES,
 } from "../notes/index.js";
@@ -22,6 +23,7 @@ import {
   StopError,
   UsageError,
 } from "../runtime/errors.js";
+import { hintOf } from "../runtime/hints.js";
 import type { Limits } from "../runtime/meta.js";
 import { ensureNfDir, ensureNfDirHolding } from "../runtime/nf-dir.js";
 import {
@@ -31,6 +33,12 @@ import {
   run,
   type SourceSpec,
 } from "../runtime/run.js";
+import {
+  listSavedScripts,
+  loadSavedScript,
+  saveScriptFromRun,
+  scriptsDir,
+} from "../scripts/index.js";
 import { loadToolbox } from "../toolbox/load.js";
 import { toolsetTools } from "../toolbox/tools.js";
 import { type Config, loadConfig, resolveSource } from "./config.js";
@@ -39,25 +47,14 @@ import {
   conformancePath,
   connectSource,
 } from "./connector.js";
-import { tablesDts, tsconfig } from "./typesgen.js";
-import {
-  listSavedScripts,
-  loadSavedScript,
-  saveScriptFromRun,
-  scriptsDir,
-} from "../scripts/index.js";
-import { listRuns, runsDirOf, showRun } from "./runs.js";
-import { listSources } from "./sources.js";
-import { serveStdio } from "../mcp/index.js";
-import { hintOf } from "../runtime/hints.js";
 import { guideCommand } from "./guide.js";
 import {
   BUDGET_KEYS,
   commandHelp,
   formOf,
   formOptions,
-  type OptionDoc,
   OPTIONS,
+  type OptionDoc,
   type OptionValues,
   optionsOf,
   parseOptionsOf,
@@ -66,6 +63,9 @@ import {
   topHelp,
   VERSION,
 } from "./options.js";
+import { listRuns, runsDirOf, showRun } from "./runs.js";
+import { listSources } from "./sources.js";
+import { tablesDts, tsconfig } from "./typesgen.js";
 
 // --compact is read from the raw arguments, so that it also holds for a failure before or inside option parsing.
 const COMPACT = process.argv.slice(2).includes("--compact");

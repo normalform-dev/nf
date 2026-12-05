@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { DuckDBInstance } from "@duckdb/node-api";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { DDL, generate } from "../../examples/seed.mjs";
+import type { Column } from "../../spec/adapter.js";
 import {
   createLockedInstance,
   DUCKDB_SETTINGS,
@@ -15,10 +18,7 @@ import {
 import { runConformance } from "../../src/conformance/index.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
-import type { Column } from "../../spec/adapter.js";
 import { fakeAdapter, opts, type Rule } from "./fake.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { DDL, generate } from "../../examples/seed.mjs";
 
 const SECRET = new URL("./workspace.secret.csv", import.meta.url).pathname;
 const MARKER = readFileSync(SECRET, "utf8").split("\n")[1]!.split(",")[0]!;

@@ -12,6 +12,8 @@ import { Ajv2020 } from "ajv/dist/2020.js";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { seed } from "../../examples/seed.mjs";
 import { loadConfig } from "../../src/cli/config.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
@@ -22,8 +24,6 @@ import {
   type Toolbox,
   toolboxSources,
 } from "../../src/toolbox/index.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { seed } from "../../examples/seed.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const fixture = join(root, "test", "fixtures", "toolbox", "tools.yaml");

@@ -12,9 +12,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { DatabaseSync } from "node:sqlite";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { generate } from "../../examples/seed.mjs";
 import {
   CASE_LIST,
   runConformance,
@@ -31,8 +33,6 @@ import {
   shopDatabase,
 } from "./fake.js";
 import { cli, installSqliteExample, root } from "./packed.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { generate } from "../../examples/seed.mjs";
 
 const shop = shopDatabase();
 const tmp = mkdtempSync(join(tmpdir(), "nf-conformance-"));

@@ -17,9 +17,9 @@ import {
   fitsType,
   type NamedTool,
   type TemplateParameter,
-  templateRefs,
   type Toolbox,
   type ToolParameter,
+  templateRefs,
 } from "./load.js";
 
 export interface BindOptions {

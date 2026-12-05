@@ -18,8 +18,8 @@ import { UsageError } from "../runtime/errors.js";
 import {
   CONTRACT_MAJOR,
   type Envelope,
-  run,
   type RunOptions,
+  run,
 } from "../runtime/run.js";
 import * as O from "./oracle.js";
 

@@ -27,8 +27,8 @@ export {
 } from "./load.js";
 export {
   authEnvName,
-  bindTools,
   type BoundTools,
+  bindTools,
   identityFromEnv,
   listTools,
   type ToolListing,

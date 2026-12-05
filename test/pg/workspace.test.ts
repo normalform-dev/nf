@@ -7,13 +7,13 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { seed } from "../../examples/seed.mjs";
 import { connectPostgres } from "../../src/adapters/postgres/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { REVENUE_2025 } from "../../src/conformance/oracle.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { seed } from "../../examples/seed.mjs";
 
 const root = new URL("../../", import.meta.url).pathname;
 const adminUrl =

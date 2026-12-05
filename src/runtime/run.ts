@@ -13,6 +13,21 @@ import type {
   Transaction,
 } from "../../spec/adapter.js";
 import {
+  buildNote,
+  checkProposal,
+  type Note,
+  type NoteRequest,
+  notesAbout,
+  writeProposed,
+} from "../notes/index.js";
+import type { Toolbox } from "../toolbox/load.js";
+import {
+  type BoundTools,
+  bindTools,
+  type CatalogReader,
+  offeredTools,
+} from "../toolbox/tools.js";
+import {
   type CachedCatalog,
   cachedCatalog,
   measuresOf,
@@ -22,9 +37,9 @@ import {
   profileRow,
   SAMPLE_DEFAULT,
   SAMPLE_MAX,
-  sampleParts,
   SEARCH_COLUMNS,
   SEARCH_LIMIT,
+  sampleParts,
   searchCatalog,
 } from "./catalog-content.js";
 import {
@@ -41,22 +56,14 @@ import {
   UsageError,
 } from "./errors.js";
 import { cutName, guardRefusal, refusalMessage } from "./guard.js";
+import { hintOf, MORE_BUDGET, SCRIPT_GLOBALS } from "./hints.js";
 import {
   type EarlierRun,
   type JournalEntry,
-  readRun,
   RunFolder,
+  readRun,
 } from "./journal.js";
-import { hintOf, MORE_BUDGET, SCRIPT_GLOBALS } from "./hints.js";
 import { Ledger, type LedgerLine } from "./ledger.js";
-import {
-  buildNote,
-  checkProposal,
-  type Note,
-  type NoteRequest,
-  notesAbout,
-  writeProposed,
-} from "../notes/index.js";
 import {
   checkMeta,
   type Limits,
@@ -64,7 +71,7 @@ import {
   resolveLimits,
   schemaErrors,
 } from "./meta.js";
-import { render, type Rendered } from "./render.js";
+import { type Rendered, render } from "./render.js";
 import {
   type Restricted,
   restrictResult,
@@ -77,15 +84,8 @@ import {
   type ScriptFailure,
   strip,
 } from "./sandbox.js";
-import { WORKSPACE, Workspace } from "./workspace.js";
 import { untagError, withTraceTag } from "./trace.js";
-import type { Toolbox } from "../toolbox/load.js";
-import {
-  bindTools,
-  type BoundTools,
-  type CatalogReader,
-  offeredTools,
-} from "../toolbox/tools.js";
+import { WORKSPACE, Workspace } from "./workspace.js";
 
 export type Mode = "observe" | "propose" | "apply";
 

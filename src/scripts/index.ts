@@ -14,10 +14,10 @@ import { basename, dirname, join } from "node:path";
 import { SignOnError, StopError, UsageError } from "../runtime/errors.js";
 import { hintOf } from "../runtime/hints.js";
 import {
-  readMeta,
-  run,
   type RunOptions,
   type RunOutcome,
+  readMeta,
+  run,
 } from "../runtime/run.js";
 
 /** The types a @param line may name, and the JSON Schema type each stands for. They are the types of a Toolbox parameter, and object. */
@@ -196,9 +196,7 @@ const UNREADABLE_NEXT =
  * errors keep their code; anything else, such as a file that cannot be opened (EACCES), is listed as INTERNAL, so
  * that every code a caller sees is in the reference.
  */
-export async function listSavedScripts(
-  configPath: string,
-): Promise<
+export async function listSavedScripts(configPath: string): Promise<
   (
     | SavedScript
     | {

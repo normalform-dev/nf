@@ -2,7 +2,7 @@
 // -h stays help, and the built nf reads -c nf.yaml and -c=nf.yaml as --config, and refuses a word such as -qc.
 import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
-import { type OptionDoc, OPTIONS, VERSION } from "../../src/cli/options.js";
+import { OPTIONS, type OptionDoc, VERSION } from "../../src/cli/options.js";
 import { cli } from "./packed.js";
 
 /** What is wrong with the short forms of a table: a letter used twice in one command, or for two options, or -h taken. */

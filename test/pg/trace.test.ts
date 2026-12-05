@@ -13,8 +13,8 @@ import {
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import {
   type EvidenceEntry,
-  run,
   type RunOptions,
+  run,
 } from "../../src/runtime/run.js";
 
 const root = new URL("../../", import.meta.url).pathname;

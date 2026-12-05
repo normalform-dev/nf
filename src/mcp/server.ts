@@ -2,8 +2,9 @@
 // each named tool of the Toolbox files and each saved script. Every tool call is one run through run(), so it has
 // the guard, the budgets, the journal and a run folder like any nf run, and nf runs lists it. The server never
 // applies a change: run offers observe and propose only, because applying needs a person's approval on the CLI.
-import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+
 import type { ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   CallToolRequestSchema,
   type CallToolResult,
@@ -15,7 +16,7 @@ import type {
   CatalogKey,
   CatalogTable,
 } from "../../spec/adapter.js";
-import { guideText, type GuideInput, SKELETON } from "../cli/guide.js";
+import { type GuideInput, guideText, SKELETON } from "../cli/guide.js";
 import { surface } from "../cli/surface.js";
 import { tablesDts } from "../cli/typesgen.js";
 import {
@@ -29,10 +30,10 @@ import { hintOf } from "../runtime/hints.js";
 import { type Limits, resolveLimits } from "../runtime/meta.js";
 import {
   type Mode,
-  readMeta,
-  run,
   type RunOptions,
   type RunOutcome,
+  readMeta,
+  run,
   type SourceSpec,
 } from "../runtime/run.js";
 import {

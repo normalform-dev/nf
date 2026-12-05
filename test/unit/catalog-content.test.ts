@@ -9,13 +9,15 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { DuckDBInstance } from "@duckdb/node-api";
-import type { CatalogColumn, DialectCard } from "../../spec/adapter.js";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+// @ts-expect-error: a plain JavaScript module without types
+import { DDL, generate } from "../../examples/seed.mjs";
+import type { CatalogColumn, DialectCard } from "../../spec/adapter.js";
 import {
   createLockedInstance,
   openDuckdb,
@@ -27,8 +29,8 @@ import {
   SEARCH_LIMIT,
 } from "../../src/runtime/catalog-content.js";
 import { EXIT } from "../../src/runtime/errors.js";
-import { TOKEN } from "../../src/runtime/restricted.js";
 import { render } from "../../src/runtime/render.js";
+import { TOKEN } from "../../src/runtime/restricted.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
 import {
   type Fake,
@@ -37,8 +39,6 @@ import {
   type Rule,
   shopDatabase,
 } from "./fake.js";
-// @ts-expect-error: a plain JavaScript module without types
-import { DDL, generate } from "../../examples/seed.mjs";
 
 const validate = new Ajv2020({ strict: false }).compile(
   JSON.parse(
