@@ -103,16 +103,16 @@
     },
     "catalogRequest": {
       "type": "object",
-      "description": "A call of kind catalog: the script awaited catalog.schemas(), catalog.tables(schema), catalog.columns(table), catalog.keys(table) or catalog.notes(table). The host answers with rowsAnswer, whose rows have the shape of CatalogSchema, CatalogTable, CatalogColumn or CatalogKey in adapter.d.ts, or of CatalogNote in script.d.ts, or with errorAnswer.",
+      "description": "A call of kind catalog: the script awaited catalog.schemas(), catalog.tables(schema), catalog.columns(table), catalog.keys(table), catalog.notes(table), catalog.search(text), catalog.sample(table, n) or catalog.profile(table). The host answers with rowsAnswer or errorAnswer. The rows of the first four have the shape of CatalogSchema, CatalogTable, CatalogColumn or CatalogKey in adapter.d.ts; those of notes, search and profile the shape of CatalogNote, CatalogSearchRow or ProfileRow in script.d.ts. A sample's rows are the table's rows: the host runs it as a call of kind sql, whose evidence entry and ref the answer carries. A profile runs one call of kind sql per column, and the answer carries the ref of the profile's own entry of kind catalog.",
       "required": ["kind", "source", "name", "params", "options"],
       "additionalProperties": false,
       "properties": {
         "kind": { "const": "catalog", "description": "The kind of call." },
         "source": { "type": "string", "description": "The source whose catalog is read." },
-        "name": { "enum": ["schemas", "tables", "columns", "keys", "notes"], "description": "The catalog call." },
+        "name": { "enum": ["schemas", "tables", "columns", "keys", "notes", "search", "sample", "profile"], "description": "The catalog call." },
         "params": {
           "type": "array",
-          "description": "The arguments as the script passed them. The host accepts at most one, and only a string, and notes needs exactly one; it refuses anything else with SCRIPT_BAD_STATEMENT."
+          "description": "The arguments as the script passed them. For schemas, tables, columns, keys and notes the host accepts at most one, and only a string, and notes needs exactly one; it refuses anything else with SCRIPT_BAD_STATEMENT. search needs one string that is not blank, sample a table name and optionally a whole number of rows from 1 to 100, and profile one table name; the host refuses anything else, and a table its catalog does not know, with BAD_ARGS."
         },
         "options": { "$ref": "#/$defs/options" }
       }
@@ -234,7 +234,7 @@
     },
     "rowsAnswer": {
       "type": "object",
-      "description": "The answer to a call of kind sql, tool or catalog: the rows, their columns, and the call's place in the evidence. The prelude gives the script the rows as an array that also carries ref, columns, truncated, source, elapsedMs and cached.",
+      "description": "The answer to a call of kind sql, tool or catalog: the rows, their columns, and the call's place in the evidence. A search is cut at 50 rows, with truncated set. The prelude gives the script the rows as an array that also carries ref, columns, truncated, source, elapsedMs and cached.",
       "required": ["ref", "label", "columns", "rows", "truncated", "source", "elapsedMs", "cached"],
       "additionalProperties": false,
       "properties": {

@@ -114,6 +114,37 @@ interface CatalogKey {
 interface CatalogNote {
   id: string; schema: string; table: string; column: string | null; text: string; accepted_by: string; accepted_at: string;
 }
+/**
+ * A row of catalog.search: a table, a column or an accepted field note whose text contains the search text. `text`
+ * is what matched: the table's name, the column's name or the note's text. `column` is null for a table, and for a
+ * note about a whole table.
+ */
+interface CatalogSearchRow {
+  source: string; kind: "table" | "column" | "note"; schema: string; table: string; column: string | null; text: string;
+}
+/** A row of catalog.profile: what one statement measured about one column of the table. */
+interface ProfileRow {
+  /** The evidence ref of the column's statement, which notes.propose can name as evidence. */
+  ref: string;
+  column: string;
+  type: PortableType;
+  nativeType: string;
+  /** The table's rows. Null when the column's statement failed. */
+  rows: number | null;
+  /** The share of rows whose value is NULL, from 0 to 1. Null when the table has no rows. */
+  nullShare: number | null;
+  /** The distinct non-null values. Null for a column whose values the engine cannot compare, such as json or a large object. */
+  distinct: number | null;
+  /** The smallest and largest values, for a column of numbers, dates, timestamps or character strings that is not restricted; otherwise null. */
+  min: unknown;
+  max: unknown;
+  /** The five most common values, NULL included, with their counts, most common first. Empty for a restricted column and a column whose values are not compared. */
+  top: { value: unknown; count: number }[];
+  /** True for a restricted column, which gets only its rows, its nulls and its distinct count. */
+  restricted: boolean;
+  /** The error code of the column's statement when it failed on the database; the other columns are still measured. */
+  error: string | null;
+}
 /** The same row shape on every engine. Each call is a statement in the evidence. */
 interface Catalog {
   schemas(): Query<CatalogSchema>;
@@ -125,6 +156,26 @@ interface Catalog {
    * rejected or stale is never returned, and a table the catalog does not know has none.
    */
   notes(table: string): Query<CatalogNote>;
+  /**
+   * Table names, column names and accepted field notes that contain `text`, compared without regard to case, on every
+   * source of the run, whichever source's catalog is asked. It looks at the tables of each source's default schema.
+   * At most 50 rows, tables first, then columns, then notes; `truncated` is set when there were more. It sends no
+   * statement of its own, and its rows count against the rows budget. Blank text is refused with BAD_ARGS.
+   */
+  search(text: string): Query<CatalogSearchRow>;
+  /**
+   * `SELECT *` from the table, n rows (10 when n is left out, at most 100), sent as a sql call with its own evidence
+   * entry, so the guard, the budgets and restricted columns apply to it. The table is named as catalog.columns takes
+   * it; a table the catalog does not know is refused with BAD_ARGS.
+   */
+  sample<R = Row>(table: string, n?: number): Query<R>;
+  /**
+   * One row per column of the table, each measured by one statement that the runtime builds: its rows, its share of
+   * nulls, its distinct values, its smallest and largest values and its five most common values. Every statement is
+   * an evidence entry and every row it returns counts against the rows budget. A restricted column gets only its
+   * counts. The profile is kept for the rest of the run, so asking again sends nothing.
+   */
+  profile(table: string): Query<ProfileRow>;
 }
 
 /** What a script passes to notes.propose. */

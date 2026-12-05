@@ -150,7 +150,7 @@ export default async function () {
 }
 ```
 
-Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose`, `tools` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts). One of them, `local`, is the run's [workspace](docs/reference.md#workspace), where a script joins rows from several databases without the rows passing through the script.
+Values in `${...}` are sent as parameters, never pasted into the SQL text. The globals a script can use (`sql`, `catalog`, `parallel`, `propose`, `tools` and the rest) are declared in [spec/script.d.ts](spec/script.d.ts). One of them, `local`, is the run's [workspace](docs/reference.md#workspace), where a script joins rows from several databases without the rows passing through the script. Before it writes a query, a script can find its way around an unfamiliar database with the [catalog content](docs/reference.md#catalog-content) calls: `catalog.search("cust")` finds the tables, columns and accepted field notes whose name or text contains a word, `catalog.sample("orders", 5)` returns a few rows of a table, and `catalog.profile("orders")` measures each column's nulls, distinct values, range and most common values.
 
 Create a `scripts` folder in the repository and save the script in it as `scripts/orders-by-status.ts`:
 
