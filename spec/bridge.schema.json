@@ -10,7 +10,7 @@
     },
     "infoAnswer": {
       "type": "object",
-      "description": "The answer to info, as JSON text: the sources of the run and their dialect cards.",
+      "description": "The answer to info, as JSON text: the sources of the run and their dialect cards, and the named tools the run offers when it has MCP Toolbox files.",
       "required": ["defaultSource", "sources"],
       "additionalProperties": false,
       "properties": {
@@ -28,6 +28,19 @@
                 "description": "The source's dialect card. It is null while the runtime reads the script's meta, because no source is connected then.",
                 "oneOf": [{ "$ref": "card.schema.json" }, { "type": "null" }]
               }
+            }
+          }
+        },
+        "tools": {
+          "type": "array",
+          "description": "The named tools the script may call as tools.<name>({...}): those of the run's toolset, or all, whose source the run has. Present only when the run has MCP Toolbox files. Nothing about a tool's parameters or the run's identity is sent.",
+          "items": {
+            "type": "object",
+            "required": ["name", "source"],
+            "additionalProperties": false,
+            "properties": {
+              "name": { "type": "string", "description": "The tool's name, as the Toolbox file gives it." },
+              "source": { "type": "string", "description": "The source the tool runs on." }
             }
           }
         }
@@ -70,7 +83,8 @@
         { "$ref": "#/$defs/describeRequest" },
         { "$ref": "#/$defs/explainRequest" },
         { "$ref": "#/$defs/proposeRequest" },
-        { "$ref": "#/$defs/applyRequest" }
+        { "$ref": "#/$defs/applyRequest" },
+        { "$ref": "#/$defs/toolRequest" }
       ]
     },
     "sqlRequest": {
@@ -155,6 +169,19 @@
         "options": { "$ref": "#/$defs/options" }
       }
     },
+    "toolRequest": {
+      "type": "object",
+      "description": "A call of kind tool: the script awaited tools.<name>(args). The host checks the args against the tool's parameters, fills the parameters that come from the run's verified identity, writes template parameters as checked names, and runs the tool's statement on the read path like a sql call. It answers with rowsAnswer or errorAnswer.",
+      "required": ["kind", "source", "tool", "args", "options"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "const": "tool", "description": "The kind of call." },
+        "source": { "type": "string", "description": "The tool's source, as the info answer gave it. The host refuses a call whose source is not the tool's." },
+        "tool": { "type": "string", "description": "The tool's name." },
+        "args": { "description": "The values the script passed, by parameter name. The host refuses anything but an object, an unknown name, and a parameter that the run's identity fills, with BAD_ARGS." },
+        "options": { "$ref": "#/$defs/options" }
+      }
+    },
     "saveRequest": {
       "type": "object",
       "description": "__host(\"save\", json): the script called save(name, rows). The host writes the rows to an artifact in the run folder and answers with saveAnswer or errorAnswer. A refused save always stops the run.",
@@ -167,7 +194,7 @@
     },
     "rowsAnswer": {
       "type": "object",
-      "description": "The answer to a call of kind sql or catalog: the rows, their columns, and the call's place in the evidence. The prelude gives the script the rows as an array that also carries ref, columns, truncated, source, elapsedMs and cached.",
+      "description": "The answer to a call of kind sql, tool or catalog: the rows, their columns, and the call's place in the evidence. The prelude gives the script the rows as an array that also carries ref, columns, truncated, source, elapsedMs and cached.",
       "required": ["ref", "label", "columns", "rows", "truncated", "source", "elapsedMs", "cached"],
       "additionalProperties": false,
       "properties": {
