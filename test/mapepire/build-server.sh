@@ -8,6 +8,10 @@
 #
 # It needs git with read access to the private repository, a JDK 8 or newer, and Maven 3 (`mvn` on the
 # PATH, or one that an earlier Maven wrapper left under ~/.m2/wrapper/dists).
+#
+# Access to the repository comes from git's own credentials, or from MAPEPIRE_REPO_TOKEN, a token that may read
+# it. The token is passed to git through the environment as an HTTP header, never in the URL, because git
+# would store a URL's token in .git/config.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
@@ -26,22 +30,36 @@ if [ -z "$mvn" ]; then
   exit 1
 fi
 
-mkdir -p "$out"
-src="$out/src"
-if [ -d "$src/.git" ]; then
-  git -C "$src" fetch -q origin "$ref"
-  git -C "$src" checkout -q --detach FETCH_HEAD
-else
-  git clone -q "$repo" "$src"
-  git -C "$src" checkout -q --detach "$ref"
+if [ -n "${MAPEPIRE_REPO_TOKEN:-}" ]; then
+  basic=$(printf 'x-access-token:%s' "$MAPEPIRE_REPO_TOKEN" | base64 | tr -d '\n')
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader GIT_CONFIG_VALUE_0="Authorization: Basic $basic"
 fi
 
-(cd "$src" && "$mvn" -B -q package -DskipTests -Dmaven.compiler.release=8)
-cp "$(ls "$src"/target/mapepire-server-*-jar-with-dependencies.jar | head -1)" "$out/mapepire-server.jar"
+mkdir -p "$out"
+src="$out/src"
+if [ ! -d "$src/.git" ]; then
+  git init -q "$src"
+  git -C "$src" remote add origin "$repo"
+fi
+# The same path for a new and an existing clone: point origin at the repository asked for, fetch the ref
+# (a branch, tag or commit) and check out exactly what was fetched.
+git -C "$src" remote set-url origin "$repo"
+git -C "$src" fetch -q --depth 1 origin "$ref"
+git -C "$src" checkout -q --detach FETCH_HEAD
 
-# Maven resolves the drivers through its own cache and checks their checksums.
+# clean, so that a jar from an earlier build of another version cannot be taken for this one.
+# -C (--strict-checksums) makes a checksum mismatch fail the build instead of printing a warning.
+(cd "$src" && "$mvn" -B -q -C clean package -DskipTests -Dmaven.compiler.release=8)
+jars=("$src"/target/mapepire-server-*-jar-with-dependencies.jar)
+if [ "${#jars[@]}" -ne 1 ] || [ ! -f "${jars[0]}" ]; then
+  echo "build-server.sh: expected one server jar in $src/target, found ${#jars[@]}" >&2
+  exit 1
+fi
+cp "${jars[0]}" "$out/mapepire-server.jar"
+
+# Maven resolves the drivers through its own cache and, with -C, fails on a checksum mismatch.
 for artifact in "org.postgresql:postgresql:$pgjdbc" "net.sf.jt400:jt400:$jt400"; do
-  (cd "$src" && "$mvn" -B -q dependency:copy -Dartifact="$artifact" -DoutputDirectory="$out" -Dmdep.stripVersion=true)
+  (cd "$src" && "$mvn" -B -q -C dependency:copy -Dartifact="$artifact" -DoutputDirectory="$out" -Dmdep.stripVersion=true)
 done
 
 echo "built $(git -C "$src" rev-parse --short HEAD) of mapepire-jdbc into $out:"

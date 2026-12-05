@@ -59,6 +59,7 @@ describe("Mapepire client protocol", () => {
     const c = start();
     const first = c.query("sleep 100", [], { id: "dup" });
     const e = await failure(c.query("sleep 1", [], { id: "dup" }));
+    expect(e.reason).toBe("invalid");
     expect(e.message).toMatch(/already in flight/);
     await first;
   });
@@ -74,6 +75,60 @@ describe("Mapepire client protocol", () => {
     const e = await failure(c.query("fail", [], { id: "f1" }));
     expect(e).toMatchObject({ reason: "request", requestId: "f1", requestType: "sql", sqlstate: "42P01", sqlCode: -204, cancelled: false, timedOut: false });
     expect(e.message).toBe("no such table");
+  });
+
+  it("treats a reply without success: true as a failure", async () => {
+    const c = start();
+    const e = await failure(c.query("nosuccess", [], { id: "oom" }));
+    expect(e).toMatchObject({ reason: "request", requestId: "oom" });
+    expect(e.message).toMatch(/did not say the request succeeded/);
+  });
+
+  it("refuses a parameter that JSON cannot hold, and frees its id", async () => {
+    const c = start();
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    for (const bad of [[[1n]], [circular]]) {
+      const e = await failure(c.query("echo", bad, { id: "p1" }));
+      expect(e).toMatchObject({ reason: "invalid", requestId: "p1", requestType: "prepare_sql_execute" });
+    }
+    expect(c.inFlight()).toEqual([]);
+    expect((await c.query("echo", [1], { id: "p1" })).id).toBe("p1");
+  });
+
+  it("refuses a connection property the server's property string cannot carry", async () => {
+    const c = start();
+    const bad: Record<string, string>[] = [{ "a;b": "1" }, { "a=b": "1" }, { naming: "sql;prompt=true" }];
+    for (const props of bad) {
+      const e = await failure(c.connect({ url: "jdbc:fake:", props }));
+      expect(e).toMatchObject({ reason: "invalid", requestType: "connect" });
+    }
+    await c.connect({ url: "jdbc:fake:", props: { "query timeout mechanism": "cancel", libraries: "A,B" } });
+  });
+
+  it("gives an execute its own request id, and keeps the statement id for paging", async () => {
+    const c = start();
+    const r = await c.execute("stmt1", ["x"], { id: "run1", rows: 3 });
+    expect(r).toMatchObject({ id: "stmt1", requestId: "run1" });
+    const r2 = await c.query("echo", [], { id: "q1" });
+    expect(r2).toMatchObject({ id: "q1", requestId: "q1" });
+  });
+
+  it("reads a long reply in time linear in its length", async () => {
+    const c = start();
+    const n = 50_000_000;
+    const t0 = Date.now();
+    const r = await c.query(`big ${n}`);
+    expect((r.rows[0]?.[0] as string).length).toBe(n);
+    expect(Date.now() - t0).toBeLessThan(5000);
+  }, 30_000);
+
+  it("keeps at most 40 log lines, from standard output as well", async () => {
+    const c = start();
+    const e = await failure(c.query("noise"));
+    const lines = e.message.split("\n").slice(1);
+    expect(lines.length).toBeLessThanOrEqual(40);
+    expect(lines.at(-1)).toMatch(/noise line 99/);
   });
 
   it("keeps the password out of error messages", async () => {
@@ -103,6 +158,13 @@ describe("Mapepire client protocol", () => {
     await Promise.all([closing, c.close()]);
     expect(() => process.kill(c.pid as number, 0)).toThrow();
     expect((await failure(c.query("echo"))).reason).toBe("closed");
+  });
+
+  it("closes a client whose java has not yet failed to start", async () => {
+    const c = new MapepireClient(spawn("/nonexistent/java", [], { stdio: ["pipe", "pipe", "pipe"] }));
+    const t0 = Date.now();
+    await c.close();
+    expect(Date.now() - t0).toBeLessThan(1000);
   });
 
   it("reports a java that cannot start", async () => {

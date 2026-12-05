@@ -22,8 +22,9 @@ if (enabled && (!host || !user || !password || !existsSync(server.jar) || !exist
   throw new Error("NF_IBMI_TESTS=1 needs DB2i_HOST, DB2i_USER and DB2i_PASS, and the jars from test/mapepire/build-server.sh");
 }
 // naming=sql: schema.table. prompt=false: never open a sign-on window. The timeout mechanism makes a statement's
-// timeout cancel it, instead of comparing the optimizer's estimate with the limit before it runs.
-const props = { naming: "sql", prompt: false, "query timeout mechanism": "cancel" };
+// timeout cancel it, instead of comparing the optimizer's estimate with the limit before it runs. Without the
+// ISO formats, jt400 writes a DATE in the job's format, such as 01/31/25.
+const props = { naming: "sql", prompt: false, "query timeout mechanism": "cancel", "date format": "iso", "time format": "iso" };
 const DUMMY = "sysibm.sysdummy1";
 // A bounded recursive query that keeps a job busy for well over the tests' timeouts until it is stopped.
 const SLOW = "WITH r(n) AS (SELECT 1 FROM sysibm.sysdummy1 UNION ALL SELECT n + 1 FROM r WHERE n < 30000000) SELECT count(*) FROM r";
@@ -50,6 +51,32 @@ describe.skipIf(!enabled)("Mapepire client on IBM i through jt400", () => {
       CAST(42 AS BIGINT) AS small, CAST(1.5 AS DOUBLE) AS dbl, CAST(1000 AS NUMERIC(9,0)) AS thousand FROM ${DUMMY}`);
     expect(r.rows).toEqual([["10.10", "9007199254740993", 42, 1.5, "1000"]]);
     expect(r.columns.map((col) => [col.name, col.jdbcType])).toEqual([["PRICE", 3], ["BIG", -5], ["SMALL", -5], ["DBL", 8], ["THOUSAND", 2]]);
+  });
+
+  it("reads dates, times and timestamps as ISO text", async () => {
+    const r = await c.query(`SELECT DATE('2025-01-31'), TIME('10:11:12'), TIMESTAMP('2025-01-31-10.00.00.123456'),
+      CAST(NULL AS DATE) FROM ${DUMMY}`);
+    const [d, t, ts, none] = r.rows[0] ?? [];
+    expect(d).toBe("2025-01-31");
+    expect(t).toMatch(/^10[.:]11[.:]12$/);
+    expect(ts).toBe("2025-01-31 10:00:00.123456");
+    expect(none).toBeNull();
+    expect(r.columns.map((col) => col.jdbcType)).toEqual([91, 92, 93, 91]);
+    const p = await c.query(`SELECT CAST(? AS DATE) + 1 DAY FROM ${DUMMY}`, ["2025-01-31"]);
+    expect(p.rows[0]?.[0]).toBe("2025-02-01");
+  });
+
+  it("pages a re-execution by the statement id", async () => {
+    const sql = "SELECT x FROM (VALUES (1), (2), (3), (4), (5)) AS t(x) WHERE x <= ? ORDER BY x";
+    await c.query(sql, [2], { id: "re", rows: 10 });
+    let r = await c.execute("re", [5], { rows: 2 });
+    const rows = [...r.rows];
+    while (!r.done) {
+      r = await c.fetchMore("re", 2);
+      rows.push(...r.rows);
+    }
+    expect(rows).toEqual([[1], [2], [3], [4], [5]]);
+    await c.closeQuery("re");
   });
 
   it("binds parameters, pages with fetchMore and runs the prepared statement again", async () => {

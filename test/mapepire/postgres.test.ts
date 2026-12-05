@@ -70,6 +70,38 @@ describe.skipIf(missing)("Mapepire client on PostgreSQL through pgjdbc", () => {
     await c.closeQuery("paged");
   });
 
+  it("pages a re-execution by the statement id, and a prepared statement's first execution", async () => {
+    const sql = "SELECT x FROM generate_series(1, ?::int) AS x ORDER BY x";
+    const first = await c.query(sql, [2], { id: "re", rows: 10 });
+    expect(first.rows).toEqual([[1], [2]]);
+    const again = await c.execute("re", [5], { rows: 2 });
+    expect(again).toMatchObject({ id: "re", done: false, rows: [[1], [2]] });
+    const rows = [...again.rows];
+    let r = again;
+    while (!r.done) {
+      r = await c.fetchMore("re", 2);
+      rows.push(...r.rows);
+    }
+    expect(rows).toEqual([[1], [2], [3], [4], [5]]);
+    await c.closeQuery("re");
+
+    const p = await c.prepare(sql, { id: "prep" });
+    const e1 = await c.execute(p.id, [3], { rows: 1 });
+    expect(e1).toMatchObject({ id: "prep", done: false, rows: [[1]] });
+    const more = await c.fetchMore("prep", 10);
+    expect(more).toMatchObject({ done: true, rows: [[2], [3]] });
+    await c.closeQuery("prep");
+  });
+
+  it("cancels a running execute by its own request id", async () => {
+    const p = await c.prepare("SELECT pg_sleep(?::float8)", { id: "sleepy" });
+    const running = failure(c.execute(p.id, [20], { id: "sleepy-run" }));
+    await new Promise((res) => setTimeout(res, 500));
+    expect(await c.cancel("sleepy-run")).toEqual({ running: true, executing: true });
+    expect(await running).toMatchObject({ requestId: "sleepy-run", requestType: "execute", cancelled: true });
+    await c.closeQuery(p.id);
+  });
+
   it("binds dates, timestamps, booleans, uuids and json", async () => {
     const r = await c.query("SELECT ?::date + 1 AS d, ?::timestamp AS ts, NOT ?::boolean AS b, ?::uuid AS u, (?::jsonb)->>'a' AS j",
       ["2025-01-31", "2025-01-31 10:00:00", true, "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", '{"a":"x"}']);
@@ -192,6 +224,18 @@ describe.skipIf(missing)("Mapepire client lifecycle with the real server", () =>
       const e = await waiting;
       expect(e.reason).toBe("exited");
       expect(e.message).toMatch(/SIGKILL/);
+    } finally {
+      await c.close();
+    }
+  }, 60_000);
+
+  it("fails a statement whose result does not fit in memory, instead of answering with no rows", async () => {
+    const c = await startMapepire({ ...server, jvmArgs: ["-Xmx64m"] }, reader);
+    try {
+      // pgjdbc holds these rows, and the server runs out of memory converting them: an Error, not an SQLException.
+      const e = await failure(c.query("SELECT repeat('x', 150000) FROM generate_series(1, 200)", [], { id: "big", rows: 100_000 }));
+      expect(e).toMatchObject({ reason: "request", requestId: "big" });
+      expect(e.message).toMatch(/OutOfMemoryError/);
     } finally {
       await c.close();
     }

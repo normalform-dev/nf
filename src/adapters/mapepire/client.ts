@@ -73,8 +73,13 @@ export interface MapepireParameter {
 
 /** One block of a result. Rows are arrays in column order, because two columns can share a name. */
 export interface MapepireResult {
-  /** The request id, which `fetchMore`, `execute`, `closeQuery` and `cancel` take. */
+  /**
+   * The statement's id, which `fetchMore`, `execute` and `closeQuery` take: the id of the `query` or `prepare`
+   * that created it. Paging always continues the statement's latest execution.
+   */
   id: string;
+  /** The id of the request that returned this block, which `cancel` takes while it runs. Equal to `id` for `query`. */
+  requestId: string;
   columns: MapepireColumn[];
   rows: unknown[][];
   /** False while more rows wait on the server for `fetchMore`. */
@@ -121,8 +126,10 @@ export interface MapepireCatalogOptions {
 
 /** Why a request failed. */
 export type MapepireErrorReason =
-  /** The server answered with `success: false`. */
+  /** The server answered without `success: true`. */
   | "request"
+  /** The client refused to send the request: a parameter JSON cannot hold, a property it cannot pass, or an id in flight. */
+  | "invalid"
   /** The child process exited or could not start. */
   | "exited"
   /** The client was closed before the reply came. */
@@ -208,32 +215,10 @@ export class MapepireClient {
     this.child = child;
     track(child);
 
-    const decoder = new StringDecoder("utf8");
-    let buffered = "";
-    child.stdout.on("data", (chunk: Buffer) => {
-      buffered += decoder.write(chunk);
-      let nl: number;
-      while ((nl = buffered.indexOf("\n")) >= 0) {
-        const line = buffered.slice(0, nl).trim();
-        buffered = buffered.slice(nl + 1);
-        if (line) this.onLine(line);
-      }
-    });
-
+    readLines(child.stdout, (line) => this.onLine(line));
     // The server writes its log to standard error. It is always read, because a full pipe would block the
     // server, and the last lines are kept to explain an unexpected exit.
-    const errDecoder = new StringDecoder("utf8");
-    let errBuffered = "";
-    child.stderr.on("data", (chunk: Buffer) => {
-      errBuffered += errDecoder.write(chunk);
-      const lines = errBuffered.split("\n");
-      errBuffered = lines.pop() ?? "";
-      for (const l of lines) {
-        if (!l.trim()) continue;
-        this.stderrTail.push(l);
-        if (this.stderrTail.length > STDERR_LINES) this.stderrTail.shift();
-      }
-    });
+    readLines(child.stderr, (line) => this.log(line));
 
     child.on("error", (e) => this.fail(`the Mapepire server could not start: ${e.message}`));
     child.on("exit", (code, signal) => {
@@ -268,7 +253,12 @@ export class MapepireClient {
     if (o.user !== undefined) req.user = o.user;
     if (o.password !== undefined) req.password = o.password;
     if (o.application !== undefined) req.application = o.application;
-    if (o.props) req.props = Object.entries(o.props).map(([k, v]) => `${k}=${v}`).join(";");
+    if (o.props) {
+      // The server splits the string on ";" and each pair at its first "=", so neither may appear where it would cut.
+      const bad = Object.entries(o.props).find(([k, v]) => /[;=]/.test(k) || String(v).includes(";"));
+      if (bad) throw new MapepireError(`the connection property ${bad[0]} cannot be passed: a name may not hold ";" or "=", nor a value ";"`, { reason: "invalid", requestType: "connect" });
+      req.props = Object.entries(o.props).map(([k, v]) => `${k}=${v}`).join(";");
+    }
     const r = await this.send(req);
     this.connected = { job: typeof r.job === "string" ? r.job : null };
     return this.connected;
@@ -291,11 +281,14 @@ export class MapepireClient {
     return { id: String(r.id), columns: columns(meta.columns), parameters: parametersOf(meta.parameters) };
   }
 
-  /** Run again, with new parameters, a statement that `prepare` prepared, or that `query` ran with parameters. */
-  async execute(id: string, parameters: unknown[] = [], o: Omit<MapepireQueryOptions, "id"> = {}): Promise<MapepireResult> {
+  /**
+   * Run again, with new parameters, a statement that `prepare` prepared, or that `query` ran with parameters.
+   * `o.id` is this execution's request id, which `cancel` takes; the result's `id` stays the statement's id.
+   */
+  async execute(id: string, parameters: unknown[] = [], o: MapepireQueryOptions = {}): Promise<MapepireResult> {
     const req: Reply = { type: "execute", cont_id: id, parameters: parameters.map(param), rows: o.rows ?? 100, terse: true };
     if (o.timeoutMs !== undefined) req.timeout = seconds(o.timeoutMs);
-    const r = await this.send(req);
+    const r = await this.send(req, o.id);
     return { ...result(r), id };
   }
 
@@ -360,9 +353,10 @@ export class MapepireClient {
     this.closing ??= (async () => {
       // A server that has exited, or never started, has nothing to stop.
       if (this.exited || this.child.exitCode !== null || this.child.signalCode !== null) return;
-      const exited = new Promise<void>((res) => this.child.once("exit", () => res()));
+      // A java that cannot start emits "error" and never "exit".
+      const exited = new Promise<void>((res) => { this.child.once("exit", () => res()); this.child.once("error", () => res()); });
       this.rejectAll(new MapepireError("the Mapepire client was closed", { reason: "closed" }));
-      this.write({ id: this.newId(), type: "exit" });
+      this.write(JSON.stringify({ id: this.newId(), type: "exit" }));
       this.child.stdin.end();
       if (await within(exited, EXIT_GRACE_MS)) return;
       this.child.kill("SIGTERM");
@@ -382,15 +376,28 @@ export class MapepireClient {
     const type = String(req.type);
     if (this.exited) return Promise.reject(this.exited);
     if (this.closing) return Promise.reject(new MapepireError("the Mapepire client is closed", { reason: "closed", requestId: rid, requestType: type }));
-    if (this.pending.has(rid)) return Promise.reject(new MapepireError(`request id ${rid} is already in flight`, { reason: "request", requestId: rid, requestType: type }));
+    if (this.pending.has(rid)) return Promise.reject(new MapepireError(`request id ${rid} is already in flight`, { reason: "invalid", requestId: rid, requestType: type }));
+    let line: string;
+    try {
+      line = JSON.stringify({ id: rid, ...req });
+    } catch (e) {
+      // A bigint inside an array or object, or a circular value, has no JSON form.
+      return Promise.reject(new MapepireError(`the ${type} request cannot be sent as JSON: ${(e as Error).message}`, { reason: "invalid", requestId: rid, requestType: type }));
+    }
     return new Promise<Reply>((resolve, reject) => {
       this.pending.set(rid, { type, resolve, reject });
-      this.write({ id: rid, ...req });
+      this.write(line);
     });
   }
 
-  private write(req: Reply) {
-    if (this.child.stdin.writable) this.child.stdin.write(`${JSON.stringify(req)}\n`);
+  private write(line: string) {
+    if (this.child.stdin.writable) this.child.stdin.write(`${line}\n`);
+  }
+
+  private log(line: string) {
+    if (!line.trim()) return;
+    this.stderrTail.push(line);
+    if (this.stderrTail.length > STDERR_LINES) this.stderrTail.shift();
   }
 
   private onLine(line: string) {
@@ -399,15 +406,16 @@ export class MapepireClient {
       reply = JSON.parse(line) as Reply;
     } catch {
       // Not protocol output. Keep it with the log, where an unexpected exit reports it.
-      this.stderrTail.push(`(stdout) ${line}`);
+      this.log(`(stdout) ${line}`);
       return;
     }
     const id = String(reply.id);
     const p = this.pending.get(id);
     if (!p) return;
     this.pending.delete(id);
-    if (reply.success === false) {
-      p.reject(new MapepireError(this.mask(String(reply.error ?? "the request failed")), {
+    // Only an explicit success counts: a reply without the field means the request did not complete.
+    if (reply.success !== true) {
+      p.reject(new MapepireError(this.mask(String(reply.error ?? "the server's reply did not say the request succeeded")), {
         reason: "request", requestId: id, requestType: p.type,
         ...(typeof reply.sql_state === "string" ? { sqlstate: reply.sql_state } : {}),
         ...(typeof reply.sql_rc === "number" ? { sqlCode: reply.sql_rc } : {}),
@@ -437,6 +445,28 @@ export class MapepireClient {
     for (const s of this.secrets) out = out.split(s).join("***");
     return out;
   }
+}
+
+/**
+ * Call `onLine` with each line of a stream, decoded as UTF-8 across chunk boundaries. Only each new chunk is
+ * searched for a line end, and a line's chunks are joined once, so a long line costs time linear in its length.
+ */
+function readLines(stream: NodeJS.ReadableStream, onLine: (line: string) => void) {
+  const decoder = new StringDecoder("utf8");
+  const parts: string[] = [];
+  stream.on("data", (chunk: Buffer) => {
+    const text = decoder.write(chunk);
+    let start = 0;
+    let nl: number;
+    while ((nl = text.indexOf("\n", start)) >= 0) {
+      parts.push(text.slice(start, nl));
+      const line = parts.join("").trim();
+      parts.length = 0;
+      start = nl + 1;
+      if (line) onLine(line);
+    }
+    if (start < text.length) parts.push(text.slice(start));
+  });
 }
 
 /** JSON has no bigint, so a bigint parameter travels as its decimal string. */
@@ -490,6 +520,7 @@ function result(r: Reply): MapepireResult {
   const meta = (r.metadata ?? {}) as Reply;
   return {
     id: String(r.id),
+    requestId: String(r.id),
     columns: columns(meta.columns),
     rows: Array.isArray(r.data) ? (r.data as unknown[][]) : [],
     done: r.is_done !== false,

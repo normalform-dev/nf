@@ -5,6 +5,9 @@
 //   "split"        write a non-protocol line, then the reply in pieces that cut a multi-byte character in two
 //   "crash"        exit with code 4 without replying, after a line on standard error
 //   "echo"         reply with the request itself as the only row
+//   "nosuccess"    reply without a success field, as the server once did after an OutOfMemoryError
+//   "noise"        write 100 lines that are not protocol, then exit with code 4
+//   "big <n>"      reply with one row holding a string of <n> characters, written in 64 KiB pieces
 import { StringDecoder } from "node:string_decoder";
 
 const reply = (r) => process.stdout.write(`${JSON.stringify(r)}\n`);
@@ -41,5 +44,15 @@ function handle(req) {
     return setTimeout(() => process.stdout.write(bytes.subarray(cut)), 20);
   }
   if (sql === "echo") return block([[req]]);
+  if (sql === "nosuccess") return reply({ id: req.id, execution_time: 270 });
+  if (sql === "noise") {
+    for (let i = 0; i < 100; i++) process.stdout.write(`noise line ${i}\n`);
+    return process.stdout.write("", () => process.exit(4));
+  }
+  if (sql.startsWith("big ")) {
+    const line = Buffer.from(`${JSON.stringify({ id: req.id, success: true, data: [["x".repeat(Number(sql.slice(4)))]], is_done: true })}\n`);
+    for (let i = 0; i < line.length; i += 65536) process.stdout.write(line.subarray(i, i + 65536));
+    return;
+  }
   return block([[sql]]);
 }
