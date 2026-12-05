@@ -3,7 +3,7 @@
 // figures. A second server, started on the fixture tools.yaml with a token in NF_AUTH_SHOP_AUTH, offers each named
 // tool as an MCP tool, and the claim-filled parameter takes the token's value. A local HTTP server plays the
 // authorization server, as in toolbox.test.ts, so no outside service is involved.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
@@ -117,6 +117,29 @@ describe("nf mcp with its three tools", () => {
     expect(r.isError).toBe(true);
     expect(r.content[0]!.text).toMatch(/nf run --mode apply --approve <token>/);
   }, 60_000);
+
+  it("gives the run tool the budget of --budget, and search and describe the whole catalog", async () => {
+    const { client } = await start(["--config", join(dir, "nf.yaml"), "--budget", "statements=1", "--quiet"], { NF_RUNS_DIR: runsDir }, dir);
+    const r = await call(client, "run", { script: revenue, args: { year: 2025 } });
+    expect(r.isError).toBe(true);
+    expect(json(r)).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" }, budget: { statements: { total: 1 } } });
+    // search reads one statement per source and one per table, more than the budget of 1.
+    expect((await call(client, "search", { text: "region" })).isError).toBeUndefined();
+    expect((await call(client, "describe", {})).isError).toBeUndefined();
+  }, 60_000);
+
+  it("refuses an option it does not use, with exit 2 and nothing on stdout", () => {
+    for (const [args, pattern] of [
+      [["--auth", "shop-auth=token.txt"], /nf mcp: USAGE: nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>/],
+      [["--source", "shop"], /nf mcp: USAGE: nf mcp takes no --source/],
+      [["--approve", "t"], /nf mcp: USAGE: nf mcp takes no --approve\. It takes --config/],
+    ] as const) {
+      const r = spawnSync(process.execPath, [cli, "mcp", "--config", join(dir, "nf.yaml"), ...args], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, ...dbEnv } });
+      expect(r.status, args.join(" ")).toBe(2);
+      expect(r.stdout).toBe("");
+      expect(r.stderr).toMatch(pattern);
+    }
+  });
 });
 
 describe("nf mcp with the fixture tools.yaml", () => {

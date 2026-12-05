@@ -45,8 +45,9 @@ Usage:
   nf notes check                     Check every note's staleness, and mark the stale ones
   nf mcp [--mode observe|propose]    Serve the sources to an MCP client on stdio, with the tools search, describe
                                      and run, and one tool per named tool and saved script. Takes --config,
-                                     --tools-file, --toolset, --runs-dir and --quiet; tokens come from NF_AUTH_<SERVICE>.
-                                     --mode is the highest mode the run tool allows (default observe); apply stays on the CLI
+                                     --tools-file, --toolset, --budget, --runs-dir, --no-journal, --sql-commenter and
+                                     --quiet; tokens come from NF_AUTH_<SERVICE>, not --auth. --mode is the highest mode
+                                     the run tool allows (default observe); apply stays on the CLI
 
 Options of run:
   --config <file>        nf.yaml (default: $NF_CONFIG; without it ./nf.yaml, then ./nf.yml)
@@ -106,6 +107,9 @@ function parseJsonArg(v: string | undefined): unknown {
     throw new UsageError(`--args is not JSON: ${(e as Error).message}`, "BAD_ARGS");
   }
 }
+
+/** The options nf mcp takes. It refuses the others, such as --source and --auth, rather than ignore them. */
+const MCP_OPTIONS = new Set(["config", "mode", "budget", "runs-dir", "no-journal", "quiet", "compact", "sql-commenter", "tools-file", "toolset"]);
 
 const BUDGET_KEYS = ["statements", "rows", "seconds", "estimatedRows", "resultBytes", "artifactBytes"];
 
@@ -228,8 +232,16 @@ async function main(argv: string[]): Promise<number> {
     return EXIT.ok;
   }
 
+  // nf mcp refuses an option it does not use before a config is looked for, as an unknown option is refused.
+  if (cmd === "mcp") {
+    const unused = Object.keys(values).filter((k) => !MCP_OPTIONS.has(k));
+    if (unused.includes("auth")) throw new UsageError("nf mcp takes no --auth: it reads each token from the environment variable NF_AUTH_<SERVICE>");
+    if (unused.includes("source")) throw new UsageError("nf mcp takes no --source: it serves every source of the configuration, and a call picks one with its source argument");
+    if (unused.length) throw new UsageError(`nf mcp takes no --${unused[0]}. It takes --${[...MCP_OPTIONS].join(", --")}`);
+  }
+
   const cfg = loadConfig(values.config, { toolsFiles: values["tools-file"] ?? [] });
-  const names = values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
+  const names =values.source ? values.source.split(",").map((s) => s.trim()).filter(Boolean) : [Object.keys(cfg.sources)[0]!];
 
   if (cmd === "sources") {
     if (positionals.length) throw new UsageError("nf sources takes no argument");
@@ -317,7 +329,7 @@ async function main(argv: string[]): Promise<number> {
       ...(values.toolset !== undefined ? { toolset: values.toolset } : {}),
       maxMode,
       runsDir,
-      budget: parseBudget(undefined, cfg.budget),
+      budget: parseBudget(values.budget, cfg.budget),
       notesDir: cfg.notesDir,
       tokenKeyFile: join(dirname(cfg.path), ".nf", "token.key"),
       traceTags: values["sql-commenter"] === true || cfg.traceTags === true,

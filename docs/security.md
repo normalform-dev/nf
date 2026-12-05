@@ -94,7 +94,7 @@ A tool's statement is checked when the file loads: `nf` refuses one that writes,
 
 ## The MCP server
 
-`nf mcp` gives an MCP client the same reach as a person who runs `nf run` with the same configuration: its `run` tool runs any script the client sends, against every source the configuration names, so the reading identity's grants remain what limits what an agent can read. Each call is one run, with the guard, the budgets, the restricted columns and a run folder like any other, so `nf runs` shows what the agent did.
+`nf mcp` gives an MCP client the same reach as a person who runs `nf run` with the same configuration: its `run` tool runs any script the client sends, against every source the configuration names, so the reading identity's grants remain what limits what an agent can read. Each call is one run, with the guard, the budgets, the restricted columns and a run folder like any other, so `nf runs` shows what the agent did. The runs of `search`, and of `describe` without a statement, keep only the `seconds` budget, because they read the whole catalog one table at a time; they run the server's own scripts, which read only the catalog and the accepted field notes, so an agent cannot use them to read rows.
 
 The server never applies a change. Its `run` tool offers `observe`, and `propose` only when you start it with `--mode propose`; a propose run rolls its change back. Applying a change needs a person's approval of its token, and an agent that could call `apply` with a token it had just proposed would approve its own change, so `apply` stays on the command line as `nf run --mode apply --approve <token>`, run by the person who approved the token.
 

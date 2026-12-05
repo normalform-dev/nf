@@ -5,7 +5,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { identityFromEnv, verifyToken } from "../toolbox/index.js";
 import { createMcpServer, type McpOptions } from "./server.js";
 
-export { createMcpServer, FIXED_TOOLS, type McpOptions, searchTerms } from "./server.js";
+export { CATALOG_LIMITS, createMcpServer, FIXED_TOOLS, type McpOptions, SEARCH_LIMIT } from "./server.js";
 
 /**
  * Verify the identity in the environment against the toolbox's auth services. A token that fails throws

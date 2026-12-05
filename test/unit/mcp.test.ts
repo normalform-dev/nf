@@ -9,7 +9,8 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { listRuns } from "../../src/cli/runs.js";
-import { createMcpServer, identityAtStart, type McpOptions, searchTerms } from "../../src/mcp/index.js";
+import { createMcpServer, identityAtStart, type McpOptions, SEARCH_LIMIT } from "../../src/mcp/index.js";
+import { acceptNote } from "../../src/notes/index.js";
 import { loadToolbox } from "../../src/toolbox/index.js";
 import { fakeAdapter, shopDatabase } from "./fake.js";
 
@@ -223,6 +224,61 @@ describe("describe", () => {
   });
 });
 
+/** The shop with `extra` more tables of 20 columns each in its catalog, as a database of ordinary size has. */
+function bigCatalog(extra: number): McpOptions["sources"] {
+  return {
+    shop: {
+      connect: async () => {
+        const a = fakeAdapter("shop", [], { shop });
+        const tables = a.catalog.tables.bind(a.catalog);
+        const columns = a.catalog.columns.bind(a.catalog);
+        const names = Array.from({ length: extra }, (_, i) => `extra_${String(i).padStart(3, "0")}`);
+        a.catalog = {
+          ...a.catalog,
+          tables: async (s) => [...(await tables(s)), ...names.map((name) => ({ schema: "main", name, kind: "table" as const, rows: 0 }))],
+          columns: async (t) => {
+            const name = t.replace(/^main\./, "");
+            if (!names.includes(name)) return columns(t);
+            return Array.from({ length: 20 }, (_, i) => ({ schema: "main", table: name, name: `col_${i}`, position: i + 1, type: "integer" as const, nativeType: "INTEGER", scale: null, nullable: true, default: null, primaryKey: false }));
+          },
+        };
+        return a;
+      },
+    },
+  };
+}
+
+describe("the catalog of a database of ordinary size", () => {
+  it("is read whole by search and describe, whatever the statement, row and result size budgets", async () => {
+    const c = await connect(base({ sources: bigCatalog(300), budget: { statements: 10, rows: 100, resultBytes: 1000 } }));
+    const found = await call(c, "search", { text: "region" });
+    expect(found.isError, found.content[0]!.text.slice(0, 300)).toBeUndefined();
+    const all = await call(c, "describe", {});
+    expect(all.isError, all.content[0]!.text.slice(0, 300)).toBeUndefined();
+    expect(all.content[0]!.text).toContain("interface Extra299Row");
+  });
+
+  it("keeps the budget for the run tool", async () => {
+    const c = await connect(base({ budget: { statements: 1 } }));
+    const r = await call(c, "run", { script: `export const meta = { name: "two", description: "x" };\nexport default async () => { await sql\`SELECT 1\`; await sql\`SELECT 2\`; }` });
+    expect(json(r)).toMatchObject({ ok: false, error: { code: "BUDGET_EXCEEDED" } });
+  });
+});
+
+describe("a source name the object's prototype holds", () => {
+  it("is refused as unknown, before any run", async () => {
+    const c = await connect(base());
+    for (const name of ["__proto__", "toString", "constructor"]) {
+      for (const [tool, args] of [["run", { script: "export default 1", source: name }], ["describe", { source: name }]] as const) {
+        const r = await call(c, tool, args);
+        expect(r.isError, `${tool} ${name}`).toBe(true);
+        expect(r.content[0]!.text, `${tool} ${name}`).toMatch(new RegExp(`there is no source ${name.replace(/_/g, "_")}\\. Sources: shop`));
+      }
+    }
+    expect(listRuns(runsDir)).toEqual([]);
+  });
+});
+
 function readEnvelope(id: string): string {
   return readFileSync(join(runsDir, id, "result.json"), "utf8");
 }
@@ -247,11 +303,43 @@ describe("search", () => {
     const c = await connect(base());
     const r = await call(c, "search", { text: "   " });
     expect(r).toMatchObject({ isError: true });
-    expect(r.content[0]!.text).toMatch(/give the words to look for/);
+    expect(r.content[0]!.text).toMatch(/give the text to look for/);
   });
 
-  it("splits the text into lower-case words", () => {
-    expect(searchTerms("  Order  STATUS order ")).toEqual(["order", "status"]);
+  it("matches the whole text, as catalog.search does, not each word of it", async () => {
+    const c = await connect(base());
+    expect(json(await call(c, "search", { text: " ORDER_date " })).catalog).toEqual([
+      { source: "shop", kind: "column", schema: "main", table: "orders", column: "order_date", text: expect.stringMatching(/^main\.orders\.order_date /) },
+    ]);
+    expect(json(await call(c, "search", { text: "order date" })).catalog).toEqual([]);
+  });
+
+  it("returns at most 50 rows, tables first", async () => {
+    const c = await connect(base({ sources: bigCatalog(60) }));
+    const rows = json(await call(c, "search", { text: "e" })).catalog as { kind: string }[];
+    expect(rows).toHaveLength(SEARCH_LIMIT);
+    expect(rows.every((r) => r.kind === "table")).toBe(true);
+    const cols = json(await call(c, "search", { text: "col_1" })).catalog as { kind: string }[];
+    expect(cols).toHaveLength(SEARCH_LIMIT);
+  });
+
+  it("finds the accepted field notes whose text holds the text, and leaves out a proposed one", async () => {
+    const configPath = project();
+    const notesDir = join(configPath, "..", "notes");
+    const c = await connect(base({ configPath, notesDir }));
+    const propose = (text: string) => call(c, "run", { script: `export const meta = { name: "note", description: "x" };
+export default async function () {
+  const rows = await sql\`SELECT id FROM regions\`;
+  return (await notes.propose({ table: "regions", column: "name", text: ${JSON.stringify(text)}, evidence: [rows.ref] })).id;
+}` });
+    const accepted = json(await propose("The sales territory, one of five")).result as string;
+    json(await propose("A territory nobody has accepted yet"));
+    await acceptNote(notesDir, accepted, "tester", ["shop"], async () => {
+      const a = fakeAdapter("shop", [], { shop });
+      return { columns: (t) => a.catalog.columns(t), close: () => a.close() };
+    });
+    const rows = json(await call(c, "search", { text: "TERRITORY" })).catalog;
+    expect(rows).toEqual([{ source: "shop", kind: "note", schema: "main", table: "regions", column: "name", text: "The sales territory, one of five" }]);
   });
 });
 
