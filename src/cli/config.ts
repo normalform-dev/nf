@@ -7,9 +7,17 @@ import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
 import { budgetProblem } from "../runtime/meta.js";
 
+/**
+ * One source. A postgres source uses the PostgreSQL adapter. A module source loads a custom connector, and
+ * every field besides type and module goes to the connector's connect(options).
+ */
 export interface SourceConfig extends PostgresConfig {
-  type: "postgres";
+  type: "postgres" | "module";
   allowWritableReader?: boolean;
+  /** For type: module, the connector: a path relative to nf.yaml, or a package name resolved from the folder that holds nf.yaml. */
+  module?: string;
+  /** For type: module, a statement that the source's account may only read. A level 1 connector is refused without it. */
+  readOnlyAccount?: boolean;
 }
 
 export interface Config {
@@ -65,7 +73,13 @@ export function loadConfig(explicit?: string): Config {
     if (!s || typeof s !== "object") throw new UsageError(`${path}: sources.${name} must be a map`, "BAD_CONFIG");
     // Only the fields this source uses are interpolated, so an unrelated source's variables need not be set.
     const v = s as Record<string, unknown>;
-    if (v.type !== "postgres") throw new UsageError(`${path}: sources.${name}.type ${JSON.stringify(v.type)}: this version has the postgres adapter only`, "BAD_CONFIG");
+    if (v.type === "module") {
+      if (typeof v.module !== "string" || !v.module.trim())
+        throw new UsageError(`${path}: sources.${name}.module: name the connector, as a path relative to this file or as a package name`, "BAD_CONFIG");
+      sources[name] = { ...(v as object), name, type: "module" } as SourceConfig;
+      continue;
+    }
+    if (v.type !== "postgres") throw new UsageError(`${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, or module for a custom connector`, "BAD_CONFIG");
     sources[name] = { ...(v as object), name, type: "postgres" } as SourceConfig;
   }
   if (!Object.keys(sources).length) throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
@@ -89,6 +103,13 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
   const s = cfg.sources[name];
   if (!s) throw new UsageError(`source ${name} is not in ${cfg.path}. Sources: ${Object.keys(cfg.sources).join(", ")}`, "NO_SOURCE");
   const out = interpolate(s, `sources.${name}`) as SourceConfig;
+  // A connector checks its own fields. Only readOnlyAccount belongs to the runtime, and it must be a real
+  // boolean, so that a value from a variable cannot change the check by accident.
+  if (out.type === "module") {
+    if (out.readOnlyAccount !== undefined && typeof out.readOnlyAccount !== "boolean")
+      throw new UsageError(`sources.${name}.readOnlyAccount: use true or false`, "BAD_CONFIG");
+    return out;
+  }
   if (typeof out.port === "string") out.port = Number(out.port);
   // A value from a variable is a string, and node-postgres reads any non-empty string as true, so ssl: ${X:-false}
   // would turn TLS on. Only the strings "true" and "false" stand for the booleans.
