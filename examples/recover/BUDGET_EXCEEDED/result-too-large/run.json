@@ -1,0 +1,6 @@
+{
+  "cause": "The script returns thousands of rows, past the result budget of 20,000 bytes.",
+  "budget": {
+    "resultBytes": 20000
+  }
+}

@@ -1,0 +1,7 @@
+{
+  "cause": "propose() needs a run started in propose mode, and this run is in observe mode.",
+  "mode": "observe",
+  "fixed": {
+    "mode": "propose"
+  }
+}

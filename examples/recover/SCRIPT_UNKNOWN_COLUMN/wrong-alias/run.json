@@ -1,0 +1,3 @@
+{
+  "cause": "The script reads a column the statement did not return: total, where the alias is revenue."
+}

@@ -1,0 +1,4 @@
+{
+  "cause": "The run configures two sources, and the script's meta does not set sources to \"many\".",
+  "source": "shop,archive"
+}
