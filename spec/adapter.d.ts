@@ -113,6 +113,11 @@ export interface DialectCard {
     routines: string[];
     /** Relations of the engine's own catalog that show stored values, such as statistics views. Lower case. */
     relations: string[];
+    /**
+     * Statements that run SQL their own text does not show, such as EXECUTE of a prepared statement or a block
+     * of procedural code, given as leading keywords in upper case as guard.sessionStatements are.
+     */
+    statements: string[];
   };
   /** The engine-specific calls this adapter offers, each named "<engine>/<call>". */
   extensions?: string[];

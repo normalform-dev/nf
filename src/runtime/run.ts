@@ -616,7 +616,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         if (kind === "sql" && (!Number.isSafeInteger(limit) || limit < 0)) throw new UsageError(".opts({ limit }): a whole number of rows", "SCRIPT_BAD_STATEMENT");
         const cached = cache.get(key);
         // A journaled result passes through the restricted columns again, in case the earlier run had none.
-        const hit = cached && kind === "sql" ? restrictResult(restricted.get(sourceName), r!.text, cached as unknown as ExecuteResult & JournalEntry) : cached;
+        const hit = cached && kind === "sql" ? restrictResult(restricted.get(sourceName), r!.text, cached as unknown as ExecuteResult & JournalEntry, true) : cached;
         if (hit) {
           Object.assign(ev, { rows: (hit.rows as unknown[]).length, truncated: hit.truncated, elapsed_ms: 0, cached: true, ran_at: hit.ran_at });
           folder?.append({ ...hit, ref });

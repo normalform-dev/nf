@@ -19,7 +19,7 @@ const card: DialectCard = {
   parameters: { style: "numbered" }, identifiers: { quote: '"', unquotedFold: "lower" }, limit: "limit", catalog: "none",
   features: { describe: true, describeExpressionTypes: true, exactDecimal: true, rowEstimate: true, returning: true, readOnly: "transaction", concurrentStatements: false, columnOrigin: true },
   guard: { sideEffectRoutines: [], sessionStatements: [] },
-  exposing: { routines: ["query_to_xml", "row_to_json"], relations: ["pg_stats"] },
+  exposing: { routines: ["query_to_xml", "row_to_json"], relations: ["pg_stats"], statements: ["EXECUTE", "DO"] },
   notes: [],
 };
 const key = Buffer.alloc(32, 7);
@@ -41,10 +41,12 @@ describe("the token", () => {
     expect(tokenOf(key, "a@example.com")).not.toBe(tokenOf(Buffer.alloc(32, 8), "a@example.com"));
   });
 
-  it("keeps NULL, and does not tokenize a token again", () => {
+  it("keeps NULL, and does not tokenize a token again in a result read back from a journal", () => {
     expect(r.token(null)).toBeNull();
     const t = tokenOf(key, "x");
-    expect(r.token(t)).toBe(t);
+    expect(r.token(t, true)).toBe(t);
+    // A fresh value that only looks like a token is tokenized like any other.
+    expect(r.token(t)).toBe(tokenOf(key, t));
   });
 });
 
@@ -111,6 +113,13 @@ describe("an exposed statement", () => {
   it("calls a routine on the card's list, which can read a table named in a string", () => {
     expect(why("SELECT query_to_xml('select email from cust' || 'omers', true, false, '')")?.routines).toEqual(["query_to_xml"]);
     expect(why("SELECT row_to_json(o) FROM orders o")?.routines).toEqual(["row_to_json"]);
+  });
+
+  it("is EXECUTE of a prepared statement or a DO block, which run SQL their text does not show", () => {
+    expect(why("EXECUTE leak")?.statements).toEqual(["EXECUTE"]);
+    expect(why("explain analyze execute leak(1)")?.statements).toEqual(["EXECUTE"]);
+    expect(why("DO $$ BEGIN RAISE EXCEPTION 'x'; END $$")?.statements).toEqual(["DO"]);
+    expect(why("SELECT 'EXECUTE' AS x")).toBeNull();
   });
 
   it("is not a statement that names none of these", () => {

@@ -209,6 +209,11 @@ const EXPOSING_ROUTINES = [
   "row_to_json", "to_json", "to_jsonb", "hstore", "json_agg", "jsonb_agg", "json_object_agg", "jsonb_object_agg", "array_agg", "string_agg", "xmlagg",
 ];
 const EXPOSING_RELATIONS = ["pg_stats", "pg_stats_ext", "pg_stats_ext_exprs", "pg_statistic", "pg_statistic_ext_data"];
+/**
+ * A prepared statement outlives the transaction that is rolled back after each statement, so EXECUTE runs SQL
+ * that an earlier statement named, and a DO block runs code in a string, whose errors can quote any value.
+ */
+const EXPOSING_STATEMENTS = ["EXECUTE", "DO"];
 
 const splitName = (table: string) => {
   const parts = table.split(".");
@@ -463,7 +468,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     // it changes, so no SET statement needs refusing. DO is listed because its body is a string that the
     // guard does not read, so a listed routine could run inside it.
     guard: { sideEffectRoutines: SIDE_EFFECT_ROUTINES, sessionStatements: ["DO"] },
-    exposing: { routines: EXPOSING_ROUTINES, relations: EXPOSING_RELATIONS },
+    exposing: { routines: EXPOSING_ROUTINES, relations: EXPOSING_RELATIONS, statements: EXPOSING_STATEMENTS },
     notes: [
       "Unquoted names fold to lower case; a quoted name must match the stored case.",
       "A WITH clause can hold INSERT, UPDATE or DELETE. Only the read-only transaction refuses it.",

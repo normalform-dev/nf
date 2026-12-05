@@ -13,13 +13,13 @@ import { dirname } from "node:path";
 import type { Adapter, Column, DialectCard, ExecuteResult } from "../../spec/adapter.js";
 import { RestrictedError, UsageError } from "./errors.js";
 import { lexOptions, listedCall, sameName } from "./guard.js";
-import { lex } from "./lexer.js";
+import { leadingKeywords, lex } from "./lexer.js";
 
 /** A column as the catalog stores its names. */
 export interface ColumnRef { schema: string; table: string; column: string }
 
 /** What makes a statement exposed. Each list is empty when that reason does not apply. */
-export interface Exposure { tables: string[]; views: string[]; relations: string[]; routines: string[] }
+export interface Exposure { tables: string[]; views: string[]; relations: string[]; routines: string[]; statements: string[] }
 
 /** The shape of every token: tok_ and 26 characters of lower-case base32. */
 export const TOKEN = /^tok_[a-z2-7]{26}$/;
@@ -115,22 +115,33 @@ export class Restricted {
     const named = (list: string[]) => list.filter((n) => words.has(n.toLowerCase()));
     const relations = (this.card.exposing?.relations ?? []).filter((r) => tokens.some((t) => t.kind === "word" && sameName(this.card, t, r)));
     const routine = listedCall(this.card, tokens, this.card.exposing?.routines ?? []);
-    const e: Exposure = { tables: named(this.tables), views: named(this.views), relations, routines: routine ? [routine] : [] };
-    return e.tables.length || e.views.length || e.relations.length || e.routines.length ? e : null;
+    // A listed statement counts wherever its keywords stand together among a statement's leading keywords,
+    // so that EXPLAIN ANALYZE EXECUTE counts as EXECUTE does.
+    const leads = leadingKeywords(tokens);
+    const statements = (this.card.exposing?.statements ?? []).filter((entry) => {
+      const w = entry.trim().toUpperCase().split(/\s+/);
+      return leads.some((lead) => lead.some((_, i) => w.every((x, j) => lead[i + j] === x)));
+    });
+    const e: Exposure = { tables: named(this.tables), views: named(this.views), relations, routines: routine ? [routine] : [], statements };
+    return e.tables.length || e.views.length || e.relations.length || e.routines.length || e.statements.length ? e : null;
   }
 
-  /** The token of one value. NULL stays NULL, and a value that is already a token is kept, so that a journaled result is not tokenized twice. */
-  token(value: unknown): unknown {
+  /**
+   * The token of one value. NULL stays NULL. In a result read back from a journal, a value that is already a
+   * token is kept, so that a result an earlier run tokenized is not tokenized twice.
+   */
+  token(value: unknown, journaled = false): unknown {
     if (value === null || value === undefined) return null;
-    if (typeof value === "string" && TOKEN.test(value)) return value;
+    if (journaled && typeof value === "string" && TOKEN.test(value)) return value;
     return tokenOf(this.key, value);
   }
 
   /**
    * A result as it may leave the host. In an exposed statement, a column with no origin refuses the whole
    * result with RESTRICTED. A column whose origin is restricted holds tokens, and its type becomes text.
+   * `journaled` is true for a result read back from a journal, whose values may already be tokens.
    */
-  result<T extends Pick<ExecuteResult, "rows" | "columns">>(text: string, res: T): T {
+  result<T extends Pick<ExecuteResult, "rows" | "columns">>(text: string, res: T, journaled = false): T {
     const exposed = this.exposure(text);
     if (exposed) {
       const bare = res.columns.filter((c) => !c.origin).map((c) => c.name);
@@ -145,14 +156,14 @@ export class Restricted {
     return {
       ...res,
       columns: res.columns.map((c) => (hidden.includes(c.name) ? { name: c.name, type: "text", nativeType: c.nativeType, ...(c.origin ? { origin: c.origin } : {}) } : c)),
-      rows: res.rows.map((row) => this.tokenizeRow(row, hidden)),
+      rows: res.rows.map((row) => this.tokenizeRow(row, hidden, journaled)),
     };
   }
 
   /** A row with the named columns' values replaced by their tokens. */
-  tokenizeRow(row: Record<string, unknown>, names: string[]): Record<string, unknown> {
+  tokenizeRow(row: Record<string, unknown>, names: string[], journaled = false): Record<string, unknown> {
     const out = { ...row };
-    for (const n of names) if (n in out) out[n] = this.token(out[n]);
+    for (const n of names) if (n in out) out[n] = this.token(out[n], journaled);
     return out;
   }
 
@@ -183,6 +194,7 @@ function describeExposure(e: Exposure): string {
     ...e.views.map((v) => `names the view ${v}`),
     ...e.relations.map((r) => `names ${r}, which shows stored values`),
     ...e.routines.map((r) => `calls ${r}, which runs SQL text or reads a whole row`),
+    ...e.statements.map((s) => `is ${s}, which runs SQL that its text does not show`),
   ];
   return why.join(" and ");
 }
@@ -219,6 +231,6 @@ export async function restrictSource(source: string, adapter: Adapter, entries: 
  * journal, the evidence, the sandbox and the workspace. A source with no restricted columns passes its
  * result through unchanged. Throws RESTRICTED as Restricted.result does.
  */
-export function restrictResult<T extends Pick<ExecuteResult, "rows" | "columns">>(restricted: Restricted | undefined, text: string, res: T): T {
-  return restricted ? restricted.result(text, res) : res;
+export function restrictResult<T extends Pick<ExecuteResult, "rows" | "columns">>(restricted: Restricted | undefined, text: string, res: T, journaled = false): T {
+  return restricted ? restricted.result(text, res, journaled) : res;
 }

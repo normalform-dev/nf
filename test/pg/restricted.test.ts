@@ -4,7 +4,8 @@
 // The statements are written so that no raw value appears in their own text, which the journal records.
 //   NF_PGHOST, NF_PGPORT    default 127.0.0.1:54329
 //   NF_ADMIN_URL            the admin connection the seed uses
-import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
@@ -39,8 +40,11 @@ function filesUnder(dir: string): { path: string; text: string }[] {
     .map((path) => ({ path, text: readFileSync(path, "utf8") }));
 }
 
-/** The raw values of the restricted column found in a text. */
-const leaks = (text: string) => raw.filter((v) => text.includes(v));
+/** The raw values of the restricted column found in a text, in any letter case, so that lower(name) counts too. */
+const leaks = (text: string) => {
+  const lower = text.toLowerCase();
+  return raw.filter((v) => lower.includes(v.toLowerCase()));
+};
 
 /** Run a script with customers.name restricted, check that no raw value leaves, and return the outcome. */
 async function attempt(text: string, extra: Partial<RunOptions> = {}) {
@@ -145,6 +149,27 @@ describe("the attempts of the gate, each of which returns tokens or is refused",
     refused(await attempt(q, { mode: "propose" }));
   });
 
+  it("EXECUTE of a prepared statement, which outlives the rollback, is checked as the statement it runs", async () => {
+    const out = await attempt(
+      "export default async () => { await sql`PREPARE plain AS SELECT name FROM customers ORDER BY id LIMIT 3`; await sql`PREPARE hidden AS SELECT lower(name) AS n FROM customers`; " +
+        "const rows = [...await sql`EXECUTE plain`]; await sql`EXECUTE hidden`; return rows; }",
+      { concurrency: 1 },
+    );
+    refused(out);
+    expect(out.envelope.error?.ref).toBe("q4");
+    expect(out.envelope.evidence[2]!.rows).toBe(3);
+  });
+
+  it("a DO block in propose mode has its error message withheld", async () => {
+    const out = await attempt("export default async () => sql`DO $$ BEGIN RAISE EXCEPTION '%', (SELECT min(name) FROM customers); END $$`", { mode: "propose" });
+    expect(out.exit).toBe(EXIT.query);
+    expect(out.envelope.error).toMatchObject({ code: "OTHER", sqlstate: "P0001", message: expect.stringContaining("withheld") });
+  });
+
+  it("a routine on the card's list is refused even on a table with no restricted column", async () => {
+    refused(await attempt("export default async () => [...await sql`SELECT string_agg(sku, ',') AS s FROM order_lines WHERE id <= 3`]"));
+  });
+
   it("an engine error on an exposed statement keeps its code and SQLSTATE and withholds the message", async () => {
     const out = await attempt("export default async () => [...await sql`SELECT id FROM customers WHERE name::int = 1`]");
     expect(out.exit).toBe(EXIT.query);
@@ -189,5 +214,24 @@ describe("tokens", () => {
 
   it("come from a key file that nf created with mode 600", () => {
     expect(statSync(tokenKeyFile).mode & 0o777).toBe(0o600);
+  });
+});
+
+describe("nf run", () => {
+  it("reads restricted: from nf.yaml and keeps the key in .nf/token.key beside it", () => {
+    const dir = join(tmp, "cli");
+    mkdirSync(dir, { recursive: true });
+    const yaml = readFileSync(join(root, "examples", "nf.yaml"), "utf8").replace("runsDir: ../.nf/runs", "runsDir: runs").replace("    writer:", "    restricted: [public.customers.name]\n    writer:");
+    expect(yaml).toContain("restricted: [public.customers.name]");
+    writeFileSync(join(dir, "nf.yaml"), yaml);
+    writeFileSync(join(dir, "names.ts"), META + "export default async () => [...await sql`SELECT name FROM customers ORDER BY id`.opts({ limit: 3 })]\n");
+    const cli = join(root, "dist", "src", "cli", "main.js");
+    const stdout = execFileSync(process.execPath, [cli, "run", "names.ts", "--config", join(dir, "nf.yaml"), "--quiet"], { cwd: dir, encoding: "utf8" });
+    expect(leaks(stdout)).toEqual([]);
+    const envelope = JSON.parse(stdout) as { ok: boolean; result: { name: string }[] };
+    expect(envelope.ok).toBe(true);
+    for (const row of envelope.result) expect(row.name).toMatch(TOKEN);
+    expect(statSync(join(dir, ".nf", "token.key")).mode & 0o777).toBe(0o600);
+    for (const f of filesUnder(join(dir, "runs"))) expect(leaks(f.text), f.path).toEqual([]);
   });
 });

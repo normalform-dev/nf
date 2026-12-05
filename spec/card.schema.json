@@ -76,7 +76,7 @@
     "exposing": {
       "type": "object",
       "description": "Contract 1.1, optional. What else makes a statement exposed on a source with restricted columns, besides naming a table that holds one or any view. The runtime checks it in every mode, and matches names as it matches guard.sideEffectRoutines.",
-      "required": ["routines", "relations"],
+      "required": ["routines", "relations", "statements"],
       "additionalProperties": false,
       "properties": {
         "routines": {
@@ -87,6 +87,11 @@
         "relations": {
           "type": "array",
           "description": "Relations of the engine's own catalog that show stored values, such as statistics views, in lower case.",
+          "items": { "type": "string", "minLength": 1 }
+        },
+        "statements": {
+          "type": "array",
+          "description": "Statements that run SQL their own text does not show, such as EXECUTE of a prepared statement or a block of procedural code, given as their leading keywords in upper case. A statement counts when these keywords appear together among its leading keywords.",
           "items": { "type": "string", "minLength": 1 }
         }
       }
