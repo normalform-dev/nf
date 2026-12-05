@@ -1,5 +1,0 @@
-# Commits that git blame skips, with git config blame.ignoreRevsFile .git-blame-ignore-revs
-# (GitHub's blame view reads this file by itself). List only commits that change formatting.
-
-# Format src/, scripts/, packages/adapter-kit/src and test/ with Biome (formatting only)
-c496418a983f8aca3a7b76d5691bb8c5690e3cfb
