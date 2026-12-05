@@ -318,7 +318,8 @@ export function toWire(
           : String(v);
     case "boolean":
       if (typeof v === "boolean") return v;
-      if (typeof v === "number" || typeof v === "bigint") return v != 0;
+      if (typeof v === "number") return v !== 0;
+      if (typeof v === "bigint") return v !== 0n;
       if (typeof v === "string" && /^(t|true|1|y|yes)$/i.test(v)) return true;
       if (typeof v === "string" && /^(f|false|0|n|no)$/i.test(v)) return false;
       return plainWire(v);

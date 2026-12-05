@@ -255,6 +255,28 @@ describe("defineAdapter", () => {
     expect(JSON.stringify(r)).toBeTruthy();
   });
 
+  it("converts a number or a bigint in a boolean column to false only when it is zero", async () => {
+    const values = [0, -0, 0n, 1, 2, -1, Number.NaN, 1n, 2n ** 70n];
+    const a = define({
+      execute: () => ({
+        columns: [{ name: "flag", type: "boolean" }],
+        rows: values.map((v) => [v]),
+      }),
+    });
+    const r = await a.execute("q", [], OPTS);
+    expect(r.rows.map((row) => row.flag)).toEqual([
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+    ]);
+  });
+
   it("infers a column's type from its first value when the driver gives none", async () => {
     const a = define({
       execute: () => ({
