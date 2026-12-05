@@ -196,7 +196,7 @@ Run it for 2025:
 npx nf run examples/scripts/revenue.ts --config examples/nf.yaml --args '{"year":2025}'
 ```
 
-On stderr, `nf` prints the phase the script enters and one line per statement:
+On stderr, `nf` prints the phase the script enters and one line per statement, in the order the statements finish:
 
 ```text
 ▸ Aggregate
@@ -204,7 +204,7 @@ On stderr, `nf` prints the phase the script enters and one line per statement:
   q1 · shop · revenue by region and month · 60 rows · 62 ms
 ```
 
-On stdout it prints the envelope, which starts like this. The run id, the hash, the path and the timings differ on every run:
+On stdout it prints the envelope, which starts like this. The run id, the path and the timings differ on every run:
 
 ```json
 {

@@ -24,7 +24,7 @@ A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise
 
 ### `source shop: sign-on failed: ...`
 
-`nf` could not connect as the source's reading identity or its writer. The end of the message gives the cause:
+`nf` could not connect as the source's reader or writer. The message's end gives the cause:
 
 | Message ends with | Fix |
 |---|---|
@@ -32,7 +32,7 @@ A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise
 | `password authentication failed for user "nf_reader"` | Set the password variable |
 | `database "nosuchdb" does not exist` | Fix `database` |
 
-`nf sources --check` checks every source. With a wrong password, it exits 5 and prints:
+With a wrong password, `nf sources --check` exits 5 and prints:
 
 ```json
       "check": {
