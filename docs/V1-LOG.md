@@ -462,3 +462,37 @@ The repository's own examples stay where they are, and the repository has no `nf
 - *A view or function that the PostgreSQL adapter refuses in every mode gets its own advice.* The effects check on main refuses, with `READ_ONLY`, a statement that names a view or calls a function whose effect can outlive the transaction, in propose mode too. The default advice for `READ_ONLY` sent the agent to `--mode propose`, which a run in propose mode had already done, and the refused statement is often a plain `SELECT`. Its `next` now says to stop and tell the person, because nf refuses the object in every mode, and never to reach it through another statement, view or function. Advising the agent to read the underlying tables instead was rejected, because the design forbids any `next` that coaches a way around a refusal.
 - *A replay gives the same advice as the run it replays.* The journal keeps only an error's code and message, so the advice a raise site gave was lost on replay: a refused `notes.propose` without a notes folder, a workspace refusal and the effects refusal all fell back to their code's default. `run.ts` now reads these causes from the code and message with one function, `causeNext`, on both the live path and the two replay paths. A replay of an effects refusal on a statement exposed to a restricted column falls back to the default advice, because the journal holds the withheld message, not the adapter's.
 - *The CLI's failure document still has no `next` and `see` on this branch.* The `NO_CONFIG` advice that describes discovery and gives a minimal `nf.yaml` reaches no output yet: `findConfig` fails inside `loadConfig` before an envelope exists, and `src/cli/main.ts` prints only the code and message, so the unit test that checks the advice on the thrown error does not show that a person sees it. The options-and-guide part (phase4b/cli-guide, PR #49) adds `hintOf(code, e.next)` to the failure document and to the MCP server's refusals and removes the "does not yet carry" clause from docs/reference.md, so this part leaves both alone rather than make the same change twice.
+### Config discovery follow-up (PR #54): three decisions
+
+The config session's pull request (#50) left three questions for Adam. Under Adam's instruction to build v1 without stopping for his questions, I decided them, and the config session built them in #54.
+
+- *A `.git` folder in the home folder does not count as a repository root.* A command in a folder under the home folder that is in no repository of its own reads `nf.yaml` only in that folder, as it would outside the home folder. A dotfiles repository is not a project, and finding `~/projects/nf.yaml` from an unrelated subfolder would point a run at another project's database. This replaces the entry above that gave a home folder that is a repository no special rule. The alternative was to keep the walk up to the home folder, which the design allowed but did not choose on purpose.
+- *`nf mcp` reads `nf.yaml` only in the folder it starts in.* With no `--config` or `NF_CONFIG`, it does not walk up. The design already says that the folder an MCP client starts a server in is not reliable, and a server should not change its sources with that folder's parents. docs/mcp.md tells people to pass `--config` when they register the server.
+- *A runs folder inside `.nf` gets `.nf/.gitignore`.* Run folders journal rows, which can hold sensitive data, so they get the same protection as the token key, the conformance reports and the types.
+
+### A merge loop that scales with several sessions (PRs #51, #52 and #53)
+
+**What happened.** Several sessions now merge into `main` at once: the evals session merged #40 to #48 while this session's four phase 4b pull requests and the config session's #50 were open, all branched from older commits. A pull request that was green on an old base could merge without a run on the current `main`, and PR #39 merged before its CI run had finished, because `gh pr checks --watch` returned early. Adam asked, through a side session, to "tighten the verifcation loop to scale with incoming Prs and changes".
+
+**What changed.** `scripts/land.sh <number>` is now the only way a pull request reaches `main`, and CLAUDE.md says so. It works as a small merge queue:
+
+1. It takes a lock that every session shares, the branch `land-lock` on origin, created atomically with `--force-with-lease`.
+2. It merges the current `main` into the pull request's branch and pushes the branch.
+3. It waits for CI on that exact head commit. If `main` moved while CI ran, it merges and waits again.
+4. It merges only that head (`gh pr merge --match-head-commit`), then waits for `main`'s own CI on the merge commit before it releases the lock.
+
+`.gitattributes` merges `docs/V1-LOG.md` with the union driver, so entries that two branches append never conflict.
+
+**Decisions:**
+
+- *A lock and a script, not GitHub's merge queue or branch protection.* Both need a paid plan for a private repository in a free organization, which is why auto-merge was unavailable earlier too.
+- *Merge `main` into the branch, not rebase.* The first version rebased, and landing #50 stopped on a conflict in this log, because the rebase replayed every commit of a branch that already held a merge of `main`. A merge meets each conflict once, and the landing squashes, so `main`'s history stays linear (#53).
+- *The lock renews itself and stops if another session takes it over.* An independent review of the first version found that a long wait made a fresh lock look stale and that a takeover leaked the lock; #52 fixes both, refuses a pull request that targets another branch, and catches an empty merge commit.
+- *Review scales with risk.* A change to the runtime, an adapter, the guard, restricted columns, `spec/` or the MCP server gets an independent adversarial review before it lands. A docs or log change needs only green CI. When a merge of `main` resolved a conflict in code, the resolution is reviewed, not the whole pull request again.
+- *Each session keeps to its own paths.* This session told the others which paths each owns and the order in which the queued work lands: #50, #41, #47, #49, the short flags, then #43.
+
+**For you to see.** The podman machine's 93 GB disk filled up, which stopped the PostgreSQL tests in the shared compose container (port 54329). Other projects' images and volumes hold most of the space; `podman system df` reports about 21 GB of images and 27 GB of volumes as reclaimable. My rules say I don't prune or touch other projects' containers, images or volumes, so that clean-up is yours. I dropped 34 test databases left over from this session's finished waves, which freed about 540 MB, and the build agents fall back to a throwaway embedded PostgreSQL when the container is full. CI on GitHub is not affected.
+
+### Not reporting the effects check's objects as warnings
+
+The evals session suggested that `run.ts` add a warning naming each function or view that the PostgreSQL adapter's effects check refuses. I left it out. The `READ_ONLY` refusal's message already names the object and says why, the card's notes list every marked object (which `nf guide` shows), and phase 4b gives `READ_ONLY` a next sentence. The runtime could only find the object by parsing the refusal's message text, which would break silently when the wording changes. The alternative, a new optional field in the envelope's `sources[]`, needs a contract change for a case the refusal already explains.
