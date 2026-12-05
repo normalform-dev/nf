@@ -99,6 +99,7 @@ export const CODES = {
   TOO_MANY_SOURCES: EXIT.usage,
   BAD_RUN_ID: EXIT.usage,
   NO_SUCH_RUN: EXIT.usage,
+  ADAPTER_CONTRACT: EXIT.usage,
   // Sign-on.
   IDENTITY_UNSAFE: EXIT.signOn,
   IDENTITY_MAY_WRITE: EXIT.signOn,
@@ -115,6 +116,16 @@ export class StopError extends Error {
     super(message);
     this.name = "StopError";
     this.code = code;
+  }
+}
+
+/**
+ * The guard of observe mode refused a statement before it reached the adapter. It is journaled like a
+ * database error, so that a replay ends with the same refusal.
+ */
+export class GuardError extends StopError {
+  constructor(message: string) {
+    super("READ_ONLY", message);
   }
 }
 

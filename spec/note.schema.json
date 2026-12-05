@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/normalform-dev/normalform/spec/note.schema.json",
+  "title": "Normal Form field note",
+  "description": "A field note: something a run learned about one table or column of a source, such as what a status code means, with the evidence behind it. A run proposes a note, and a person accepts or rejects it. A note goes stale when the subject's columns change, because what it says may no longer hold.",
+  "type": "object",
+  "required": ["id", "source", "subject", "text", "evidence", "status", "run", "accepted_by", "accepted_at", "columns_digest"],
+  "additionalProperties": false,
+  "properties": {
+    "id": { "type": "string", "minLength": 1, "description": "The note's identifier, unique among the notes of a project." },
+    "source": { "type": "string", "minLength": 1, "description": "The name of the source the note is about, as nf.yaml names it." },
+    "subject": {
+      "type": "object",
+      "description": "The table or column the note is about, named as the catalog stores it. A note about a whole table has no column.",
+      "required": ["schema", "table"],
+      "additionalProperties": false,
+      "properties": {
+        "schema": { "type": "string", "minLength": 1, "description": "The table's schema." },
+        "table": { "type": "string", "minLength": 1, "description": "The table's name." },
+        "column": { "type": "string", "minLength": 1, "description": "The column's name, when the note is about one column." }
+      }
+    },
+    "text": { "type": "string", "minLength": 1, "description": "What the note says, in plain words for the next agent." },
+    "evidence": {
+      "type": "array",
+      "description": "The evidence refs, such as \"q3\", of the calls in the proposing run whose results support the note. Each ref names an entry of that run's envelope evidence.",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "pattern": "^q[0-9]+$" }
+    },
+    "status": {
+      "enum": ["proposed", "accepted", "rejected", "stale"],
+      "description": "proposed: a run wrote it and nobody has reviewed it. accepted: a person accepted it. rejected: a person rejected it. stale: the subject's columns no longer match columns_digest."
+    },
+    "run": { "type": "string", "minLength": 1, "description": "The id of the run that proposed the note, whose envelope holds the evidence refs." },
+    "accepted_by": { "type": ["string", "null"], "description": "Who accepted the note, or null when nobody has." },
+    "accepted_at": { "type": ["string", "null"], "description": "When the note was accepted, as an ISO 8601 time, or null when nobody has accepted it." },
+    "columns_digest": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$",
+      "description": "The hex SHA-256 of the JSON text of the subject's rows from catalog.columns when the note was proposed: every column of the table for a table note, and only that column's row for a column note, in position order, with each row's keys in the order CatalogColumn in adapter.d.ts lists them. When the digest of the current rows differs, the note is stale."
+    }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "status": { "const": "accepted" } } },
+      "then": { "properties": { "accepted_by": { "type": "string" }, "accepted_at": { "type": "string" } } }
+    },
+    {
+      "if": { "properties": { "status": { "enum": ["proposed", "rejected"] } } },
+      "then": { "properties": { "accepted_by": { "type": "null" }, "accepted_at": { "type": "null" } } }
+    }
+  ]
+}
