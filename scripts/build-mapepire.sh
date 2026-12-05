@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the Mapepire server from github.com/normalform-dev/mapepire-jdbc and copies the JDBC drivers that
+# Builds the Mapepire server from github.com/normalform-dev/nf-jdbc-bridge (a fork of the Mapepire server) and copies the JDBC drivers that
 # the tests use (pgjdbc and jt400) beside it. Nothing it writes is committed: the default output folder,
 # .nf/mapepire, is ignored by git.
 #
@@ -17,7 +17,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${NF_MAPEPIRE_DIR:-$root/.nf/mapepire}
 ref=${MAPEPIRE_REF:-main}
-repo=${MAPEPIRE_REPO:-https://github.com/normalform-dev/mapepire-jdbc.git}
+repo=${MAPEPIRE_REPO:-https://github.com/normalform-dev/nf-jdbc-bridge.git}
 pgjdbc=${PGJDBC_VERSION:-42.7.4}
 jt400=${JT400_VERSION:-21.0.7}
 
@@ -62,5 +62,5 @@ for artifact in "org.postgresql:postgresql:$pgjdbc" "net.sf.jt400:jt400:$jt400";
   (cd "$src" && "$mvn" -B -q -C dependency:copy -Dartifact="$artifact" -DoutputDirectory="$out" -Dmdep.stripVersion=true)
 done
 
-echo "built $(git -C "$src" rev-parse --short HEAD) of mapepire-jdbc into $out:"
+echo "built $(git -C "$src" rev-parse --short HEAD) of nf-jdbc-bridge into $out:"
 ls -1 "$out"/*.jar
