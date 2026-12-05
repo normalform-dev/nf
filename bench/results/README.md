@@ -1,6 +1,6 @@
 # Benchmark results
 
-Each results file here is committed whatever it shows. [../README.md](../README.md) explains the arms and the measures.
+Each results file here is committed whatever it shows. [../README.md](../README.md) explains the arms and the measures. Reruns by people outside the project go in `reruns/<github-user>-<date>/`, each with a README that describes its machine and settings, as [../RERUN.md](../RERUN.md) explains, and `node bench/compare.mjs` compares one with the original.
 
 ## Baseline, 5 December 2026
 

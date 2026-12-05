@@ -3,10 +3,12 @@
 //   node bench/run.mjs [--phase warmup|measure|full] [--estimate [N]] [--limit N] [--dataset bird|beaver|all]
 //                      [--arms A,B,nf,C] [--questions id,id] [--model m] [--effort e] [--max-turns N]
 //                      [--concurrency N] [--seed N] [--name name] [--transcripts] [--resume] [--max-spend USD]
+//                      [--no-reuse]
 //
 // It needs ANTHROPIC_API_KEY, the datasets that bench/fetch.mjs loads, and the build in dist/ for arms nf and C.
 // Without --phase it runs the phase 1 baseline's arms (A, B and nf) on every usable question. The full benchmark
-// of phase 3 runs --phase warmup, then --phase measure; --phase full is for --estimate, and projects both.
+// of phase 3 runs --phase warmup, then --phase measure; --phase full is for --estimate, and projects both. The
+// measure phase takes arms A, B and nf's records from the committed baseline where it can, unless --no-reuse.
 // Results go to bench/results/<name>.json and a summary table to stdout. bench/README.md describes the measures.
 // Each finished question and arm is also appended to bench/data/runs/<name>.jsonl, so that --resume can
 // carry on after a crash without asking again what is already answered.
@@ -22,6 +24,7 @@ import { readerPool, runOne } from "./lib/db.mjs";
 import { applyPolicy, freshCounts, killCriterion, killSentence, reusePlan, RETRY_STOPS, rng, splitWarmup, unansweredWarmup } from "./lib/full.mjs";
 import { cost, PRICES } from "./lib/prices.mjs";
 import { score } from "./lib/score.mjs";
+import { harnessVersion } from "./lib/version.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(HERE, "..");
@@ -56,13 +59,14 @@ const { values: opt } = parseArgs({
     transcripts: { type: "boolean", default: false },
     resume: { type: "boolean", default: false },
     "max-spend": { type: "string" },
+    "no-reuse": { type: "boolean", default: false },
     help: { type: "boolean", default: false },
   },
   allowPositionals: false,
 });
 
 if (opt.help) {
-  process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 12).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
+  process.stdout.write(readFileSync(fileURLToPath(import.meta.url), "utf8").split("\n").slice(2, 14).map((l) => l.replace(/^\/\/ ?/, "")).join("\n") + "\n");
   process.exit(0);
 }
 
@@ -156,7 +160,7 @@ const notesDirOf = (db) => join(NOTES_ROOT, db);
 let estimateNotes = null; // an estimate's own notes folder, so that its notes never reach the real run
 
 if (phase && estimate !== undefined && (opt.questions || limit !== undefined)) throw new Error("--estimate with --phase samples the phase's own questions: leave out --questions and --limit");
-if (phase === "measure" || phase === "full") {
+if ((phase === "measure" || phase === "full") && !opt["no-reuse"]) {
   reused = reusePlan({
     baseline: JSON.parse(readFileSync(BASELINE_FILE, "utf8")),
     check: JSON.parse(readFileSync(CHECK_FILE, "utf8")),
@@ -238,6 +242,9 @@ if (tasks.some((t) => t.a === "C")) {
 const client = new Anthropic({ maxRetries: 6 });
 const readers = Object.fromEntries(datasets.map((d) => [d, readerPool(pools[d].list[0]?.database ?? d, { timeoutMs: 30_000, max: 8 })]));
 const scorers = Object.fromEntries(datasets.map((d) => [d, readerPool(pools[d].list[0]?.database ?? d, { timeoutMs: 120_000, max: 2 })]));
+// The code and the server this run uses, for the results file, taken before the first question.
+const harness = harnessVersion(ROOT);
+const serverVersion = await runOne(readers[datasets[0]], "SHOW server_version", 1).then((r) => r.rows[0]?.[0] ?? null, () => null);
 const goldCache = new Map();
 const gold = (q) => {
   if (!goldCache.has(q.id)) goldCache.set(q.id, runOne(scorers[q.dataset], q.gold, 100_000).then((r) => r.rows));
@@ -257,6 +264,10 @@ if (opt.resume && existsSync(progressFile)) {
   for (const k of Object.keys(settings))
     if (head?.settings?.[k] !== settings[k]) throw new Error(`--resume: ${progressFile} was run with ${k} ${head?.settings?.[k]}, not ${settings[k]}`);
   if (phase && head?.seed !== seed) throw new Error(`--resume: ${progressFile} was run with --seed ${head?.seed}, not ${seed}`);
+  // A measure phase resumed with the other --no-reuse setting would drop its fresh records of arms A, B and nf for the
+  // baseline's, or ask afresh what it reused. A file without the field predates it and was run with reuse.
+  if ((phase === "measure" || phase === "full") && Boolean(head?.no_reuse) !== opt["no-reuse"])
+    throw new Error(`--resume: ${progressFile} was run ${head?.no_reuse ? "with" : "without"} --no-reuse, so resume it ${head?.no_reuse ? "with" : "without"} it too`);
   const wanted = new Set(tasks.map((t) => `${t.q.id}|${t.a}`));
   const kept = new Map();
   for (const r of lines) {
@@ -267,7 +278,7 @@ if (opt.resume && existsSync(progressFile)) {
   say(`resuming ${progressFile}: ${records.length} runs done, $${spent.toFixed(2)} spent so far`);
 } else {
   mkdirSync(runsDir, { recursive: true });
-  writeFileSync(progressFile, JSON.stringify({ settings, name, ...(phase ? { phase, seed } : {}), started: new Date().toISOString() }) + "\n");
+  writeFileSync(progressFile, JSON.stringify({ settings, name, ...(phase ? { phase, seed, no_reuse: opt["no-reuse"] } : {}), started: new Date().toISOString() }) + "\n");
 }
 const done = new Set(records.map((r) => `${r.id}|${r.arm}`));
 
@@ -523,10 +534,15 @@ const doc = {
   name,
   date: new Date().toISOString(),
   mode: estimate !== undefined ? "estimate" : "run",
-  ...(phase ? { phase, seed } : {}),
+  ...(phase ? { phase, no_reuse: opt["no-reuse"] } : {}),
+  seed,
   model: opt.model,
   effort: opt.effort,
   max_turns: maxTurns,
+  // What a rerun has to match besides the settings above: the code, Node and the PostgreSQL server of this run.
+  harness,
+  node: process.version,
+  postgres: serverVersion,
   prices_per_mtok: PRICES[opt.model],
   datasets: Object.fromEntries(datasets.map((d) => [d, { questions: pools[d].all, usable: pools[d].usable }])),
   ...(split ? { split: split.counts, warmup_ids: split.warmup.map((q) => q.id) } : {}),
