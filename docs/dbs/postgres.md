@@ -1,27 +1,24 @@
 # PostgreSQL
 
-This page connects `nf` to a PostgreSQL database of your own and runs a first query against it. You create a role that can only read, add the database to `nf.yaml` as a source, and check that `nf` accepts the role. To try `nf` on a sample database first, follow the [quickstart](../quickstart.md), which starts one in a container.
-
-`nf` reaches PostgreSQL with its own adapter, through node-postgres, so it needs nothing besides Node.js.
+`nf` connects to PostgreSQL with its own adapter, built on node-postgres, so it needs nothing besides Node.js. To try `nf` on a sample database first, follow the [quickstart](../quickstart.md).
 
 | | |
 |---|---|
 | Source type | `type: postgres` |
-| Driver | node-postgres, built into `nf` |
-| Level | 3 with a writer identity, which reads, describes, explains and proposes changes. 2 without one, which reads, describes and explains |
-| Status | Supported |
+| Level | 3 with a writer identity, which can propose changes. 2 without one |
+| Status | Native |
 
 ## What you need
 
 - `nf` built as the [quickstart](../quickstart.md#build-nf) describes.
-- A PostgreSQL database that this machine can reach, which `psql -h <host> -d <database>` shows.
-- A role that can create roles and grant privileges on that database, or an administrator who runs the SQL below for you.
+- A PostgreSQL database that this machine can reach.
+- A role that can create roles and grant privileges, or an administrator who runs the SQL below.
 
 ## Set up the identity
 
-`nf` reads as a role that holds only `SELECT`, and proposes changes as a second role. Never use the role that owns the tables, or a superuser.
+`nf` reads as a role that holds only `SELECT`, and proposes changes as a second role. Never use the table owner or a superuser.
 
-Create the two roles, replacing `sales` with your database and the passwords with your own:
+Create both roles, replacing `sales` and the passwords:
 
 ```sql
 CREATE ROLE nf_reader LOGIN PASSWORD '<reader password>' NOSUPERUSER NOCREATEDB NOCREATEROLE;
@@ -34,11 +31,13 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO nf_reader;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO nf_writer;
 ```
 
-Grant the reader only the tables that agents may read, and leave out `nf_writer` if agents should never change data. [examples/db/roles.sql](../../examples/db/roles.sql) is the version the sample database uses, with default privileges for tables created later.
+- Grant the reader only the tables that agents may read.
+- Leave out `nf_writer` if agents should never change data.
+- [examples/db/roles.sql](../../examples/db/roles.sql) also sets default privileges for tables created later.
 
 ## Add the source
 
-Save an `nf.yaml` at the top of your project, replacing `db.example.com` and `sales` with your own:
+Save `nf.yaml` at the top of your project, replacing `db.example.com` and `sales`:
 
 ```yaml
 sources:
@@ -55,17 +54,17 @@ sources:
       password: ${NF_WRITER_PASSWORD}
 ```
 
-Each `${NAME}` takes its value from an environment variable, so put the passwords there before you run `nf`, or in a `.env` file in the project, which `nf` reads for the variables the shell does not set. `nf` looks for `nf.yaml` in the current folder and each parent up to the top of the git repository, so commands run inside the project need no `--config`. The [reference](../reference.md#fields) lists the other fields, such as `url`, `poolSize` and `statementTimeoutMs`.
+- `${NAME}` reads an environment variable. `nf` also reads a `.env` file in the project.
+- `nf` finds `nf.yaml` in the current folder or a parent, up to the top of the git repository.
+- The [reference](../reference.md#fields) lists the other fields, such as `url`, `poolSize` and `statementTimeoutMs`.
 
 ## Check the connection
-
-Ask `nf` to sign on and judge the reading role:
 
 ```bash
 nf sources --check
 ```
 
-The source's entry shows the role and the level:
+The source shows `"ok": true`, and `"safe": true` means the reader cannot write:
 
 ```json
 {
@@ -81,17 +80,9 @@ The source's entry shows the role and the level:
 }
 ```
 
-`"ok": true` means that `nf` signed on, and `"safe": true` with `"can_write": false` means that the role holds no write privilege, so a run accepts it.
-
 ## Run a first query
 
-List the tables that the reader can see:
-
-```bash
-nf catalog
-```
-
-Then run a script from standard input:
+`nf catalog` lists the tables the reader can see. Then run a script:
 
 ```bash
 nf run - <<'EOF'
@@ -102,30 +93,30 @@ export default async function () {
 EOF
 ```
 
-The envelope's `result` holds one row with `nf_reader`, your database's name and the server's version, and `evidence` holds the statement that ran.
+The envelope's `result` holds `nf_reader`, the database's name and the server's version.
 
 ## How nf keeps reads safe
 
-Every read runs as the reader, in a session that starts read-only, and alone in a read-only transaction that `nf` rolls back. In `observe` mode, `nf` also refuses a statement that calls a routine whose effect outlives the transaction, such as `dblink` or `pg_advisory_lock`. A change runs as the writer only in `propose` or `apply` mode, and commits only when a person approves its token. [Security](../security.md#what-protects-a-run) describes each layer.
+- Every read runs as the reader, in a read-only transaction that `nf` rolls back.
+- In `observe` mode, `nf` refuses routines whose effect outlives the transaction, such as `dblink` or `pg_advisory_lock`.
+- A change runs as the writer only in `propose` or `apply` mode, and commits only when a person approves it.
+- `nf` refuses a reader that is a superuser or a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files`.
 
-## Limits and differences
-
-PostgreSQL is the engine that the quickstart, the guides and the example scripts use, so every feature of `nf` works on it as those pages show. `nf` refuses to read as a superuser, or as a member of `pg_execute_server_program`, `pg_read_server_files` or `pg_write_server_files`, in every case.
+[Security](../security.md#what-protects-a-run) describes each layer.
 
 ## Troubleshooting
 
 | What you see | Fix |
 |---|---|
 | `connect ECONNREFUSED` | Start the database, or fix `host` and `port` |
-| `password authentication failed for user "nf_reader"` | Set the variable that `password` reads |
+| `password authentication failed for user "nf_reader"` | Set `NF_READER_PASSWORD` |
 | `database "sales" does not exist` | Fix `database` |
-| `IDENTITY_MAY_WRITE` | The reader holds `INSERT`, `UPDATE`, `DELETE` or `TRUNCATE` on a table, or `CREATE` on a schema or the database. Revoke it |
-| `IDENTITY_UNSAFE` | The reader is a superuser or a member of a server-file role. Use a role without them |
+| `IDENTITY_MAY_WRITE` | Revoke the reader's `INSERT`, `UPDATE`, `DELETE`, `TRUNCATE` or `CREATE` |
+| `IDENTITY_UNSAFE` | Use a role that is not a superuser or a member of a server-file role |
 
-[Troubleshooting](../troubleshooting.md) covers the errors that every source shares.
+[Troubleshooting](../troubleshooting.md) covers errors that every source shares.
 
 ## Next steps
 
 - [Answer a question](../guides/answer-a-question.md) writes and checks a script of your own.
-- [Change data](../guides/change-data.md) proposes a change as the writer, which a person approves.
-- [Security](../security.md) explains what a run cannot do, and what it does not protect against.
+- [Change data](../guides/change-data.md) proposes a change that a person approves.

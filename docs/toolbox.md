@@ -4,6 +4,8 @@ If your team already describes its databases and SQL tools in a `tools.yaml` for
 
 We'll do this in three steps: point `nf` at the file, call a tool from a script, and pass a token for the tools that need one.
 
+On this page `nf` reads the file itself and signs on with its own PostgreSQL adapter. To have MCP Toolbox open the source and run its tools instead, which also serves Toolbox's prebuilt tools such as `postgres-list-tables`, name the file in a `type: toolbox` source, as [MCP Toolbox sources](dbs/toolbox.md) describes.
+
 ## How a tools.yaml maps
 
 `nf` reads Toolbox's flat format, in which each resource is one YAML document with a `kind` and a `name`, separated by `---`:

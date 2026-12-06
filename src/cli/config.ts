@@ -15,10 +15,15 @@ import { loadToolbox, postgresConfig, type Toolbox } from "../toolbox/load.js";
 /**
  * One source. A postgres source uses the PostgreSQL adapter. A mapepire source uses the mapepire adapter over a
  * JDBC driver, with the engine profile that engine names. A module source loads a custom connector, and every
- * field besides type and module goes to the connector's connect(options).
+ * field besides type and module goes to the connector's connect(options). A toolbox source is a source of an MCP
+ * Toolbox file, which nf's Toolbox sidecar opens with Toolbox's own code (src/adapters/toolbox).
  */
 export interface SourceConfig extends PostgresConfig {
-  type: "postgres" | "mapepire" | "module";
+  type: "postgres" | "mapepire" | "module" | "toolbox";
+  /** For type: toolbox, the MCP Toolbox tools.yaml that defines the source, as a path relative to nf.yaml. */
+  file?: string;
+  /** For type: toolbox, the source's name in that file. It may be left out when the file has one source. */
+  source?: string;
   /** For type: mapepire, the engine profile: db2i or postgresql. */
   engine?: "db2i" | "postgresql";
   /** For type: mapepire with engine db2i, the library that unqualified names resolve to. */
@@ -485,6 +490,36 @@ export function loadConfig(
       } as SourceConfig;
       continue;
     }
+    if (v.type === "toolbox") {
+      knownFields(path, `sources.${name}.`, "a toolbox source", v, [
+        "type",
+        "file",
+        "source",
+        "restricted",
+        "notes",
+        "block",
+        "allowWritableReader",
+      ]);
+      if (typeof v.file !== "string" || !v.file.trim())
+        throw new UsageError(
+          `${path}: sources.${name}.file: name the MCP Toolbox file that defines the source, as a path relative to this file`,
+          "BAD_CONFIG",
+        );
+      if (
+        v.source !== undefined &&
+        (typeof v.source !== "string" || !v.source.trim())
+      )
+        throw new UsageError(
+          `${path}: sources.${name}.source: the source's name in ${v.file}`,
+          "BAD_CONFIG",
+        );
+      sources[name] = {
+        ...(v as object),
+        name,
+        type: "toolbox",
+      } as SourceConfig;
+      continue;
+    }
     if (v.type === "mapepire") {
       if (v.engine !== "db2i" && v.engine !== "postgresql")
         throw new UsageError(
@@ -520,7 +555,7 @@ export function loadConfig(
     }
     if (v.type !== "postgres")
       throw new UsageError(
-        `${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, or module for a custom connector`,
+        `${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, toolbox, or module for a custom connector`,
         "BAD_CONFIG",
       );
     knownSourceFields(path, name, v, "postgres");
@@ -603,6 +638,18 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
     )
       throw new UsageError(
         `sources.${name}.readOnlyAccount: use true or false`,
+        "BAD_CONFIG",
+      );
+    return out;
+  }
+  if (out.type === "toolbox") {
+    out.file = resolve(dirname(cfg.path), out.file!);
+    if (
+      out.allowWritableReader !== undefined &&
+      typeof out.allowWritableReader !== "boolean"
+    )
+      throw new UsageError(
+        `sources.${name}.allowWritableReader: use true or false`,
         "BAD_CONFIG",
       );
     return out;

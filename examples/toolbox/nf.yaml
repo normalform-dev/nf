@@ -1,0 +1,29 @@
+# The shop as a type: toolbox source: nf starts its Toolbox sidecar, which opens shop-pg from tools.yaml with
+# Toolbox's own code. Build the sidecar once with npm run build:toolbox.
+sources:
+  shop:
+    type: toolbox
+    file: tools.yaml
+    source: shop-pg
+    # The sidecar's card has no guard list, so this block list does its job: a DO block, and the routines that act
+    # outside the read-only transaction or run SQL text that nf cannot read. It is the native adapter's guard.
+    block:
+      statements: [DO]
+      routines:
+        [
+          dblink, dblink_exec, dblink_connect, dblink_connect_u,
+          query_to_xml, query_to_xmlschema, query_to_xml_and_xmlschema, ts_stat, ts_rewrite,
+          crosstab, crosstab2, crosstab3, crosstab4, connectby,
+          pg_terminate_backend, pg_cancel_backend, pg_reload_conf, pg_rotate_logfile, pg_log_backend_memory_contexts,
+          pg_advisory_lock, pg_advisory_lock_shared, pg_try_advisory_lock, pg_try_advisory_lock_shared,
+          lo_export, pg_switch_wal, pg_create_restore_point, pg_backup_start, pg_backup_stop, pg_promote,
+          pg_wal_replay_pause, pg_wal_replay_resume, pg_logical_emit_message,
+          pg_create_physical_replication_slot, pg_create_logical_replication_slot, pg_drop_replication_slot,
+          pg_copy_physical_replication_slot, pg_copy_logical_replication_slot, pg_replication_slot_advance,
+          pg_logical_slot_get_changes, pg_logical_slot_get_binary_changes, pg_replication_origin_advance,
+          pg_stat_reset, pg_stat_reset_shared, pg_stat_reset_single_table_counters,
+          pg_stat_reset_single_function_counters, pg_stat_reset_slru, pg_stat_reset_replication_slot,
+          pg_stat_reset_subscription_stats, brin_summarize_new_values, brin_summarize_range,
+          brin_desummarize_range, gin_clean_pending_list,
+        ]
+runsDir: ../../.nf/runs

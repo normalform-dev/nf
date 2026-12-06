@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Adapter } from "../../spec/adapter.js";
+import { attachedToolNames } from "../adapters/toolbox/index.js";
 import { runConformance } from "../conformance/index.js";
 import { serveStdio } from "../mcp/index.js";
 import {
@@ -164,9 +165,17 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
       ...(s.restricted ? { restricted: s.restricted } : {}),
       notesAccept: s.notes?.accept ?? "auto",
       ...(s.block ? { block: s.block } : {}),
+      ...attachedTools(cfg, name),
     };
   }
   return specs;
+}
+
+/** The tools a toolbox source's Toolbox file attaches to it, which a replay offers too, though it connects to nothing. */
+function attachedTools(cfg: Config, name: string): { tools?: string[] } {
+  if (cfg.sources[name]?.type !== "toolbox") return {};
+  const s = resolveSource(cfg, name);
+  return { tools: attachedToolNames(s.file!, s.source) };
 }
 
 /** --auth <service>=<token file>, repeated: the run's identity. The token is read from the file, never from the command line. */
@@ -612,6 +621,7 @@ async function main(argv: string[]): Promise<number> {
               {
                 connect: () =>
                   Promise.reject(new Error("a replay connects to nothing")),
+                ...attachedTools(cfg, n),
               },
             ]),
           )

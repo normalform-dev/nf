@@ -7,17 +7,38 @@ These pages explain how to use NormalForm, whose command is `nf`. If you are new
 - [Overview](../README.md) explains what NormalForm is, how a run works, and when it fits.
 - [Quickstart](quickstart.md) builds `nf`, starts the sample shop database and runs the first script.
 
-## Supported databases
+## Databases
 
-Each page below connects `nf` to one kind of database, follows the same steps from the identity to a first query, and lists that database's limits.
+PostgreSQL and Db2 for i have native adapters, built into `nf`. Every other way to connect is experimental and may still change, and the ways under "More experimental" are early prototypes.
 
-| Database | Source type | Driver | Level | Status | Guide |
-|---|---|---|---|---|---|
-| PostgreSQL | `postgres` | node-postgres, built in | 3 with a writer identity, 2 without | Supported | [PostgreSQL](dbs/postgres.md) |
-| Db2 for i | `mapepire`, `engine: db2i` | jt400, in a Mapepire server on your machine or on the IBM i | 2 | Supported | [Db2 for i](dbs/db2i.md) |
-| PostgreSQL through JDBC | `mapepire`, `engine: postgresql` | pgjdbc, in `nf`'s Mapepire server | 3 with a writer identity | For testing the JDBC path | [JDBC through Mapepire](dbs/jdbc.md) |
+The level says what `nf` can do on a source:
 
-Another database needs a [connector](connectors.md), a JavaScript module that you write.
+| Level | What `nf` can do |
+|---|---|
+| 1 | Read |
+| 2 | Also describe and explain statements, with the database refusing writes |
+| 3 | Also propose changes for a person to approve |
+
+### Native
+
+| Database | Source type | Level | Guide |
+|---|---|---|---|
+| PostgreSQL | `postgres` | 3 with a writer, 2 without | [PostgreSQL](dbs/postgres.md) |
+| Db2 for i | `mapepire`, `engine: db2i` | 2 | [Db2 for i](dbs/db2i.md) |
+
+### Experimental
+
+| Way to connect | Source type | Databases | Level | Guide |
+|---|---|---|---|---|
+| MCP Toolbox | `toolbox` | PostgreSQL and MySQL, from a Toolbox `tools.yaml` | 2 | [MCP Toolbox sources](dbs/toolbox.md) |
+
+### More experimental
+
+| Way to connect | Source type | Databases | Level | Guide |
+|---|---|---|---|---|
+| JDBC | `mapepire`, `engine: postgresql` | PostgreSQL, Db2 for i | 3 with a writer | [JDBC through Mapepire](dbs/jdbc.md) |
+
+Any other database needs a [connector](connectors.md), a JavaScript module that you write.
 
 ## Guides
 

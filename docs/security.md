@@ -107,6 +107,21 @@ The server takes the tokens of MCP Toolbox auth services from the variables `NF_
 
 The server writes nothing but protocol messages to stdout, and its progress lines and errors to stderr, which most clients keep in a log.
 
+## Toolbox sources
+
+A `type: toolbox` source reads through `nf`'s Toolbox sidecar, which opens the source with MCP Toolbox's own code. The sidecar keeps the reading identity's checks and runs each statement a script sends with `sql` alone and read-only: on PostgreSQL in a read-only transaction that it rolls back, and on MySQL on a connection whose session is read-only and which it closes after that one statement, so that nothing the statement leaves behind, such as a `GET_LOCK` lock or a session variable, outlasts it. Some protections of a `postgres` source do not apply:
+
+| Protection | On a Toolbox source |
+|---|---|
+| The guard of observe mode | The sidecar's card lists no routines. Set `block:` on the source to the list in [examples/toolbox/nf.yaml](../examples/toolbox/nf.yaml), which is the guard's list, or for MySQL in [examples/toolbox/mysql/nf.yaml](../examples/toolbox/mysql/nf.yaml) |
+| Functions and views that act outside the transaction | Not looked for at sign-on, so a function that calls `dblink_exec` or takes a session lock is refused only by the identity's privileges. Revoke `EXECUTE` from `PUBLIC` on such functions |
+| The writer | None: `propose` and `apply` are refused |
+| Attached tools | Run as Toolbox runs them, outside the read-only transaction and without `block:`. The envelope's `read_only` does not cover them. A tool that runs SQL text it is given, such as `postgres-execute-sql`, can do whatever the reading identity may do, so attach such tools only to a source whose identity holds `SELECT` alone |
+| Restricted columns | Kept for `sql` and `catalog` on PostgreSQL. A source with `restricted:` cannot have attached tools, because a tool's result does not say which columns it read. A MySQL source cannot have `restricted:` at all, because its results do not say which column each one reads |
+| The identity check on MySQL | Reads the account's own grants at every level, and counts `SUPER` and `FILE` as unsafe. It does not follow roles granted to the account, so a write privilege that comes from a role is not reported |
+
+The sidecar is a program that `nf` builds from the Toolbox source pinned in the repository and runs on your machine with `nf`'s environment, so the Toolbox file's `${NAME}` variables come from the same shell.
+
 ## Connectors
 
 A connector named in a `type: module` source runs inside the `nf` process, outside the sandbox, with the same access to files, network and environment variables as `nf` itself. Installing one is like installing a database driver, so install only connectors you trust, and pin their versions.
@@ -144,7 +159,7 @@ sources:
 
 `nf` then refuses a statement that begins with a listed statement or calls a listed routine, in every mode, before it is sent. A routine matches by its own name in any schema, so `qsys2.qcmdexc` also refuses `CALL QCMDEXC(...)`. The [reference](reference.md#the-guard-of-observe-mode) lists, by what they do, the system routines that act outside the statement, as candidates for the list. A block list reads only the statement the script sent, so it cannot see a routine that a called program, a trigger or a user function runs, nor which CL command `QCMDEXC` receives, so listing `qcmdexc` blocks every CL command and listing nothing blocks none. The profile's authority remains what limits the rest.
 
-A source that connects to a [Mapepire server on the IBM i](dbs/db2i.md#example-2-connect-to-the-mapepire-server-on-the-ibm-i) keeps every layer in the table. Its reading connection has the same jt400 properties, and `nf` rolls back after each statement with the CL command `ROLLBACK` through `QSYS2.QCMDEXC`, which ends the same unit of work as a JDBC rollback. A statement that passes its deadline is cancelled with `QSYS2.CANCEL_SQL`. When the cancel fails or the statement does not stop for it, the statement runs on until it finishes, even after `nf` closes the connection, so the run's time budget does not bound the work it leaves on the IBM i.
+A source that connects to a [Mapepire server on the IBM i](dbs/db2i.md#add-the-source) keeps every layer in the table. Its reading connection has the same jt400 properties, and `nf` rolls back after each statement with the CL command `ROLLBACK` through `QSYS2.QCMDEXC`, which ends the same unit of work as a JDBC rollback. A statement that passes its deadline is cancelled with `QSYS2.CANCEL_SQL`. When the cancel fails or the statement does not stop for it, the statement runs on until it finishes, even after `nf` closes the connection, so the run's time budget does not bound the work it leaves on the IBM i.
 
 `nf` reports every Db2 for i profile as one that may write, because a new object grants `*PUBLIC` the `*CHANGE` authority unless its library or a system value says otherwise, and `nf` does not read the authority of every object at sign-on. A Db2 for i source must therefore set `allowWritableReader: true`, and every envelope carries a warning that the reading identity may write.
 

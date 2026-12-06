@@ -13,6 +13,7 @@ import type {
 } from "../../spec/adapter.js";
 import { connectMapepire } from "../adapters/mapepire/index.js";
 import { connectPostgres } from "../adapters/postgres/index.js";
+import { connectToolbox } from "../adapters/toolbox/index.js";
 import {
   DbError,
   SignOnError,
@@ -75,6 +76,12 @@ export function connectSource(
   if (s.type === "module") return connectModule(s, dirname(configPath));
   if (s.type === "mapepire")
     return connectMapepire({ ...s, engine: s.engine! });
+  if (s.type === "toolbox")
+    return connectToolbox({
+      name: s.name,
+      file: s.file!,
+      ...(s.source ? { source: s.source } : {}),
+    });
   return connectPostgres(s);
 }
 

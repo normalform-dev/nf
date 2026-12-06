@@ -58,6 +58,10 @@ $ nf run examples/scripts/revenue.ts --config examples/nf.yaml --args '{"year":2
 
 Check the slow statement's plan with `.explain()`, then filter on an indexed column or aggregate in SQL. A statement stops with `TIMEOUT` after its source's `statementTimeoutMs` in `nf.yaml` (30 seconds by default), and a run with `TIME_EXCEEDED` after its `seconds` budget (120).
 
+### `the Toolbox sidecar is not built`
+
+A `type: toolbox` source needs the sidecar binary, which is not in the installed package. Build it once from a clone of `nf` with `npm run build:toolbox`, which needs Go 1.27.4 or newer, or set `NF_TOOLBOX_DIR` to the folder that holds `nf-toolbox-sidecar`. See [MCP Toolbox sources](dbs/toolbox.md#build-the-sidecar).
+
 ### `the default folder of field notes is now .nf/notes/ beside nf.yaml, but ... exists`
 
 `nf` keeps field notes, saved scripts and runs in the `.nf/` folder beside `nf.yaml` by default. Your project still has a `notes/` or `scripts/` folder beside `nf.yaml` from before, so `nf` keeps using it and says so on stderr, or in the envelope's `warnings` for `nf run`. Either move the folder into `.nf/` (for example `mv notes .nf/notes`), or keep it by adding `notes: notes` or `scriptsDir: scripts` to `nf.yaml`. Either way the warning stops. When the warning says that both folders exist, move the files of the old folder into the new one and delete the old one, because `nf` reads only the old one until then.
