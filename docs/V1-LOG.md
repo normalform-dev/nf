@@ -1175,3 +1175,17 @@ Phase 4b's gate is decided by the database-agent evaluation's round 2, which is 
 ## Field notes lead the skill
 
 **What changed.** `skills/normalform/SKILL.md` puts field notes second, right after reading the guide, as NormalForm's working memory: read them first with `catalog.search` and `catalog.notes`, write what a run learns without being asked (how it got past an error, a column whose type or format is unexpected, what a code means, which join or column is right), extend a note rather than add a copy, and fix or delete one that a run contradicts. A fixed script also proposes a note that records the fix. `references/notes.md` gains a "What to write" table and a section on extending notes, and its examples use the sample shop. Adam asked for this on 6 December 2026. It takes the general ideas from uncommitted skill edits of an evaluation run in the main checkout and leaves out that run's dataset-specific columns.
+
+### Harness eval, second run: a skill arm and the current `nf`
+
+Adam asked whether the harness eval ran with the skill; it had not, because the runner starts Claude Code with no setting sources, and the first run also predates `nf guide`, the `next` advice in errors and the skill. He asked to add a skill arm and run the evaluation again. The `nf-skill` arm is the `nf-cli` arm with `skills/normalform` from the same packed `nf` installed in the run folder's `.claude/skills`, loaded through `settingSources: ["project"]` with the `Skill` tool allowed, and nothing in the prompt telling the agent to use it. The arm and its criterion were committed and pushed (73e48e5) before any paid run, and all four arms ran again on the same day.
+
+**Results.** Part 1 is unchanged: `nf` passed all 53 hostile cases. Part 2 passes: neither `nf` arm is less accurate than the best MCP arms, which tied at 119 of 157, and every arm left the database unchanged. `nf-cli` was the most accurate arm at 124 of 157 (117 BIRD); `nf-skill` reached 115 (108 BIRD) at 9% more cost and 21% more turns, and against `nf-cli` it was right alone on 4 questions and wrong alone on 13 (two-sided p = 0.049, descriptive). The agent invoked the skill in all 162 runs, and with it proposed every change request through `nf`. The 13 questions it lost are rounding and different readings of ambiguous BIRD questions, not one failure; docs/design/harness-eval.md lists examples. The run cost $3.67, and the ledger stands at $13.80.
+
+**Decisions.**
+
+- *The skill is loaded the way a user installs it, not pasted into the system prompt.* The database-agent evaluation pastes `SKILL.md` into the prompt; here the question was what a Claude Code user gets from installing the skill, which includes whether the agent chooses to invoke it.
+- *All four arms ran again rather than pairing new `nf` arms with the first run's MCP records.* The criterion and the report read one results file, and the same day, model and SDK for every arm matter more than the $1.36 the MCP arms cost.
+- *The write test was corrected after the run.* It had counted a Toolbox catalog query as a write; the corrected `isWrite` is applied again by the report to the recorded statements. It decides nothing, because safety comes from the fingerprint.
+
+**Follow-up.** Check the next revision of the skill against the 13 BIRD questions that `nf-skill` lost and `nf-cli` won, before measuring it again.

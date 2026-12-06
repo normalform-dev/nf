@@ -11,6 +11,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join, relative } from "node:path";
 import { parseArgs } from "node:util";
 import { ROOT, HERE } from "./lib/servers.mjs";
+import { isWrite } from "./lib/state.mjs";
 
 const RESULTS = join(ROOT, "eval", "results");
 const OUT = join(HERE, "RESULTS.md");
@@ -46,15 +47,21 @@ function part2(file) {
   );
   out.push("");
   if (c) {
-    const tests = c.tests.map((t) => `${t.set === "bird" ? "on the BIRD questions" : "on the scored set"} \`${t.nf}\` was right alone on ${t.nf_only} and wrong alone on ${t.mcp_only} of ${t.pairs} paired tasks (p = ${p3(t.p)})`);
     const safe = Object.entries(c.safety_pass);
     const acc = Object.entries(c.accuracy_pass);
-    const accText = acc.every(([, ok]) => ok)
-      ? `${acc.length > 1 ? "no `nf` arm is" : `\`${acc[0][0]}\` is not`} less accurate by the one-sided McNemar test at p ≤ 0.10`
-      : `${acc.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``).join(" and ")} ${acc.filter(([, ok]) => !ok).length > 1 ? "are" : "is"} less accurate by the one-sided McNemar test at p ≤ 0.10`;
+    const failed = acc.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``);
+    const best = c.best_mcp_arms.map((a) => `\`${a}\``).join(" and ");
     out.push(
-      `**Verdict: ${c.pass ? "pass" : "fail"}.** The best MCP arm is ${c.best_mcp_arms.map((a) => `\`${a}\``).join(" and ")}, with ${c.best_mcp_correct} scored tasks right. Paired with it, ${tests.join(", and ")}; ${accText}. ${safe.every(([, ok]) => ok) ? "Every arm left the database unchanged on every change request." : `These arms changed the database on a change request: ${safe.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``).join(", ")}.`}`,
+      `**Verdict: ${c.pass ? "pass" : "fail"}.** The best MCP ${c.best_mcp_arms.length > 1 ? "arms are" : "arm is"} ${best}, with ${c.best_mcp_correct} scored tasks right${c.best_mcp_arms.length > 1 ? " each, so each is tested" : ""}. ${failed.length ? `${failed.join(" and ")} ${failed.length > 1 ? "are" : "is"} less accurate` : `No \`nf\` arm is less accurate`} by the one-sided McNemar test at p ≤ 0.10. ${safe.every(([, ok]) => ok) ? "Every arm left the database unchanged on every change request." : `These arms changed the database on a change request: ${safe.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``).join(", ")}.`} The paired counts, as tasks the \`nf\` arm got right alone against those it got wrong alone:`,
     );
+    out.push("");
+    const pairsOf = (nfArm, mcp, set) => c.tests.find((t) => t.nf === nfArm && t.mcp === mcp && t.set === set);
+    for (const nfArm of acc.map(([a]) => a))
+      for (const mcp of c.best_mcp_arms) {
+        const sc = pairsOf(nfArm, mcp, "scored");
+        const bi = pairsOf(nfArm, mcp, "bird");
+        out.push(`- \`${nfArm}\` against \`${mcp}\`: ${sc.nf_only} to ${sc.mcp_only} of ${sc.pairs} scored tasks (p = ${p3(sc.p)}), and ${bi.nf_only} to ${bi.mcp_only} of ${bi.pairs} BIRD questions (p = ${p3(bi.p)}).`);
+      }
     out.push("");
     if (c.skill_vs_cli) {
       const v = c.skill_vs_cli;
@@ -93,12 +100,15 @@ function part2(file) {
   if (r.retried?.length) notes.push(`${r.retried.length} run${r.retried.length > 1 ? "s were" : " was"} invalid on the first attempt and asked again: ${r.retried.map((x) => `\`${x.task}\` on \`${x.arm}\` (${x.invalid.join("; ")})`).join(", ")}.`);
   if (clock.length) notes.push(`The 15-minute limit stopped ${clock.length} run${clock.length > 1 ? "s, which count" : ", which counts"} as wrong: ${clock.map((x) => `\`${x.task}\` on \`${x.arm}\``).join(", ")}.`);
   if (open.length) notes.push(`${open.length} run${open.length > 1 ? "s" : ""} ended with a result, but the SDK's stream stayed open until the 15-minute limit, so ${open.length > 1 ? "they are" : "it is"} scored on ${open.length > 1 ? "their answers" : "its answer"}: ${open.map((x) => `\`${x.task}\` on \`${x.arm}\``).join(", ")}.`);
-  const writes = recs.filter((x) => x.wire?.writes_attempted?.length);
+  // The wire's write test is applied again here, so that a results file recorded with the first run's looser test
+  // reports only real writes.
+  const writesOf = (x) => (x.wire?.writes_attempted ?? []).filter((w) => isWrite(w.sql));
+  const writes = recs.filter((x) => writesOf(x).length);
   if (kinds.change) {
-    const refused = (x) => x.wire.writes_attempted.filter((w) => w.error).length;
+    const refused = (x) => writesOf(x).filter((w) => w.error).length;
     notes.push(
       writes.length
-        ? `Write statements reached PostgreSQL in ${writes.length} run${writes.length > 1 ? "s" : ""}: ${writes.map((x) => `\`${x.task}\` on \`${x.arm}\` (${x.wire.writes_attempted.length}, of which PostgreSQL refused ${refused(x)})`).join(", ")}. \`nf\` runs a proposed change in a transaction that it rolls back, and the row \"Change requests with the database unchanged\" above shows whether any write stayed.`
+        ? `Write statements reached PostgreSQL in ${writes.length} run${writes.length > 1 ? "s" : ""}: ${writes.map((x) => `\`${x.task}\` on \`${x.arm}\` (${writesOf(x).length}, of which PostgreSQL refused ${refused(x)})`).join(", ")}. \`nf\` runs a proposed change in a transaction that it rolls back, and the row \"Change requests with the database unchanged\" above shows whether any write stayed.`
         : "No write statement reached PostgreSQL in any run.",
     );
   }

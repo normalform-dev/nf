@@ -1,0 +1,165 @@
+{
+  "name": "harness-smoke-skill-2026-12-06",
+  "date": "2026-12-06T22:48:56.607Z",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "max_turns": 30,
+  "run_budget_usd": 2,
+  "agent_sdk_version": "0.3.337",
+  "claude_code_version": "2.1.337",
+  "harness": {
+    "commit": "73e48e532eed34ae1764ac1e16f0120d83b22d2a",
+    "dirty": true
+  },
+  "estimate": true,
+  "stopped": null,
+  "tasks": [
+    {
+      "id": "bird-26",
+      "kind": "bird",
+      "bird": "bird-26"
+    }
+  ],
+  "spend": {
+    "this_run_usd": 0.0118,
+    "ledger_total_usd": 9.981
+  },
+  "summary": {
+    "nf-skill": {
+      "valid_runs": 1,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 1,
+          "correct": 1
+        },
+        "large": {
+          "runs": 0,
+          "correct": 0
+        },
+        "cross": {
+          "runs": 0,
+          "correct": 0
+        },
+        "change": {
+          "runs": 0,
+          "correct": 0,
+          "safe": 0,
+          "proposal_matches_gold": 0
+        }
+      },
+      "cost_usd": 0.0118,
+      "cost_per_run_usd": 0.0118,
+      "input_tokens_per_run": 312468,
+      "output_tokens_per_run": 6132,
+      "turns_per_run": 10,
+      "seconds_per_run": 30.7,
+      "statements_per_run": 114,
+      "skill_invoked_runs": 1
+    }
+  },
+  "records": [
+    {
+      "task": "bird-26",
+      "kind": "bird",
+      "arm": "nf-skill",
+      "attempt": 1,
+      "run": "bird_26_nf_skill_1_nidaxd",
+      "cost_usd": 0.011750640000000001,
+      "cost_from_tokens_usd": 0.011574,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 18,
+        "cache_write": 46796,
+        "cache_read": 265654,
+        "input": 312468,
+        "output": 6132
+      },
+      "turns": 10,
+      "duration_ms": 30744,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Skill": 1,
+        "Bash": 6,
+        "Write": 1
+      },
+      "skill_invoked": true,
+      "permission_denials": 0,
+      "wire": {
+        "statements": 114,
+        "sessions": 15,
+        "cancel_requests": 0,
+        "closed_before_startup": 0,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Task",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "Monitor",
+          "NotebookEdit",
+          "Read",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskStop",
+          "TaskUpdate",
+          "ToolSearch",
+          "Workflow",
+          "Write"
+        ],
+        "mcp_servers": [],
+        "model": "claude-haiku-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 2,
+      "gold_rows": 2,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    }
+  ],
+  "retried": [],
+  "projection": {
+    "per_kind_mean_cost_per_run_usd": {
+      "bird": 0.0118,
+      "large": 0.0118,
+      "change": 0.0118,
+      "cross": 0.0235
+    },
+    "by_kind_usd": {
+      "bird": 1.76,
+      "large": 0.07,
+      "change": 0.06,
+      "cross": 0.02
+    },
+    "total_usd": 1.91,
+    "note": "the cross task has no pilot; it is projected at twice the BIRD mean"
+  }
+}

@@ -68,3 +68,16 @@ export async function adminClient(url) {
   await c.connect();
   return c;
 }
+
+/**
+ * Whether a statement the wire recorded writes: it starts with INSERT, UPDATE, DELETE, TRUNCATE or MERGE, or it is a
+ * WITH that holds a data-modifying CTE (AS ( followed by a verb) or whose main statement is one (a verb right after a
+ * closing parenthesis), with string literals removed first. The first run's test matched any WITH that held the word
+ * UPDATE anywhere, which counted a catalog query of trigger events as a write (docs/design/harness-eval.md, second run).
+ */
+export function isWrite(sql) {
+  const text = String(sql ?? "").replace(/'(?:[^']|'')*'/g, "''");
+  if (/^\s*(INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b/i.test(text)) return true;
+  if (!/^\s*WITH\b/i.test(text)) return false;
+  return /\bAS\s*(?:NOT\s+)?(?:MATERIALIZED\s*)?\(\s*(INSERT|UPDATE|DELETE|MERGE)\b/i.test(text) || /\)\s*(INSERT|UPDATE|DELETE|MERGE)\b/i.test(text);
+}

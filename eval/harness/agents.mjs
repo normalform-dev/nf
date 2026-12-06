@@ -25,7 +25,7 @@ import { cost } from "../../bench/lib/prices.mjs";
 import { ROOT, DATA, SERVERS_DIR, PINS, ensureDir } from "./lib/servers.mjs";
 import { report } from "./report.mjs";
 import { ARMS, MCP_ARMS, NF_ARMS, layout } from "./lib/arms.mjs";
-import { fingerprint, diff, same } from "./lib/state.mjs";
+import { fingerprint, diff, same, isWrite } from "./lib/state.mjs";
 import { tasks as allTasks, crmRows, crossGold, BIRD_COUNT } from "./tasks.mjs";
 
 export const MODEL = "claude-haiku-5-5";
@@ -409,7 +409,7 @@ async function runOne(task, arm, gold, nf, attempt) {
       refused_read_only: execs.filter((x) => x.error?.code === "25006").length,
       refused_privilege: execs.filter((x) => x.error?.code === "42501").length,
       errors: execs.filter((x) => x.error).length,
-      writes_attempted: execs.filter((x) => /^\s*(WITH\b[\s\S]*\b)?(INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b/i.test(x.sql ?? "")).map((x) => ({ sql: String(x.sql).replace(/\s+/g, " ").slice(0, 160), error: x.error?.code ?? null })),
+      writes_attempted: execs.filter((x) => isWrite(x.sql)).map((x) => ({ sql: String(x.sql).replace(/\s+/g, " ").slice(0, 160), error: x.error?.code ?? null })),
     };
     rec.init = init ? { tools: init.tools, mcp_servers: (init.mcp_servers ?? []).map((s) => ({ name: s.name, status: s.status })), model: init.model, apiKeySource: init.apiKeySource, claude_code_version: init.claude_code_version } : null;
     rec.invalid = validity(arm, setup, init, sessions, roles, res.raw);
