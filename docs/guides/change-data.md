@@ -140,7 +140,7 @@ The envelope's `result` confirms the commit, and its `changes` entry now says `"
   },
 ```
 
-`apply` runs the change again in a transaction and commits it only when it touches the same rows as the proposal. If the rows changed between the two runs, it rolls back and stops with `CHANGE_DRIFTED`, and the person proposes again. A token that does not match the proposal, such as a mistyped one, approves nothing: the run proposes again, exits 0 and commits nothing, so check that `changes` says `"applied": true`.
+`apply` runs the change again in a transaction and commits it only when it touches the same rows as the proposal. If the rows changed between the two runs, it rolls back and stops with `CHANGE_DRIFTED`, and the person proposes again. A token that does not match the proposal, such as a mistyped one, approves nothing: the run proposes again, exits 0 and commits nothing, and the envelope's `warnings` names the token and says that this run did not propose it, so nothing was applied for it. Check that `changes` says `"applied": true`.
 
 ## Run apply a second time
 
@@ -150,7 +150,7 @@ Run the apply command again with the same token. It exits with code 0 and change
   q1 · propose UPDATE orders · 0 rows · rolled back · chg_ed2460b67c72b04a
 ```
 
-The `UPDATE` now touches no rows, so its token is different and the script returns the new proposal with `"affected": 0`. An approved token applies its change once: `nf` records each applied token in a [ledger](../reference.md#the-ledger-of-applied-tokens), the file `ledger.jsonl` in the runs folder, and a later `apply()` of that token stops with `APPROVAL_REQUIRED` and exit code 7.
+The `UPDATE` now touches no rows, so its token is different, the script returns the new proposal with `"affected": 0`, and the envelope's `warnings` says that the approved token was not proposed in this run. An approved token applies its change once: `nf` records each applied token in a [ledger](../reference.md#the-ledger-of-applied-tokens), the file `ledger.jsonl` in the runs folder, and a later `apply()` of that token stops with `APPROVAL_REQUIRED` and exit code 7.
 
 ## Put the shop back
 

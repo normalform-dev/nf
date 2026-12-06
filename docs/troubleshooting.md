@@ -66,6 +66,10 @@ If `.nf/.gitignore` holds only `*`, git ignores the moved notes and scripts too.
 
 Runs made before `nf` kept them beside `nf.yaml` are still in `~/.nf/runs`. Pass `--runs-dir ~/.nf/runs` to `nf runs show`, `--resume`, `--replay` or `nf scripts save --from-run` to read one of them. Their ledger of applied tokens is still read: while the runs folder is the default, `apply()` refuses a token that `~/.nf/runs/ledger.jsonl` lists as applied, as it did before.
 
+### `approved token chg_... was not proposed in this run, so nothing was applied for it`
+
+A run in apply mode returned without proposing the token you passed with `--approve`, so it committed nothing for that token and still exited 0. Either the token is mistyped, or the data changed after the propose run, so that the same script now proposes a change with another token. Compare the token with the one in the envelope's `changes`. When they differ only because the data changed, read the new proposal's row count and sample before you approve its token.
+
 ## Error codes that a person fixes
 
 Each entry gives what the code means and what has to change, outside the script. The source fields that some entries name, such as `allowWritableReader` and `allowSpecialAuthorities`, are described in the [nf.yaml reference](reference.md#nfyaml), and [Security](security.md) says when setting them is safe.

@@ -194,12 +194,27 @@
       return r;
     });
   const info = parse(hostSync("info", ""));
+  // A source is a function that only throws, with the source's members as its own, so that a script which uses
+  // source("shop") itself as a tag learns to write source("shop").sql`...` instead of reading "not a function".
+  // toJSON keeps the JSON form that a source had as a plain object.
+  const asSource = (members) => {
+    const plain = Object.freeze(members);
+    const self = () => {
+      throw new TypeError(
+        `source(${stringify(plain.name)}) is not a tag: query the source with source(${stringify(plain.name)}).sql\`SELECT ...\``,
+      );
+    };
+    for (const k of Object.keys(plain))
+      Object.defineProperty(self, k, { value: plain[k], enumerable: true });
+    Object.defineProperty(self, "toJSON", { value: () => plain });
+    return Object.freeze(self);
+  };
   const api = ({ name, card }) => {
     const cat =
       (fn) =>
       (...a) =>
         query({ kind: "catalog", source: name, name: fn, params: a });
-    return Object.freeze({
+    return asSource({
       name,
       card,
       sql: makeSql(name),
@@ -391,10 +406,14 @@
     tools: toolsApi,
     source: (name) => {
       const s = all.find((x) => x.name === name);
-      if (!s)
-        throw new RangeError(
+      if (!s) {
+        const e = new RangeError(
           `source ${name} is not configured for this run. Configured: ${all.map((x) => x.name).join(", ")}`,
         );
+        // The host reads the name to advise how to give the run this source.
+        e.source = String(name);
+        throw e;
+      }
       return s;
     },
     /** Run a write in a transaction, report what it would change, roll back. */

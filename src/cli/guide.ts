@@ -150,7 +150,7 @@ function runSection(mcp: boolean | undefined): string {
   return [
     "## How to run a script",
     "",
-    "Write one script per question. A script is TypeScript with no imports: `meta`, then a default function that receives the args and returns the answer. From a shell, pipe it to `nf run`:",
+    "Write one script per question. A script is TypeScript with no imports: `meta`, then a default function that receives the args and returns the answer: only the columns and rows the question asks for, with no helper or diagnostic columns. From a shell, pipe it to `nf run`:",
     "",
     "```bash",
     SKELETON,
@@ -160,7 +160,7 @@ function runSection(mcp: boolean | undefined): string {
       ? "Through MCP, pass the same script's text and args to the run tool."
       : "Through MCP, the run tool takes the same script's text and args.",
     "",
-    "stdout is one JSON envelope. Read `ok` first, then `result`. When `ok` is false, `error.next` says what to do. Always read `warnings`, which names a result cut at its row limit, and `evidence`, which lists every statement the script sent.",
+    "stdout is one JSON envelope. Read `ok` first, then `result`. When `ok` is false, `error.next` says what to do. Always read `warnings`, which names a result cut at its row limit, and `evidence`, every statement the script sent.",
     "",
     "Exit codes: " +
       s.exits
@@ -271,7 +271,25 @@ async function sourcesSection(input: GuideInput): Promise<string> {
       );
     out.push(...described.lines, "");
   });
+  if (listed.length > 1)
+    out.push(
+      severalSources(
+        input.mcp,
+        listed.map((l) => l.name),
+      ),
+    );
   return out.join("\n").trimEnd();
+}
+
+/**
+ * How a script reads several sources: the run must have them, which nf run's --source decides and nf mcp's
+ * meta.sources alone does; local.table and local.sql join them; and a source is queried through its sql tag.
+ */
+function severalSources(mcp: boolean | undefined, names: string[]): string {
+  const run = mcp
+    ? 'sets `meta.sources` to `"many"`, and the run tool then gives it every source'
+    : `sets \`meta.sources\` to \`"many"\` and runs with every source it uses, as in \`--source ${names.join(",")}\``;
+  return `A script that reads several sources ${run}. Join their rows by loading each with \`local.table\` and joining them with \`local.sql\`. Query a source with \`source(name).sql\`, not \`source(name)\` itself.`;
 }
 
 function allowsSection(input: GuideInput): string {
@@ -418,7 +436,7 @@ function errorsSection(mcp: boolean | undefined): string {
     if (owner === "script") {
       out.push("", `${OWNERS[owner]}:`, "");
       for (const c of codes)
-        out.push(clampLine(`- \`${c.code}\`: ${firstSentence(c.next)}`, 120));
+        out.push(clampLine(`- \`${c.code}\`: ${firstSentence(c.next)}`, 112));
     } else
       out.push(
         "",
@@ -852,7 +870,12 @@ export function topicText(words: string[], mcp?: boolean): string {
     const member = s.globals
       .flatMap((g) => [g, ...g.members])
       .find((m) => m.name === first);
-    if (member) parts.push(memberTopic(member));
+    if (member)
+      parts.push(
+        member.name === "source"
+          ? `${memberTopic(member)}\n\n${severalSources(mcp, ["shop", "archive"])}`
+          : memberTopic(member),
+      );
     if (code) parts.push(codeTopic(code.code));
     if (TOP_COMMANDS.includes(first) || first === "help")
       parts.push(`## The command nf ${first}\n\n${commandHelp(first)}`);

@@ -18,7 +18,7 @@ import {
   type Owner,
   SCRIPT_GLOBALS,
 } from "../../src/runtime/hints.js";
-import { run } from "../../src/runtime/run.js";
+import { configuredSourceNext, run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts } from "./fake.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "nf-hints-"));
@@ -890,6 +890,103 @@ describe("a misspelled member or global", () => {
     expect(envelope.error!.next).toBe(
       `Use a name the script defines or one of the globals: ${SCRIPT_GLOBALS.join(", ")}.`,
     );
+  });
+
+  it("tells a script that reads a source its run lacks to pass every source with --source", async () => {
+    const { exit, envelope } = await run(
+      opts(
+        'export default async () => source("archive").sql`SELECT 1`',
+        fakeAdapter("shop", []),
+      ),
+    );
+    expect(exit).toBe(1);
+    expect(envelope.error).toMatchObject({
+      code: "SCRIPT_ERROR",
+      message:
+        "RangeError: source archive is not configured for this run. Configured: shop",
+      next: 'A run has only the sources that --source names, or the first source in nf.yaml without it, so pass every source the script uses, the default first, such as --source shop,archive, and set meta.sources to "many". nf sources lists the sources nf.yaml configures.',
+    });
+  });
+
+  it("tells nf run which sources nf.yaml has when the script names a source that nf.yaml lacks", async () => {
+    // nf run passes this advice: --source only for a name that nf.yaml configures, so a misspelled name is not
+    // sent to --source, where it would fail again.
+    const missingSourceNext = configuredSourceNext(["shop", "archive"]);
+    const lacks = async (name: string) =>
+      (
+        await run(
+          opts(
+            `export default async () => source("${name}").sql\`SELECT 1\``,
+            fakeAdapter("shop", []),
+            { missingSourceNext },
+          ),
+        )
+      ).envelope.error;
+    expect(await lacks("archve")).toMatchObject({
+      code: "SCRIPT_ERROR",
+      message:
+        "RangeError: source archve is not configured for this run. Configured: shop",
+      next: "nf.yaml has no source archve. Its sources: shop, archive.",
+    });
+    expect((await lacks("archive"))!.next).toMatch(
+      /^A run has only the sources that --source names, .* --source shop,archive, /,
+    );
+  });
+
+  it("keeps the generic next for a RangeError the script makes itself", async () => {
+    // A field named source on the script's own error is advice only when the run lacks that source.
+    const { envelope } = await run(
+      opts(
+        'export default async () => { const e = new RangeError("mine"); e.source = "shop"; throw e; }',
+        fakeAdapter("shop", []),
+      ),
+    );
+    expect(envelope.error!.next).toBe(
+      "Fix the script at the line that at.line gives, using the exception's name and message.",
+    );
+  });
+
+  it("explains a source used as a tag", async () => {
+    for (const expr of ['source("shop")', "sources[0]"]) {
+      const { exit, envelope } = await run(
+        opts(
+          `export default async () => ${expr}\`SELECT 1\``,
+          fakeAdapter("shop", []),
+        ),
+      );
+      expect(exit, expr).toBe(1);
+      expect(envelope.error, expr).toMatchObject({
+        code: "SCRIPT_ERROR",
+        message:
+          'TypeError: source("shop") is not a tag: query the source with source("shop").sql`SELECT ...`',
+      });
+    }
+  });
+
+  it("keeps a source's members, identity and JSON form now that it can be called", async () => {
+    const { envelope } = await run(
+      opts(
+        `export default async () => ({
+          keys: Object.keys(source("shop")),
+          same: source("shop") === sources[0],
+          name: source("shop").name,
+          json: JSON.parse(JSON.stringify(sources[0])),
+          frozen: Object.isFrozen(source("shop")),
+        })`,
+        fakeAdapter("shop", []),
+      ),
+    );
+    const r = envelope.result as Record<string, unknown>;
+    expect(r.keys).toEqual(["name", "card", "sql", "catalog", "notes"]);
+    expect(r.same).toBe(true);
+    expect(r.name).toBe("shop");
+    expect(r.frozen).toBe(true);
+    expect(Object.keys(r.json as object)).toEqual([
+      "name",
+      "card",
+      "catalog",
+      "notes",
+    ]);
   });
 
   it("lists exactly the globals the prelude defines", async () => {

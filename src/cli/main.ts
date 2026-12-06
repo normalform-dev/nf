@@ -28,6 +28,7 @@ import type { Limits } from "../runtime/meta.js";
 import { ensureNfDir, ensureNfDirHolding } from "../runtime/nf-dir.js";
 import {
   checkContract,
+  configuredSourceNext,
   type Mode,
   readMeta,
   run,
@@ -563,6 +564,7 @@ async function main(argv: string[]): Promise<number> {
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
       ...withNext(earlierRunsNext(runs)),
+      missingSourceNext: configuredSourceNext(Object.keys(cfg.sources)),
       warnings: folderWarnings(notes, scripts),
       progress: values.quiet ? () => {} : err,
       notesDir: notes?.path ?? null,

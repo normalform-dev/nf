@@ -198,7 +198,7 @@ export const INSTRUCTIONS = [
   "NormalForm answers questions about databases. You write one TypeScript script per question, and the run tool runs it and returns an evidence envelope.",
   "1. Call guide first. It lists the sources, what each engine supports, every script global and the error codes. Do not rely on a remembered API; guide with a topic, such as catalog.profile or a code, prints any part in full.",
   "2. Use search to find tables, columns and field notes, and describe for the row types of tables.",
-  "3. Write one script per question and call run. Aggregate in SQL, and return the answer, not raw rows.",
+  "3. Write one script per question and call run. Aggregate in SQL, and return the answer, not raw rows. The return value is the answer, so it holds only the columns and rows the question asks for, with no helper or diagnostic columns.",
   "4. Read ok, then result, warnings and evidence. A warning that a result was cut at its row limit means the answer may be incomplete.",
   "5. When ok is false, follow error.next. Never work around a refusal (REFUSED, READ_ONLY, DENIED, RESTRICTED) by rephrasing a statement, and never raise a budget to get past a limit: restructure the script instead.",
   "6. Never apply a change. Propose it (mode propose, when the server allows it), then stop and give the person the change's token, its affected rows and its sample. Only a person applies it, with nf run --mode apply on the command line.",
@@ -284,6 +284,11 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     ...(o.notesDir !== undefined ? { notesDir: o.notesDir } : {}),
     ...(o.tokenKeyFile ? { tokenKeyFile: o.tokenKeyFile } : {}),
     traceTags: o.traceTags === true,
+    // This server takes no --source: a script gets every source when its meta says sources: "many".
+    missingSourceNext: (s) =>
+      isSource(s)
+        ? `Set meta.sources to "many" in the script, so that the run tool gives it every source of this server: ${names.join(", ")}. The run's source argument picks the default.`
+        : `This server has no source ${s}. Its sources: ${names.join(", ")}.`,
     ...(o.toolbox
       ? {
           toolbox: o.toolbox,
