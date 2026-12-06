@@ -291,7 +291,9 @@ describe("the skill tool", () => {
   it("starts every arm's framing with the agent's role, and names no nf command, topic or answer rule", () => {
     expect(FRAMING).toMatch(/^You are the data agent of a team's workspace\./);
     expect(FRAMING).toMatch(/only through nf/);
-    expect(FRAMING).not.toMatch(/guide|--help|catalog|script|answer table|column/);
+    expect(FRAMING).not.toMatch(
+      /guide|--help|catalog|script|answer table|column/,
+    );
   });
 });
 
@@ -1870,9 +1872,7 @@ describe("the harness against a stand-in for the Messages API", () => {
       client.requests[0].tools.map((x: { name: string }) => x.name),
     ).toEqual(["guide", "run", "read_skill_file"]);
     const system = client.requests[0].system[0].text as string;
-    expect(system.startsWith(`${FRAMING}\n\n---\nname: normalform`)).toBe(
-      true,
-    );
+    expect(system.startsWith(`${FRAMING}\n\n---\nname: normalform`)).toBe(true);
     expect(system).toMatch(/# NormalForm[\s\S]*Call guide first\.$/);
     const [x] = doc.transcripts;
     expect(x).toMatchObject({

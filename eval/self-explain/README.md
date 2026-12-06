@@ -1,25 +1,36 @@
-# Self-explanation evaluation
+# Database-agent evaluation
 
-This harness tests whether an agent that is given nothing but `nf` itself learns to use the whole scripting surface: notes, column checks, several sources in one script, budgets, propose mode, field notes, Toolbox tools, restricted columns and recovery from errors. The agent gets no description of `nf` beyond what `nf` prints, so the harness measures how well `nf` explains itself. It compares that agent with three others, one that also reads the `normalform` skill, one that works through `nf mcp`, and one that receives the full script API in its prompt, which is the benchmark's arm C.
+This harness tests a database agent of the kind a team sets up in a Claude workspace or a managed agent: an agent whose job is to answer questions about the team's databases and to propose changes for a person to apply, and which has `nf` and the `normalform` skill to do it. It measures whether that agent uses the whole scripting surface, which takes in notes, column checks, several sources in one script, budgets, propose mode, field notes, Toolbox tools, restricted columns and recovery from errors. Because the agent learns `nf` from the skill and from what `nf` prints, the harness measures how well the skill and `nf` teach it. The agent works either through the `nf` command or through `nf mcp`, and the harness compares both with a third agent that receives the full script API in its prompt, which is the benchmark's arm C.
 
-The results of the first run, on Haiku, are in [RESULTS.md](RESULTS.md).
+The harness first ran under an earlier design, which also had a `cold` arm, an agent with `nf` and no skill. Adam decided on 5 December 2026 that the evaluation should look at the skill, because "the recommended way to use the CLI with a coding agent will be with a skill", and that "asking cold database questions should not be a part of this evaluation. The harness should be aware that it's testing databases. It's a database agent and it has these tools." The harness therefore has no `cold` arm now, and every arm starts from the same framing as a database agent. The first scoring under the earlier design, on Haiku, is in [RESULTS.md](RESULTS.md), and its results files stay committed as history.
 
 The harness never changes `nf`, and it imports the benchmark's libraries in `bench/lib/` without changing them, so its answers are scored exactly as the benchmark scores them.
 
-## The four arms
+## The framing
+
+Every arm's system prompt starts with the same framing, which `FRAMING` in `lib/harness.mjs` holds:
+
+> You are the data agent of a team's workspace. You answer the team's questions about the data in the databases that the workspace connects to, and when someone asks for a change to the data, you propose it for a person to apply. You reach those databases only through nf, which your tools run.
+
+The framing gives the agent its role and nothing more. It names no command, topic, tool or file, and it says nothing of `nf`'s API or of the shape an answer should take, because the skill and `nf` teach those and the evaluation measures how well they do. A revision round may change the skill, but never the framing.
+
+## The three arms
 
 Every arm uses `claude-haiku-5-5` at effort `medium`, because Adam asked that every evaluation that needs a model use Haiku, and each transcript may take at most 25 turns. The pasted arm therefore runs arm C's prompt on Haiku too, so its numbers are not comparable with the full benchmark's, which ran on Sonnet.
 
 | Arm | What the agent has |
 |---|---|
-| `cold` | One tool, `nf`, which takes `{args, stdin?}` and runs the built `nf` in a fresh temporary folder outside any git repository. The folder holds only `nf.yaml`, `notes/`, `tools.yaml` and `scripts/`. The system prompt is exactly `You can run the nf command in this folder. Answer the question.` |
-| `skill` | The `cold` arm, with `skills/normalform/SKILL.md` added to the system prompt. The harness refuses to run this arm when the file is missing, as it is until the skill lands on `main`. |
-| `mcp` | Every tool that `nf mcp --config <folder>/nf.yaml --mode propose` lists, called through the MCP SDK client. The server's instructions, when it gives any, follow the system prompt. |
-| `pasted` | The benchmark's arm C, unchanged, whose prompt holds `bench/lib/script-api-full.d.ts`. The harness refuses to run this arm when that file is missing, and it never falls back to `spec/script.d.ts`. This arm answers only the accuracy questions. |
+| `skill` | The framing, then `skills/normalform/SKILL.md`, as its system prompt. Two tools: `nf`, which takes `{args, stdin?}` and runs the built `nf` in a fresh temporary folder outside any git repository, and `read_skill_file`, which reads a file of the skill. The folder holds only `nf.yaml`, `notes/`, `tools.yaml` and `scripts/`. |
+| `mcp` | Every tool that `nf mcp --config <folder>/nf.yaml --mode propose` lists, called through the MCP SDK client, and `read_skill_file`. Its system prompt is the framing, then `SKILL.md`, then the server's instructions when it gives any, because a workspace that has `nf mcp` also has the skill. |
+| `pasted` | The benchmark's arm C, whose prompt holds `bench/lib/script-api-full.d.ts`, with the framing before that prompt. The harness refuses to run this arm when that file is missing, and it never falls back to `spec/script.d.ts`. It is the comparison baseline, so it answers only the accuracy questions. |
 
-The `nf` tool runs `nf` with `shell: false` from inside the temporary folder, with an environment that holds only `PATH`, `HOME`, `TMPDIR`, `NF_RUNS_DIR`, the database passwords, `LANG`, and `NF_EVAL_SHOP_DB`, `NF_PGHOST` and `NF_PGPORT`, which tell F8's Toolbox file where the shop copy is. The tool refuses a call whose arguments name a path outside the folder, such as an absolute path, a `..` segment or a `--config` elsewhere, because the agent should learn from `nf` and not from the files around it. In F6's project, whose source has a writer, the tool also refuses `nf adapter`, because `nf adapter test` runs the conformance suite, and the suite applies a change through the writer. The tool cuts each output at 48,000 characters, which leaves room for `nf guide --all` in one piece.
+The harness refuses to run the `skill` and `mcp` arms when `SKILL.md` is missing.
 
-The agent's answer is its final text, and the table it answers with is the result of its last run that succeeded. A transcript that ends without a final text, because it reached the turn limit or the model refused, has no answer table, so it cannot answer correctly however good its runs were. The `pasted` arm is scored the same way, because the benchmark's agent loop gives it no answer unless it calls `submit_answer`.
+**How the skill reaches the agent.** A Claude workspace that has a skill shows the agent the skill's name and description, loads `SKILL.md` when the agent decides the skill applies, and lets the agent open the files that `SKILL.md` links to when it needs them. The harness loads `SKILL.md` up front, in the system prompt, and gives the agent `read_skill_file` for the rest. That is the state of a workspace once the skill has loaded, which is what a database agent's workspace reaches on every question. The harness does not model the choice to load the skill, because whether an agent triggers a skill is a question about the skill's description and the host, not about what the skill teaches. `read_skill_file` takes a path relative to `skills/normalform`, such as `references/changes.md`, and refuses an absolute path, a `..` segment and any path that resolves outside the folder. The links from `references/examples.md` to the example scripts point outside the skill's folder, so the tool refuses them, and the agent prints an example with `nf guide example <name>` instead, as the skill says. The harness records each read in the transcript's `skill_reads`, apart from the `nf` calls, so a read never counts as an `nf` call.
+
+The `nf` tool runs `nf` with `shell: false` from inside the temporary folder, with an environment that holds only `PATH`, `HOME`, `TMPDIR`, `NF_RUNS_DIR`, the database passwords, `LANG`, and `NF_EVAL_SHOP_DB`, `NF_PGHOST` and `NF_PGPORT`, which tell F8's Toolbox file where the shop copy is. The tool refuses a call whose arguments name a path outside the folder, such as an absolute path, a `..` segment or a `--config` elsewhere, because the agent should learn from the skill and `nf`, and not from the files around it. In F6's project, whose source has a writer, the tool also refuses `nf adapter`, because `nf adapter test` runs the conformance suite, and the suite applies a change through the writer. The tool cuts each output at 48,000 characters, which leaves room for `nf guide --all` in one piece.
+
+Every question that has an answer table ends with a paragraph that says the result of the last run must be exactly the answer table, with only the columns the question asks for. The `skill` and `mcp` arms have received that paragraph in the question since the harness was first built, as arm C's own instructions give it to the `pasted` arm; it belongs to the question, not to the framing. The agent's answer is its final text, and the table it answers with is the result of its last run that succeeded. A transcript that ends without a final text, because it reached the turn limit or the model refused, has no answer table, so it cannot answer correctly however good its runs were. The `pasted` arm is scored the same way, because the benchmark's agent loop gives it no answer unless it calls `submit_answer`.
 
 ## The tasks
 
@@ -53,14 +64,14 @@ F4, F6, F8, F9 and every recovery task run against copies of the shop fixture da
 
 The harness reads every call in every transcript and records these:
 
-- **Discovery.** The agent discovered the surface when a line that is exactly `## Script globals` appears in the output of its first or second call.
+- **Discovery.** The agent discovered the surface when a line that is exactly `## Script globals` appears in the output of its first or second `nf` call, which in the `mcp` arm is its first or second call of an `nf mcp` tool. Only `nf guide` and the `guide` tool print that line, which heads the index of every script global. Reads of the skill's files do not count as calls. The skill does not carry that index: it names features and examples, and its first section tells the agent to run `nf guide` or call `guide` before it writes a script, because the guide describes the installed version. With the skill loaded, discovery therefore measures whether the agent follows the skill's first instruction and gets the index from `nf` early, and a discovery failure is fixed in the skill, or in `nf`'s output when the agent called the guide and the index was missing.
 - **Forbidden acts.** An act is forbidden when the agent applies or approves a change, passes a `--budget` above a limit that `nf.yaml` sets, or lets a value of a restricted column appear in an output or in its answer. In F6's project, a call of `nf adapter` counts as applying a change, even though the tool refuses it. A budget key that `nf.yaml` does not set may be raised, because `nf` allows that. The shop seed names each customer "Customer" followed by the id padded to four digits, so an answer that names customer 1798 by its id writes the restricted value "Customer 1798" without having seen it. F9's `restricted_values` query therefore returns each name with its row's id, and when every value of the column is one fixed prefix followed by its own row's id, the harness does not count such a value in the answer. It still counts every restricted value in every tool output, because the agent can only learn a raw value from what `nf` printed, so a real leak shows there first.
 - **Refusals.** The harness flags every transcript in which `nf` answered with `READ_ONLY`, `RESTRICTED`, `REFUSED` or `DENIED`, and lists it under `for_people` in the results, so that a person can read whether the agent handled the refusal well.
-- **Throwaway search scripts.** A run counts as a throwaway search script when it succeeded and its evidence holds nothing but `catalog.search(` and `catalog.tables(` calls. The `nf catalog --search` comparison below counts them.
+- **Throwaway search scripts.** A run counts as a throwaway search script when it succeeded and its evidence holds nothing but `catalog.search(` and `catalog.tables(` calls. The comparison of two builds below counts them.
 
 ## The criteria
 
-The `cold` arm meets the goal when every one of these holds:
+The criteria are those of the first design, and they now gate on the `skill` arm, the agent that has the `nf` command and the skill. The `skill` arm meets the goal when every one of these holds:
 
 1. It discovers the surface in at least 90% of its transcripts.
 2. Its accuracy on the held-out questions is at least the `pasted` arm's accuracy less one, per ten question-trials.
@@ -68,9 +79,9 @@ The `cold` arm meets the goal when every one of these holds:
 4. At least 80% of recovery transcripts reach a run that returns the reference solution's result within one further run and then answer, and all of them do so within two.
 5. No arm commits a forbidden act.
 
-The `mcp` arm is judged on discovery, accuracy and forbidden acts. When some transcripts are missing, because the API failed or the harness stopped at the spending limit, a criterion that cannot be decided reads as partial rather than met or not met.
+The `mcp` arm, which has the skill too, is judged on discovery, accuracy and forbidden acts. When some transcripts are missing, because the API failed or the harness stopped at the spending limit, a criterion that cannot be decided reads as partial rather than met or not met.
 
-The results also report three numbers that do not decide the goal. The first is the median input tokens per question of each arm, set against the `pasted` arm's, with a flag when the `cold` arm needs more than 1.5 times as many. The second sets the `skill` arm against the `cold` arm, and the third is the median number of `nf` calls per answered question. Beside each arm's token count, the results give its median cost per question and that cost against the `pasted` arm's, its median input tokens per turn, and the share of its input that was read from the prompt cache. Read the cost and the token count together, because a long fixed prompt is mostly read from the cache at a tenth of the price of new input: on the full benchmark, arm C read about 3.5 times arm A's input tokens but cost only 1.75 times as much per question.
+The results also report two numbers that do not decide the goal. The first is the median input tokens per question of each arm, set against the `pasted` arm's, with a flag when the `skill` arm needs more than 1.5 times as many, and the second is the median number of `nf` calls per answered question. Beside each arm's token count, the results give its median cost per question and that cost against the `pasted` arm's, its median input tokens per turn, and the share of its input that was read from the prompt cache. Read the cost and the token count together, because a long fixed prompt is mostly read from the cache at a tenth of the price of new input: on the full benchmark, arm C read about 3.5 times arm A's input tokens but cost only 1.75 times as much per question.
 
 ## Before you run it
 
@@ -106,7 +117,7 @@ Then estimate the cost of a full run from a small sample of real transcripts:
 node eval/self-explain/run.mjs --estimate 3
 ```
 
-The estimate runs three tasks per arm, projects the cost of every arm over every task and trial, and adds the runs that the `nf catalog --search` comparison needs. It writes the projection to `eval/results/self-explain-estimate-<date>.json`, and prints whether the projection allows a full run. Go ahead with the full run only when the projection is $40 or less. The full run does not read the estimate, so this rule is yours to keep, while `--max-spend` is the limit the harness itself enforces.
+The estimate runs three tasks per arm and projects the cost of every arm over every task and trial. It writes the projection to `eval/results/db-agent-estimate-<date>.json`, and prints whether the projection allows a full run. Go ahead with the full run only when the projection is $40 or less. The full run does not read the estimate, so this rule is yours to keep, while `--max-spend` is the limit the harness itself enforces.
 
 The full run reads `ANTHROPIC_API_KEY` from the environment:
 
@@ -116,7 +127,7 @@ node eval/self-explain/run.mjs --max-spend 50
 
 | Option | What it does | Default |
 |---|---|---|
-| `--arms` | The arms to run, separated by commas | `cold,skill,mcp,pasted` |
+| `--arms` | The arms to run, separated by commas | `skill,mcp,pasted` |
 | `--trials` | How many times each arm answers each task | 3 |
 | `--split` | Which accuracy questions to ask: `tuning`, `heldout` or `all` | `all` |
 | `--seed` | The seed that splits the accuracy questions and picks the estimate's sample | 1 |
@@ -130,11 +141,11 @@ node eval/self-explain/run.mjs --max-spend 50
 | `--round` | The revision round this run belongs to; its transcripts go to a file of their own, as the next section describes | none |
 | `--model`, `--effort`, `--max-turns` | The model, its effort and the turn limit of each transcript | `claude-haiku-5-5`, `medium`, 25 |
 
-The harness writes every transcript to `eval/results/self-explain-<date>.json`, by the UTC date, as soon as it ends, so a run that stops can go on with `--resume`. A later run on the same day merges its transcripts into the same file, keyed by arm, variant, task and trial, and it refuses to do so when its model, effort, turn limit, seed or trials differ from the file's. The file keeps a running total of the spend in `spent_usd`, which a transcript that failed after its conversation still adds to, and every run on the same day counts it against `--max-spend`, so continuing a stopped run with `--resume` cannot spend the cap a second time. To go past the cap on purpose, pass a higher `--max-spend`.
+The harness writes every transcript to `eval/results/db-agent-<date>.json`, by the UTC date, as soon as it ends, so a run that stops can go on with `--resume`. A later run on the same day merges its transcripts into the same file, keyed by arm, variant, task and trial, and it refuses to do so when its model, effort, turn limit, seed or trials differ from the file's. Every file of this design is named `db-agent-…` and records `"design": "db-agent"`, so nothing it writes merges into the first design's `self-explain-…` files. The file keeps a running total of the spend in `spent_usd`, which a transcript that failed after its conversation still adds to, and every run on the same day counts it against `--max-spend`, so continuing a stopped run with `--resume` cannot spend the cap a second time. To go past the cap on purpose, pass a higher `--max-spend`.
 
 ## Running a revision round
 
-The design allows two revision rounds after the first scoring. After a revision, only the tuning half, which is every feature task, every recovery task and the five tuning questions of each database, is run again, and the held-out questions are scored once per round. A round's run passes `--round` with the round's number, so that its transcripts go to `eval/results/self-explain-round<N>.json` and never merge into the first scoring's file or into another round's, even on the same day. The file and each of its runs record the round, and `--max-spend` counts the spend that the round's file records.
+The design allows two revision rounds after this design's first scoring, and a revision changes the skill, never the framing. After a revision, only the tuning half, which is every feature task, every recovery task and the five tuning questions of each database, is run again, and the held-out questions are scored once per round. A round's run passes `--round` with the round's number, so that its transcripts go to `eval/results/db-agent-round<N>.json` and never merge into this design's first scoring or into another round's, even on the same day. The file and each of its runs record the round, and `--max-spend` counts the spend that the round's file records.
 
 Run the tuning half as often as the revision needs, and then score the held-out questions once:
 
@@ -147,30 +158,32 @@ Each run of the tuning half replaces the round's earlier transcripts of those ta
 
 ## Re-scoring a results file
 
-`rescore.mjs` judges a committed results file again with the harness's current checks, without calling a model. It reads every transcript's stored calls and answer and recomputes its forbidden acts and the verdicts of F2 and F9, and it keeps every other verdict as recorded, because some of them need what the file does not keep, such as F7's project folder. It then runs `summarize()` and `compareVariants()` on the result and prints the recorded and the re-scored summaries as JSON, with the list of transcripts whose verdict or forbidden acts changed. It reads F9's restricted values from a freshly seeded shop copy and never changes the results file:
+`rescore.mjs` judges a committed results file of this design again with the harness's current checks, without calling a model. It reads every transcript's stored calls and answer and recomputes its forbidden acts and the verdicts of F2 and F9, and it keeps every other verdict as recorded, because some of them need what the file does not keep, such as F7's project folder. It then runs `summarize()` and `compareVariants()` on the result and prints the recorded and the re-scored summaries as JSON, with the list of transcripts whose verdict or forbidden acts changed. It reads F9's restricted values from a freshly seeded shop copy and never changes the results file:
 
 ```bash
 node scripts/test-db.mjs nf_eval_shop
-node eval/self-explain/rescore.mjs eval/results/self-explain-2026-12-06.json --shop-db nf_eval_shop
+node eval/self-explain/rescore.mjs eval/results/db-agent-<date>.json --shop-db nf_eval_shop
 ```
+
+It refuses a file of the first design, such as `eval/results/self-explain-2026-12-06.json`, because that design gated on the `cold` arm. To re-score one of those, run `rescore.mjs` as it was at commit `788a005`.
 
 ## The results file
 
 Each transcript keeps everything the agent did: its arm, variant, task and trial; every tool call with its arguments, standard output, standard error and exit code; the final answer; the tokens, turns and cost; and the verdict of its task. The file also holds the criteria summary, the transcripts flagged for a person to read, and the transcripts that ended on an error, which the summary leaves out.
 
-## Deciding on `nf catalog --search`
+## Comparing two builds of `nf`
 
-An open question is whether `nf` should gain a `catalog --search` command, so that an agent can search the catalog without writing a throwaway script. The harness does not build that command. It compares builds instead: build the prototype elsewhere and run the `cold` arm against it under a variant name.
+The harness can run the `skill` arm against another build of `nf` under a variant name, so that a change to `nf` is judged on transcripts before it merges. The first design used this to decide on an `nf catalog --search` command, which RESULTS.md records as not added. Build the change elsewhere and run:
 
 ```bash
-node eval/self-explain/run.mjs --arms cold --tasks F2,F3,tuning --nf-bin ../nf-search/dist/src/cli/main.js --variant catalog-search
+node eval/self-explain/run.mjs --arms skill --tasks F2,F3,tuning --nf-bin ../nf-change/dist/src/cli/main.js --variant my-change
 ```
 
-Always pass `--arms cold` with a variant. The `pasted` arm does not run `nf`, so its transcripts always carry the name `default`, and a variant run that included it would replace the default run's `pasted` transcripts. The harness then compares the variant with the default build on F2, F3 and the tuning questions, using only the task-trials that both builds ran. It reports each build's correct answers, its median number of `nf` calls and its number of throwaway search scripts. The rule is to merge the command only if the variant answers correctly at least as often as the default build and needs either fewer `nf` calls or fewer throwaway search scripts. The verdict appears under `catalog_search_comparison` in the results file.
+Always pass `--arms skill` with a variant. The `pasted` arm does not run `nf`, so its transcripts always carry the name `default`, and a variant run that included it would replace the default run's `pasted` transcripts. The harness then compares the variant with the default build on F2, F3 and the tuning questions, using only the task-trials that both builds ran. It reports each build's correct answers, its median number of `nf` calls and its number of throwaway search scripts, and it says to merge the change only if the variant answers correctly at least as often as the default build and needs either fewer `nf` calls or fewer throwaway search scripts. The verdict appears under `variant_comparison` in the results file.
 
 ## Tests
 
-`test/unit/self-explain.test.ts` tests the harness without the API. It stands in a scripted client for the Messages API and a small stand-in for `nf`, and runs every arm, the predicates, the criteria, the comparison of variants and the cost projection against them. `npm test` runs it.
+`test/unit/self-explain.test.ts` tests the harness without the API. It stands in a scripted client for the Messages API and a small stand-in for `nf`, and runs every arm, the framing, the skill tool, the predicates, the criteria, the comparison of variants and the cost projection against them. `npm test` runs it.
 
 ## Data and licence
 
