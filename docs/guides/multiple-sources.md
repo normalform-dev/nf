@@ -173,7 +173,7 @@ Leave out `--source shop,archive` and the run uses only the first source in the 
   },
 ```
 
-Through `nf mcp`, which takes no `--source`, the same error's `next` says to set `sources: "many"` in the script's `meta`, because the `run` tool gives such a script every source of the server.
+A name that nf.yaml does not configure, such as `source("archve")`, gets a different `next` from `nf run`: it says that nf.yaml has no source by that name and lists the sources it does have, because adding the name to `--source` would only fail again. Through `nf mcp`, which takes no `--source`, the same error's `next` says to set `sources: "many"` in the script's `meta`, because the `run` tool gives such a script every source of the server.
 
 A script that writes `` source("archive")`SELECT ...` `` uses the source itself as a tag. It fails with a `TypeError` whose message says to write `` source("archive").sql`SELECT ...` `` instead.
 

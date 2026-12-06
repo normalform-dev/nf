@@ -18,7 +18,7 @@ import {
   type Owner,
   SCRIPT_GLOBALS,
 } from "../../src/runtime/hints.js";
-import { run } from "../../src/runtime/run.js";
+import { configuredSourceNext, run } from "../../src/runtime/run.js";
 import { fakeAdapter, opts } from "./fake.js";
 
 const tmp = mkdtempSync(join(tmpdir(), "nf-hints-"));
@@ -906,6 +906,31 @@ describe("a misspelled member or global", () => {
         "RangeError: source archive is not configured for this run. Configured: shop",
       next: 'A run has only the sources that --source names, or the first source in nf.yaml without it, so pass every source the script uses, the default first, such as --source shop,archive, and set meta.sources to "many". nf sources lists the sources nf.yaml configures.',
     });
+  });
+
+  it("tells nf run which sources nf.yaml has when the script names a source that nf.yaml lacks", async () => {
+    // nf run passes this advice: --source only for a name that nf.yaml configures, so a misspelled name is not
+    // sent to --source, where it would fail again.
+    const missingSourceNext = configuredSourceNext(["shop", "archive"]);
+    const lacks = async (name: string) =>
+      (
+        await run(
+          opts(
+            `export default async () => source("${name}").sql\`SELECT 1\``,
+            fakeAdapter("shop", []),
+            { missingSourceNext },
+          ),
+        )
+      ).envelope.error;
+    expect(await lacks("archve")).toMatchObject({
+      code: "SCRIPT_ERROR",
+      message:
+        "RangeError: source archve is not configured for this run. Configured: shop",
+      next: "nf.yaml has no source archve. Its sources: shop, archive.",
+    });
+    expect((await lacks("archive"))!.next).toMatch(
+      /^A run has only the sources that --source names, .* --source shop,archive, /,
+    );
   });
 
   it("keeps the generic next for a RangeError the script makes itself", async () => {

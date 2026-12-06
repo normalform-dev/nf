@@ -3259,6 +3259,19 @@ function cliSourceNext(name: string, sources: string[]): string {
 }
 
 /**
+ * The advice of nf run for a source the run lacks, given the sources nf.yaml configures: --source for one that
+ * nf.yaml has, and the configured names for one it does not, such as a misspelled name.
+ */
+export function configuredSourceNext(
+  configured: string[],
+): (name: string, sources: string[]) => string {
+  return (name, sources) =>
+    configured.includes(name)
+      ? cliSourceNext(name, sources)
+      : `nf.yaml has no source ${name}. Its sources: ${configured.join(", ")}.`;
+}
+
+/**
  * A tuple IN list over the primary key, as statement parts. The key's names come from the catalog as
  * stored, so they are quoted exactly as they are, with no folding.
  */
