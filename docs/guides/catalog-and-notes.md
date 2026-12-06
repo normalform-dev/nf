@@ -124,10 +124,10 @@ The last progress line names the note, and the envelope's `notes` lists its id:
   ...
   q5 · shop · catalog.profile orders.status · 3 rows · 19 ms
   q1 · shop · catalog.profile("orders") · 4 columns
-  note note_e41ee648253252dc · orders.status · proposed
+  note note_c56435d1307e2688 · orders.status · proposed
 ```
 
-When the run returns, `nf` writes the note to `examples/.nf/notes/shop/note_e41ee648253252dc.json`, because the notes folder is `.nf/notes/` beside `nf.yaml` unless `--notes-dir`, `NF_NOTES_DIR` or the `notes` field of `nf.yaml` names another. The shop's source does not set `notes.accept`, so it takes the default, `auto`: `nf` writes the note as accepted, with `accepted_by` set to `auto:` and the run's id, and the next run sees it at once. A run that fails writes no notes. In your own project, commit `.nf/notes/`, so that a person can review what runs wrote, as they review code: the `.nf/.gitignore` that `nf` writes ignores everything in `.nf/`, such as the runs, types, conformance reports and token key, except the notes and saved scripts. A script may write notes in `observe` mode, because notes go to the notes folder and never to the database.
+When the run returns, `nf` writes the note to `examples/.nf/notes/shop/note_c56435d1307e2688.json`, because the notes folder is `.nf/notes/` beside `nf.yaml` unless `--notes-dir`, `NF_NOTES_DIR` or the `notes` field of `nf.yaml` names another. The shop's source does not set `notes.accept`, so it takes the default, `auto`: `nf` writes the note as accepted, with `accepted_by` set to `auto:` and the run's id, and the next run sees it at once. A run that fails writes no notes. In your own project, commit `.nf/notes/`, so that a person can review what runs wrote, as they review code: the `.nf/.gitignore` that `nf` writes ignores everything in `.nf/`, such as the runs, types, conformance reports and token key, except the notes and saved scripts. A script may write notes in `observe` mode, because notes go to the notes folder and never to the database.
 
 Every ref in `evidence` must name a call of the same run, on the same source as the note, that finished before the note was written. A ref that breaks this rule ends the run with `BAD_ARGS`, even when the script catches the exception, with a message such as `notes.propose: q9 is not an evidence entry of this run`.
 
@@ -204,7 +204,7 @@ The notes are files, so a person can read them, edit their `text` or delete them
 {
   "notes": [
     {
-      "id": "note_e41ee648253252dc",
+      "id": "note_c56435d1307e2688",
       "source": "shop",
       "subject": {
         "schema": "public",
@@ -228,7 +228,7 @@ The notes are files, so a person can read them, edit their `text` or delete them
 
 To check a note's evidence, read the run's envelope with `npx nf runs show <run id> --config examples/nf.yaml` and find the entry whose ref the note cites. Two commands record a person's decision, and no run changes it afterwards:
 
-- `npx nf notes accept note_e41ee648253252dc --by dana --config examples/nf.yaml` makes the note dana's. Later runs still read it, but a run that tries to update or delete it ends with `REFUSED`, so only a person changes it from then on.
+- `npx nf notes accept note_c56435d1307e2688 --by dana --config examples/nf.yaml` makes the note dana's. Later runs still read it, but a run that tries to update or delete it ends with `REFUSED`, so only a person changes it from then on.
 - `npx nf notes reject <id> --config examples/nf.yaml` sets the note's status to `rejected`. No run sees it, changes it, deletes it or writes the same text about the same column again.
 
 A team that wants a person to check every note before any run sees it sets `notes.accept: manual` on the source in `nf.yaml`. A run then writes each note with the status `proposed`, and it reaches later runs only after `nf notes accept`:
