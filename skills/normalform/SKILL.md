@@ -51,7 +51,7 @@ Every run has limits on statements, rows, seconds and result bytes, which `nf gu
 
 Every error has a `code`, a `next` sentence that says what to do, and `see`, the `nf guide` topic that explains it. [references/recovery.md](references/recovery.md) lists every code with its owner, who decides what you do.
 
-- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix only what the error names, as `error.next` says, and keep the result what the script was meant to return: a budget error changes how a value is computed, not what is returned, and the fix adds no counts or checks. Run the fixed script once, and when it succeeds, answer.
+- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix only what the error names, as `error.next` says, and keep the result what the script was meant to return: a budget error changes how the script computes its result (aggregate in SQL, merge statements), and the fix adds no columns, rows, counts or checks the question did not ask for. When the answer itself is larger than the result budget, `save()` the rows and return the file as `nf guide BUDGET_EXCEEDED` shows. Run the fixed script once, and when it succeeds, answer.
 - **An operator owns it** (such as `SIGN_ON_FAILED`, `BAD_CONFIG`, `NO_CONFIG` or `DENIED`). Stop and tell the person what the message says.
 - **Approval owns it** (`APPROVAL_REQUIRED`, `CHANGE_DRIFTED`). Stop and tell the person; only they decide.
 - **nf owns it** (`INTERNAL`). Tell the person, with the run id and the message.
