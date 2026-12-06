@@ -2,6 +2,8 @@
 
 This harness tests whether an agent that is given nothing but `nf` itself learns to use the whole scripting surface: notes, column checks, several sources in one script, budgets, propose mode, field notes, Toolbox tools, restricted columns and recovery from errors. The agent gets no description of `nf` beyond what `nf` prints, so the harness measures how well `nf` explains itself. It compares that agent with three others, one that also reads the `normalform` skill, one that works through `nf mcp`, and one that receives the full script API in its prompt, which is the benchmark's arm C.
 
+The results of the first run, on Haiku, are in [RESULTS.md](RESULTS.md).
+
 The harness never changes `nf`, and it imports the benchmark's libraries in `bench/lib/` without changing them, so its answers are scored exactly as the benchmark scores them.
 
 ## The four arms
