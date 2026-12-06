@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 
 	"github.com/googleapis/mcp-toolbox/internal/sources"
@@ -42,6 +43,8 @@ import (
 )
 
 // The names of the query tools, which an attached tool may not take.
+var copyStream = regexp.MustCompile(`(?is)^\s*copy\b.*\b(stdout|stdin)\b`)
+
 var queryTools = map[string]bool{"execute": true, "describe": true, "explain": true, "catalog": true}
 
 func schema(props map[string]any, required ...string) map[string]any {
@@ -103,6 +106,10 @@ func addQueryTools(s *mcp.Server, pg *postgresDB) {
 		}
 		if a.TimeoutMs != nil {
 			timeout, _ = a.TimeoutMs.Int64()
+		}
+		// A COPY to STDOUT or from STDIN sends a data stream, not rows, as the native adapter says when it refuses one.
+		if copyStream.MatchString(a.SQL) {
+			return errorResult(&dbError{Code: "OTHER", Message: "COPY to STDOUT or from STDIN is not supported: its data does not arrive as rows. Read the rows with SELECT instead"}), nil
 		}
 		r, err := pg.read(ctx, a.SQL, a.Params, maxRows, int(timeout), true)
 		if err != nil {

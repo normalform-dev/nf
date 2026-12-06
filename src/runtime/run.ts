@@ -12,6 +12,7 @@ import type {
   Identity,
   Transaction,
 } from "../../spec/adapter.js";
+import type { ToolboxAdapter } from "../adapters/toolbox/index.js";
 import {
   type AcceptPolicy,
   buildNote,
@@ -134,6 +135,11 @@ export interface SourceSpec {
    * source is checked against in every mode, on top of the card's guard. nf.yaml sets it as a source's block.
    */
   block?: { statements: string[]; routines: string[] };
+  /**
+   * The Toolbox tools attached to a toolbox source (src/adapters/toolbox). A script calls them as tools.<name>, and
+   * the adapter's callTool runs each one as Toolbox runs it, instead of nf preparing a statement from it.
+   */
+  tools?: string[];
 }
 
 export interface RunOptions {
@@ -699,6 +705,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const cards = new Map<string, DialectCard>();
   /** The restricted columns of each source that has any. Every result of a statement on such a source passes through restrictResult. */
   const restricted = new Map<string, Restricted>();
+  /** The Toolbox tools attached to the run's toolbox sources, each with its source. */
+  const attached = new Map<string, string>();
+  /** Whether a call is one of those tools, which the adapter's callTool runs instead of execute. */
+  const toolOf = (ev: EvidenceEntry) =>
+    ev.kind === "tool" &&
+    ev.tool !== undefined &&
+    attached.get(ev.tool) === ev.source;
   const envSources: Envelope["sources"] = [];
   const evidence: EvidenceEntry[] = [];
   const changes: Envelope["changes"] = [];
@@ -904,12 +917,37 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     // meta is read without the args, as nf check reads it, because meta.args is what the args are checked against.
     // The tools the run offers depend on the toolset and the sources only, so the meta is read with them before
     // the identity is verified, which may reach an authorization server.
+    // The tools attached to the run's toolbox sources. A source with restricted columns offers none, because a tool's
+    // result has no column origins that the restricted check could read.
+    for (const name of sourceNames)
+      for (const tool of opts.sources[name]?.tools ?? []) {
+        if (opts.sources[name]!.restricted?.length)
+          throw new UsageError(
+            `source ${name} restricts columns, so its Toolbox tools cannot run: their results do not say which columns they read. Remove restricted, or move the tools to another source`,
+            "BAD_CONFIG",
+          );
+        if (attached.has(tool))
+          throw new UsageError(
+            `the tool ${tool} is attached to two sources, ${attached.get(tool)} and ${name}; rename one of them`,
+            "BAD_CONFIG",
+          );
+        attached.set(tool, name);
+      }
+    const attachedList = [...attached].map(([name, source]) => ({
+      name,
+      source,
+    }));
     const offered = opts.toolbox
-      ? offeredTools(opts.toolbox, {
-          ...(opts.toolset !== undefined ? { toolset: opts.toolset } : {}),
-          sources: sourceNames,
-        }).map((t) => ({ name: t.name, source: t.source }))
-      : undefined;
+      ? [
+          ...offeredTools(opts.toolbox, {
+            ...(opts.toolset !== undefined ? { toolset: opts.toolset } : {}),
+            sources: sourceNames,
+          }).map((t) => ({ name: t.name, source: t.source })),
+          ...attachedList,
+        ]
+      : attached.size
+        ? attachedList
+        : undefined;
     meta = await readMeta(opts.script, sourceNames, offered);
     const argErrors = schemaErrors(meta.args, opts.args ?? {});
     if (argErrors.length)
@@ -1428,6 +1466,24 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         } else if (kind === "apply") {
           ev.token = String(c.token);
           keyParts = [sourceName, kind, ev.token];
+        } else if (
+          kind === "tool" &&
+          attached.get(String(c.tool)) === sourceName
+        ) {
+          // A Toolbox tool attached to the source: the sidecar runs it as Toolbox does, so nf has no statement to
+          // check or show. Its arguments are the call's identity in the journal.
+          ev.tool = String(c.tool);
+          ev.label ||= `tools.${ev.tool}`;
+          ev.params = [c.args ?? {}];
+          r = { text: "", canonical: "", params: [] };
+          keyParts = [
+            sourceName,
+            kind,
+            ev.tool,
+            "attached",
+            c.args ?? null,
+            options.limit ?? null,
+          ];
         } else if (kind === "tool") {
           if (!tools)
             throw new UsageError(
@@ -1712,6 +1768,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             : undefined;
           if (
             isSql &&
+            !toolOf(ev) &&
             limits.estimatedRows !== undefined &&
             adapter!.card.features.rowEstimate
           ) {
@@ -1789,11 +1846,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
                 timeoutMs + CALL_CANCEL_GRACE_MS,
               );
               try {
-                res = await adapter!.execute(
-                  tagged(adapter!, r!.text, ref),
-                  r!.params,
-                  { maxRows, timeoutMs, callId: ref },
-                );
+                res = toolOf(ev)
+                  ? await (adapter as ToolboxAdapter).callTool(
+                      ev.tool!,
+                      c.args,
+                      { maxRows, timeoutMs, callId: ref },
+                    )
+                  : await adapter!.execute(
+                      tagged(adapter!, r!.text, ref),
+                      r!.params,
+                      { maxRows, timeoutMs, callId: ref },
+                    );
               } finally {
                 clearTimeout(timer);
               }
@@ -3245,7 +3308,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         defaultSource,
         sources: sourceNames.map((name) => ({ name, card: cards.get(name) })),
         args: opts.args ?? {},
-        ...(tools ? { tools: tools.visible } : {}),
+        ...(tools || attached.size
+          ? { tools: [...(tools?.visible ?? []), ...attachedList] }
+          : {}),
       },
       call: (op, payload) => {
         // Once the script has settled, a call it did not await sends nothing new.

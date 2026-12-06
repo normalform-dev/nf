@@ -85,8 +85,10 @@ func columnOf(name string, oid uint32, typmod int32) column {
 }
 
 type postgresDB struct {
-	mu   sync.Mutex
-	conn *pgxpool.Conn
+	// Each statement takes its own connection from the pool Toolbox opened, so a run's parallel statements run at once.
+	pool *pgxpool.Pool
+	// mu guards tableColumns.
+	mu sync.Mutex
 	// The element type of each array type whose delimiter is a comma, read at sign-on.
 	elementOf map[uint32]uint32
 	// The columns of each table by OID, read the first time a result names it; nil for a relation that is not a table.
@@ -97,21 +99,14 @@ type postgresDB struct {
 
 const capMs = 30_000
 
-// openPostgres takes one connection from the pool Toolbox opened and holds it, then signs on.
+// openPostgres signs on to the pool Toolbox opened.
 func openPostgres(ctx context.Context, pool *pgxpool.Pool) (*postgresDB, error) {
-	conn, err := pool.Acquire(ctx)
-	if err != nil {
-		return nil, err
-	}
-	p := &postgresDB{conn: conn, elementOf: map[uint32]uint32{}, tableColumns: map[uint32]map[uint16]origin{}}
+	p := &postgresDB{pool: pool, elementOf: map[uint32]uint32{}, tableColumns: map[uint32]map[uint16]origin{}}
 	if err := p.signOn(ctx); err != nil {
-		conn.Release()
 		return nil, err
 	}
 	return p, nil
 }
-
-func (p *postgresDB) close() { p.conn.Release() }
 
 const identitySQL = `SELECT current_user AS u, r.rolsuper AS su, current_setting('server_version') AS v,
   current_setting('max_identifier_length')::int AS mil,
@@ -227,12 +222,18 @@ func postgresCard(version string, maxBytes any) map[string]any {
 // read runs one statement on the read path. maxRows < 0 reads every row. With origins, each column that is a plain
 // reference to a table's column gets that column as its origin.
 func (p *postgresDB) read(ctx context.Context, sql string, params []any, maxRows int, timeoutMs int, origins bool) (*result, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
 	if ctx.Err() != nil {
 		return nil, cancelledError()
 	}
-	pc := p.conn.Conn().PgConn()
+	conn, err := p.pool.Acquire(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, cancelledError()
+		}
+		return nil, mapError(err)
+	}
+	defer conn.Release()
+	pc := conn.Conn().PgConn()
 	bg := context.Background()
 	ms := max(1, min(timeoutMs, 24*3600*1000))
 	begin := fmt.Sprintf("BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = %d; SET LOCAL TimeZone = 'UTC'; "+
@@ -322,9 +323,12 @@ func (p *postgresDB) read(ctx context.Context, sql string, params []any, maxRows
 
 // describe prepares a statement without running it.
 func (p *postgresDB) describe(ctx context.Context, sql string) ([]column, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	sd, err := p.conn.Conn().PgConn().Prepare(ctx, "", sql, nil)
+	conn, err := p.pool.Acquire(ctx)
+	if err != nil {
+		return nil, mapError(err)
+	}
+	defer conn.Release()
+	sd, err := conn.Conn().PgConn().Prepare(ctx, "", sql, nil)
 	if err != nil {
 		return nil, mapError(err)
 	}
@@ -374,6 +378,8 @@ func (p *postgresDB) columnsOf(fields []pgconn.FieldDescription) ([]column, erro
 
 // addOrigins fills each column's origin from the row description, on the connection that ran the statement.
 func (p *postgresDB) addOrigins(pc *pgconn.PgConn, fields []pgconn.FieldDescription, cols []column) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	var missing []string
 	for _, f := range fields {
 		if f.TableOID == 0 {

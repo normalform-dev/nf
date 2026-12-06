@@ -5,6 +5,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { Adapter } from "../../spec/adapter.js";
+import { attachedToolNames } from "../adapters/toolbox/index.js";
 import { runConformance } from "../conformance/index.js";
 import { serveStdio } from "../mcp/index.js";
 import {
@@ -164,6 +165,9 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
       ...(s.restricted ? { restricted: s.restricted } : {}),
       notesAccept: s.notes?.accept ?? "auto",
       ...(s.block ? { block: s.block } : {}),
+      ...(s.type === "toolbox"
+        ? { tools: attachedToolNames(s.file!, s.source) }
+        : {}),
     };
   }
   return specs;

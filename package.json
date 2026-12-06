@@ -38,7 +38,7 @@
     "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts test/mapepire/daemon.test.ts",
     "test:mapepire": "vitest run test/mapepire --no-file-parallelism",
     "test:pg": "vitest run test/pg --no-file-parallelism",
-    "test:toolbox": "vitest run test/toolbox --no-file-parallelism",
+    "test:toolbox": "vitest run --config test/toolbox/vitest.config.ts",
     "build:toolbox": "bash scripts/build-toolbox.sh",
     "db:up": "podman compose up -d --wait || docker compose up -d --wait",
     "db:down": "podman compose down -v || docker compose down -v",

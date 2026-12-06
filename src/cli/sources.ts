@@ -74,7 +74,7 @@ export function configSources(cfg: Config): SourceEntry[] {
       from: cfg.path,
       type: s.type,
       engine:
-        s.type === "postgres"
+        s.type === "postgres" || s.type === "toolbox"
           ? "postgresql"
           : s.type === "mapepire"
             ? (s.engine ?? null)

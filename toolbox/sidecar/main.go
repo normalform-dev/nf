@@ -120,7 +120,6 @@ func main() {
 	})
 
 	err = server.Run(context.Background(), &mcp.StdioTransport{})
-	pg.close()
 	pgSource.PostgresPool().Close()
 	if err != nil && !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "EOF") {
 		fmt.Fprintf(os.Stderr, "nf-toolbox-sidecar: %v\n", err)
