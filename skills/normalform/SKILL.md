@@ -9,7 +9,7 @@ NormalForm answers a question about a database with one TypeScript script. The `
 
 ## 1. Read the guide first
 
-Your first call is the plain `nf guide`, or the `guide` tool with no topic, also when the task starts from an error, because only it prints the index of script globals. It also prints how to run a script, the sources, the limits and the error codes, so never rely on an API you remember. `nf guide <topic>` prints one part in full, such as `nf guide BUDGET_EXCEEDED`, and like `nf catalog` and `describe` it comes after the plain guide.
+Your first call is the plain `nf guide`, or the `guide` tool with no topic, also when the task starts from an error, because only it prints the index of script globals. It also lists the sources, limits and error codes, so never rely on an API you remember. `nf guide <topic>` prints one part in full, such as `nf guide BUDGET_EXCEEDED`, and like `nf catalog` and `describe` it comes after the plain guide.
 
 When `nf` stops with `NO_CONFIG`, it found no `nf.yaml`. Ask the person where the file is and pass it with `--config`; do not write one yourself.
 
@@ -19,7 +19,7 @@ When `nf` stops with `NO_CONFIG`, it found no `nf.yaml`. Ask the person where th
 
 **Count the unit the question counts.** "How many customers" counts distinct customers, and "how many orders" counts orders. A join repeats a thing once for each row it matches, so count the distinct key of the things the question counts rather than the joined rows, as [references/features.md](references/features.md) shows.
 
-Then a new question takes three steps, of which the first two are `nf` calls; repairing a failed script follows section 7 instead:
+Then a new question takes three steps; repairing a failed script follows section 7 instead:
 
 1. **Explore.** Find the tables and columns the question needs, and read their field notes first. `nf catalog` lists the tables and `nf catalog <table>` gives one table's columns and keys, a small script with `catalog.notes`, `catalog.search`, `catalog.sample` or `catalog.profile` reads notes or finds a column by meaning, and through MCP `search` and `describe` do both. Run a small query to check a value you are unsure of, such as the spelling of a status. Before you count or group by a text column, look at a sample of its values, because one value may list several items or spell one thing several ways, and decide from the question what one thing is.
 2. **Answer with one script.** Aggregate in SQL, run independent statements with `parallel`, and return the answer itself.
@@ -65,7 +65,7 @@ Every run has limits on statements, rows, seconds and result bytes, which `nf gu
 
 Every error has a `code`, a `next` sentence that says what to do, and `see`, its guide topic. [references/recovery.md](references/recovery.md) lists every code with its owner, who decides what you do. A repair is not a new question, so this section wins over section 2.
 
-- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix only what the error names, as `error.next` says, and keep the result what the script was meant to return: a budget error changes how the script computes it, as section 6 says, and the fix adds no columns, rows, counts or checks. After the plain guide, read what the error names without running a script: `nf guide <CODE>`, `nf catalog [table]` (also where `error.next` names a `catalog` call) and `nf notes list` for field notes, or through MCP the `guide`, `describe` and `search` tools. Then make the fixed script your next run, with no value sample, null or tie check or notes script before it, and put any doubt about what the fix did not touch in your reply, not in another run.
+- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix only what the error names, as `error.next` says, and keep the result what the script was meant to return: a budget error changes how the script computes it, as section 6 says, and the fix adds no columns, rows, counts or checks. After the plain guide, read what the error names without running a script: `nf guide <CODE>`, `nf catalog [table]` and `nf notes list --status accepted` for field notes, or through MCP the `guide`, `describe` and `search` tools. A lookup that `error.next` names, such as a `catalog` call or `.explain()`, goes through these or into the fixed script. Then make the fixed script your next run, with no value sample, null or tie check or notes script before it, and put any doubt about what the fix did not touch in your reply, not in another run.
 - **An operator owns it** (such as `SIGN_ON_FAILED`, `BAD_CONFIG`, `NO_CONFIG` or `DENIED`). Stop and tell the person what the message says.
 - **Approval owns it** (`APPROVAL_REQUIRED`, `CHANGE_DRIFTED`). Stop and tell the person; only they decide.
 - **nf owns it** (`INTERNAL`). Tell the person, with the run id and the message.
