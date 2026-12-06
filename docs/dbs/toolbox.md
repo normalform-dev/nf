@@ -83,7 +83,7 @@ sources:
       routines: [dblink, dblink_exec, pg_advisory_lock, pg_try_advisory_lock, query_to_xml]
 ```
 
-`file` is relative to `nf.yaml`, and `source` may be left out when the file has one source. Copy the full `block:` list from [examples/toolbox/nf.yaml](../../examples/toolbox/nf.yaml): it holds the routines that [the guard of observe mode](../reference.md#the-guard-of-observe-mode) refuses on a `postgres` source, which a Toolbox source does not refuse without it.
+`file` is relative to `nf.yaml`, and `source` may be left out when the file has one source. `nf` refuses a Toolbox source whose user may write, as it does any source; set `allowWritableReader: true` on it only if you accept the read-only transaction as the one guard, as [Security](../security.md#allowwritablereader) explains. Copy the full `block:` list from [examples/toolbox/nf.yaml](../../examples/toolbox/nf.yaml): it holds the routines that [the guard of observe mode](../reference.md#the-guard-of-observe-mode) refuses on a `postgres` source, which a Toolbox source does not refuse without it.
 
 ## Run a script
 

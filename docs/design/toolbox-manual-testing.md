@@ -310,7 +310,7 @@ NF_PGDATABASE=shop_manual npm run test:pg
 NF_PGDATABASE=shop_manual npm run test:toolbox
 ```
 
-`npm test` passes 941 tests and `test:pg` passes 305. `test:toolbox` passes 151 and skips 47: those are the PostgreSQL tests that need a writer, the native guard list, effects analysis or native settings, listed by reason in `test/toolbox/not-on-toolbox.ts`.
+`npm test` passes 941 tests and `test:pg` passes 305. `test:toolbox` passes 152 and skips 47: those are the PostgreSQL tests that need a writer, the native guard list, effects analysis or native settings, listed by reason in `test/toolbox/not-on-toolbox.ts`.
 
 ## Clean up
 

@@ -1,6 +1,6 @@
 // The PostgreSQL tests that do not run on a Toolbox source, by reason. test/toolbox/vitest.config.ts skips them by
 // name, written as vitest writes it, with " > " between a describe block and its test; every other test of the in-process files of test/pg runs through the Toolbox sidecar. Each reason is a
-// difference that docs/toolbox.md states.
+// difference that docs/dbs/toolbox.md states.
 export const notOnToolbox: Record<string, string[]> = {
   // The sidecar serves the read path only (level 2): a Toolbox source has no writer, so propose and apply are refused.
   writer: [
@@ -36,7 +36,7 @@ export const notOnToolbox: Record<string, string[]> = {
     "the attempts of the gate, each of which returns tokens or is refused > a proposed change's token is keyed, so it cannot confirm a guessed restricted value",
     "trace tags > leave the evidence of a write the engine rejects as it is without tags",
   ],
-  // The sidecar's card has an empty guard: the source's block: list in nf.yaml is the check, and docs/toolbox.md
+  // The sidecar's card has an empty guard: the source's block: list in nf.yaml is the check, and examples/toolbox/nf.yaml
   // gives the one to use.
   guard: [
     "the guard refuses the card's side-effect routines in observe mode > refuses pg_advisory_lock before it is sent, so no lock is taken",

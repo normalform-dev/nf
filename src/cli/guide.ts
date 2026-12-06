@@ -7,13 +7,14 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Adapter } from "../../spec/adapter.js";
+import { attachedTools } from "../adapters/toolbox/index.js";
 import { UsageError } from "../runtime/errors.js";
 import { hintOf } from "../runtime/hints.js";
 import { type Limits, resolveLimits } from "../runtime/meta.js";
 import { render } from "../runtime/render.js";
 import { listSavedScripts } from "../scripts/index.js";
 import { listTools, type Toolbox } from "../toolbox/index.js";
-import { type Config, loadConfig } from "./config.js";
+import { type Config, loadConfig, resolveSource } from "./config.js";
 import {
   folderWarnings,
   notesFolderOf,
@@ -956,7 +957,19 @@ export async function inputOfConfig(
     notesDir: notesDir?.path ?? null,
     runsDir: runsFolder(opts.folders?.runs, cfg).path,
     scriptsDir: scriptsDir.path,
-    tools: cfg.toolbox ? listTools(cfg.toolbox as Toolbox) : [],
+    tools: [
+      ...(cfg.toolbox ? listTools(cfg.toolbox as Toolbox) : []),
+      // The tools a type: toolbox source's file attaches to it.
+      ...chosen.flatMap((n) => {
+        const s = cfg.sources[n]!;
+        if (s.type !== "toolbox") return [];
+        const r = resolveSource(cfg, n);
+        return attachedTools(r.file!, r.source).map((t) => ({
+          ...t,
+          source: n,
+        }));
+      }),
+    ],
     scripts,
     ...(opts.offline ? { offline: true } : {}),
   };

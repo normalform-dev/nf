@@ -498,6 +498,7 @@ export function loadConfig(
         "restricted",
         "notes",
         "block",
+        "allowWritableReader",
       ]);
       if (typeof v.file !== "string" || !v.file.trim())
         throw new UsageError(
@@ -643,6 +644,14 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
   }
   if (out.type === "toolbox") {
     out.file = resolve(dirname(cfg.path), out.file!);
+    if (
+      out.allowWritableReader !== undefined &&
+      typeof out.allowWritableReader !== "boolean"
+    )
+      throw new UsageError(
+        `sources.${name}.allowWritableReader: use true or false`,
+        "BAD_CONFIG",
+      );
     return out;
   }
   if (typeof out.port === "string") out.port = Number(out.port);

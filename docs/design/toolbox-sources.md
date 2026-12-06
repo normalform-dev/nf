@@ -69,11 +69,11 @@ The four query tools carry an `outputSchema`, and their names are fixed by the p
 
 `spec/toolbox-protocol.md` writes this down: the start command, the `nf/source` contents of `initialize`, and the input and output schemas of the four query tools, which are the shapes `spec/adapter.d.ts` already defines. `spec/adapter.d.ts` does not change.
 
-The dialect card still exists, but the sidecar supplies it. It holds facts the agent needs in order to write correct SQL, such as the parameter style, identifier quoting and the limit syntax, and it is not policy. The identity is reported in every envelope, together with Toolbox's read-only answer, so that a person can see what the run was allowed to do. `nf` does not refuse a source because its identity could write.
+The dialect card still exists, but the sidecar supplies it. It holds facts the agent needs in order to write correct SQL, such as the parameter style, identifier quoting and the limit syntax, and it is not policy. The identity is reported in every envelope, together with Toolbox's read-only answer, so that a person can see what the run was allowed to do. As built, the runtime keeps its usual identity checks, as "What nf still checks" says, and the envelope does not yet show Toolbox's read-only answer.
 
 ## What nf still checks
 
-As built, the runtime also keeps its usual identity checks on a Toolbox source: it refuses a reading identity that is unsafe or may write, and a Toolbox source cannot set `allowWritableReader`. The sidecar refuses `COPY` to STDOUT or from STDIN, as the native adapter does, because its data does not arrive as rows.
+As built, the runtime also keeps its usual identity checks on a Toolbox source: it refuses a reading identity that is unsafe, and one that may write unless the source sets `allowWritableReader`. The sidecar refuses `COPY` to STDOUT or from STDIN, as the native adapter does, because its data does not arrive as rows.
 
 Before a call goes to the sidecar, `nf` applies everything that belongs to the script or that the user configured in `nf.yaml`: one statement per call, the run's row, time and call budgets, the source's `block:` list, and its `restricted:` columns. Restricted columns need each result column's origin, which the Postgres sidecar reports from pgx's field descriptions. A future engine that cannot report origins would refuse a source with restricted columns, as the runtime already does for any adapter without `columnOrigin`.
 
@@ -135,6 +135,7 @@ User-facing docs change with the feature: `docs/toolbox.md`, `docs/reference.md`
 - `nf mcp` does not list a source's attached tools as MCP tools of their own; scripts reach them.
 - An attached tool's rows are fetched whole and cut at the call's limit afterwards.
 - A source with `restricted:` columns and attached tools fails every run, even one that calls no tool.
+- Toolbox's own `IsReadOnly()` answer, which the sidecar reports, is not shown in the envelope.
 - Nothing checks that one file is listed both under the `toolbox:` import and as a `type: toolbox` source.
 
 ## For approval

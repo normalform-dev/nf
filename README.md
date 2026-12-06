@@ -158,7 +158,7 @@ NormalForm fits when an agent answers questions about a database that it should 
 - Bulk exports and loads belong to the database's own tools, because each run stops at its row and byte budgets.
 - An application that must write without a person's approval cannot use `apply`.
 - Restricted columns keep values out of an honest script's results but cannot stop a script written to extract them, as [Security](docs/security.md) explains.
-- NormalForm ships an adapter for PostgreSQL and reads [Db2 for i](docs/dbs/db2i.md) through Mapepire, a server that `nf` starts on your machine to reach the IBM i. Its Java files are built once from a clone of this repository, as that page explains, because the installed package does not include the build script. Any other database needs a [connector](docs/connectors.md), a JavaScript module that you write. [Supported databases](docs/README.md#supported-databases) lists the guide for each.
+- NormalForm ships an adapter for PostgreSQL and reads [Db2 for i](docs/dbs/db2i.md) through Mapepire, a server that `nf` starts on your machine to reach the IBM i. Its Java files are built once from a clone of this repository, as that page explains, because the installed package does not include the build script. It can also read PostgreSQL through [MCP Toolbox](docs/dbs/toolbox.md), from a Toolbox `tools.yaml`, with a sidecar built once with Go. Any other database needs a [connector](docs/connectors.md), a JavaScript module that you write. [Supported databases](docs/README.md#supported-databases) lists the guide for each.
 
 ## Where to go next
 

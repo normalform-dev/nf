@@ -10,6 +10,7 @@ import { describe, expect, it } from "vitest";
 import { connectToolbox } from "../../src/adapters/toolbox/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { connectSource } from "../../src/cli/connector.js";
+import { inputOfConfig } from "../../src/cli/guide.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { run, type SourceSpec } from "../../src/runtime/run.js";
 
@@ -96,6 +97,24 @@ describe("a toolbox source in nf.yaml", () => {
     } finally {
       await a.close();
     }
+  });
+
+  it("lists the file's tools in nf guide, and takes allowWritableReader", async () => {
+    const cfg = config(
+      "type: toolbox\nfile: tools.yaml\nallowWritableReader: true",
+    );
+    expect(resolveSource(cfg, "shop").allowWritableReader).toBe(true);
+    const input = await inputOfConfig(cfg, undefined, { offline: true });
+    expect(input.tools).toContainEqual(
+      expect.objectContaining({
+        name: "region-revenue",
+        source: "shop",
+        parameters: {
+          properties: { region: { type: "string" } },
+          required: ["region"],
+        },
+      }),
+    );
   });
 
   it("refuses a field that a toolbox source does not take, and a missing file", () => {

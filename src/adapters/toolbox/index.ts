@@ -392,12 +392,23 @@ export async function connectToolbox(
 
 const QUERY_TOOLS = new Set(["execute", "describe", "explain", "catalog"]);
 
+/** A tool a Toolbox file attaches to a source, as nf guide lists it. */
+export interface AttachedTool {
+  name: string;
+  description: string;
+  /** The parameters the file lists. A prebuilt tool's own parameters come from Toolbox, so the description says so. */
+  parameters: {
+    properties: Record<string, Record<string, unknown>>;
+    required: string[];
+  };
+}
+
 /**
- * The names of the tools a Toolbox file attaches to the source, read without filling in its variables, so that a
- * script's meta can be checked before the sidecar starts. The sidecar decodes them itself: a tool it cannot serve,
- * such as one that needs an authService, is still named here, and a call to it fails with the sidecar's reason.
+ * The tools a Toolbox file attaches to the source, read without filling in its variables, so that a script's meta
+ * can be checked before the sidecar starts. The sidecar decodes them itself: a tool it cannot serve, such as one that
+ * needs an authService, is still named here, and the run's warnings name it.
  */
-export function attachedToolNames(file: string, source?: string): string[] {
+export function attachedTools(file: string, source?: string): AttachedTool[] {
   let docs: Record<string, unknown>[];
   try {
     docs = parseAllDocuments(readFileSync(file, "utf8")).map(
@@ -419,8 +430,35 @@ export function attachedToolNames(file: string, source?: string): string[] {
         typeof d.name === "string" &&
         !QUERY_TOOLS.has(d.name),
     )
-    .map((d) => d.name as string);
+    .map((d) => {
+      const listed = Array.isArray(d.parameters)
+        ? (d.parameters as Record<string, unknown>[])
+        : undefined;
+      const properties: Record<string, Record<string, unknown>> = {};
+      const required: string[] = [];
+      for (const p of listed ?? []) {
+        properties[String(p.name)] = { type: p.type ?? "unknown" };
+        if (p.required !== false && p.default === undefined)
+          required.push(String(p.name));
+      }
+      const description =
+        typeof d.description === "string" ? d.description : "";
+      return {
+        name: d.name as string,
+        description:
+          listed ||
+          !String(d.type).startsWith("postgres-") ||
+          d.type === "postgres-sql"
+            ? description
+            : `${description.replace(/\.\s*$/, "")} (a ${String(d.type)} tool, whose parameters MCP Toolbox defines).`.trim(),
+        parameters: { properties, required },
+      };
+    });
 }
+
+/** The names of the tools a Toolbox file attaches to the source. */
+export const attachedToolNames = (file: string, source?: string) =>
+  attachedTools(file, source).map((t) => t.name);
 
 /** Columns read off the rows of a tool result, which gives no types. */
 function inferColumns(rows: Record<string, unknown>[]): Column[] {
