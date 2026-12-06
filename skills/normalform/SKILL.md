@@ -28,7 +28,7 @@ Then most questions take three steps, each one `nf` call:
 Whoever asked reads the script's result as the answer table, so it holds exactly what the question asks for:
 
 - **The columns the question asks for, in its order, and nothing else.** Leave out ids, counts and helper or diagnostic columns unless the question asks for them. A figure that supports the answer belongs in your reply or a separate run, never in the answering script's result.
-- **One flat table of rows, or a single value** when the question asks for one. Never an object that wraps the rows, several result sets side by side, or the raw output of `parallel`.
+- **One flat table of rows, or a single value** when the question asks for one table or one value, which most questions do. Then never return an object that wraps the rows, several result sets side by side, or the raw output of `parallel`. A question that asks for several separate things, and a proposal's report, are the exceptions.
 - **The number of rows the question implies.** "Which one is the highest" means one row, "the top three" three, and "list every" all that qualify. The question's wording decides whether tied rows all appear or only one, and in what order.
 
 **Before you answer, compare the result with the question.** Count its columns and check their order, count its rows, and check that every condition on your list is in the SQL. If anything differs, fix the script and run it again; never patch the answer by hand.
@@ -41,7 +41,7 @@ Whoever asked reads the script's result as the answer table, so it holds exactly
 
 **Never run `nf run --mode apply` and never pass `--approve`. Run the change in propose mode, then stop and give the person the change's token, its affected row count and its sample.**
 
-A proposal runs the statement in a transaction that is rolled back, so it writes nothing, and only the person applies it, by running the same script with `--mode apply --approve <token>` themselves. Through MCP, the `run` tool refuses apply mode, and refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
+A proposal runs the statement in a transaction that is rolled back, so it writes nothing, and only the person applies it, by running the same script and `--args` with `--mode apply --approve <token>` themselves. When the script came from stdin or the `run` tool, give them the file that the envelope names in `script.path`. Through MCP, the `run` tool refuses apply mode, and refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
 
 ## 5. Stay inside the budgets
 
