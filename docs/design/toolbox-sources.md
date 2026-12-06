@@ -22,6 +22,14 @@ These replace two parts of the original brief. The connection baseline from PR #
 
 `nf` could act as a client of Toolbox's existing MCP server, with no sidecar at all. That server offers only the tools a file configures, though. Ad hoc SQL would need an `execute-sql` tool, which returns untyped rows with no row limit, truncation flag or per-call deadline. Describe, explain and the catalog do not exist as such, and the nearest tools, such as `postgres-list-tables`, return a different shape on each engine, so `nf` would again need code for each engine. The sidecar adds exactly what the existing server lacks, in a form that does not change from engine to engine.
 
+## What the user does
+
+The user writes, or already has, a Toolbox `tools.yaml` with a source and its tools, and adds one entry to `nf.yaml` that points at it. That is the whole setup. `nf` starts the sidecar itself the first time a run uses the source, speaks MCP to it over the child process's standard input and output, and stops it when the run ends. The user never starts, configures or sees the sidecar, and it listens on no port or socket.
+
+The sidecar is a separate operating-system process because it is Go and `nf` is Node, in the same way that `nf` runs the JDBC bridge as a child process today. The ways to avoid a second process, compiling the Go code to WebAssembly or loading it into Node as a native addon, do not fit: WebAssembly cannot open the database's network connections, and a native addon needs a C build for every platform and can crash `nf` itself.
+
+In the MVP the sidecar binary must be built once, with `npm run build:toolbox`, before the first run, as the JDBC bridge is built with `scripts/build-mapepire.sh`. Shipping prebuilt binaries for each platform with `nf`'s package, so that this step disappears, is a follow-up.
+
 ## Configuration
 
 ```yaml
@@ -42,7 +50,7 @@ The existing Toolbox import does not change. A file listed under `toolbox:` in `
 
 ## The protocol
 
-The sidecar is started as `nf-toolbox-sidecar --tools-file <path> --source <name>`, in the way Toolbox's own server is started. It fills in the file's `${NAME}` and `${NAME:default}` references from its environment, using Toolbox's syntax, so passwords never appear in its arguments. It serves MCP over standard input and output. One sidecar process serves one source and holds one database connection, and it keeps reading messages while a statement runs, so that a cancel can reach it.
+`nf` starts the sidecar as `nf-toolbox-sidecar --tools-file <path> --source <name>`, the same arguments Toolbox's own server takes, so the sidecar can also be run by hand when debugging. It fills in the file's `${NAME}` and `${NAME:default}` references from its environment, using Toolbox's syntax, so passwords never appear in its arguments. It serves MCP over standard input and output. One sidecar process serves one source and holds one database connection, and it keeps reading messages while a statement runs, so that a cancel can reach it.
 
 What `nf` needs maps onto MCP as follows:
 
@@ -118,6 +126,7 @@ User-facing docs change with the feature: `docs/toolbox.md`, `docs/reference.md`
 - A writer source, and so propose and apply.
 - Tools that need an `authService` or an embedding model.
 - Toolbox definitions written inline in `nf.yaml`.
+- Prebuilt sidecar binaries shipped with `nf`, which would remove the one build step.
 - Toolbox's OpenTelemetry tracing; the sidecar passes Toolbox a no-op tracer.
 - Routing the existing `toolbox:` list and `--tools-file` imports through the sidecar.
 
