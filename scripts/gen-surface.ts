@@ -216,6 +216,8 @@ const ENVELOPE_DETAIL: Record<string, string> = {
     "Each entry gives the change's `token`, `verb`, `table`, `affected` rows and whether it was `applied`",
   budget:
     "It has `artifact_bytes` for `save()`, and `estimated_rows` when that limit is set",
+  warnings:
+    "nf also warns when a run in apply mode returned without proposing a token that `--approve` gave it, so that nothing was applied for that token",
 };
 
 /** The envelope's fields, from the schema's descriptions and ENVELOPE_DETAIL. */

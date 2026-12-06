@@ -4,6 +4,8 @@ This page reports the first full run of the harness that [README.md](README.md) 
 
 This is the first scoring. No revision round has run yet, so these results are the starting point that the design's two revision rounds work from, not the gate's final verdict.
 
+Adam has since changed the design. The evaluation now tests a database agent that has `nf` and the skill, with no `cold` arm, as [README.md](README.md) describes, and its revision rounds start from that design's own first scoring. The figures on this page stay as the record of the earlier design.
+
 ## How the run went
 
 The harness ran at commit `8a9e98f` with every model call on `claude-haiku-5-5` at effort `medium`, three trials per task and arm, seed 1 and a limit of 25 turns. The design names Sonnet, but Adam asked that every evaluation that needs a model use Haiku, so the `pasted` arm ran the benchmark's arm C prompt on Haiku too, and its figures cannot be compared with the full benchmark's Sonnet results. The BIRD data came from the host server on port 54339 that `bench/pg.mjs start` reports, and the shop copies were `nf_eval_shop` and its `_w` and `_a` copies in the compose container.
