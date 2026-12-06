@@ -109,15 +109,16 @@ The server writes nothing but protocol messages to stdout, and its progress line
 
 ## Toolbox sources
 
-A `type: toolbox` source reads through `nf`'s Toolbox sidecar, which opens the source with MCP Toolbox's own code. The sidecar keeps the reading identity's checks and runs each statement a script sends with `sql` alone in a read-only transaction that it rolls back, but some protections of a `postgres` source do not apply:
+A `type: toolbox` source reads through `nf`'s Toolbox sidecar, which opens the source with MCP Toolbox's own code. The sidecar keeps the reading identity's checks and runs each statement a script sends with `sql` alone and read-only: on PostgreSQL in a read-only transaction that it rolls back, and on MySQL on a connection whose session is read-only and which it closes after that one statement, so that nothing the statement leaves behind, such as a `GET_LOCK` lock or a session variable, outlasts it. Some protections of a `postgres` source do not apply:
 
 | Protection | On a Toolbox source |
 |---|---|
-| The guard of observe mode | The sidecar's card lists no routines. Set `block:` on the source to the list in [examples/toolbox/nf.yaml](../examples/toolbox/nf.yaml), which is the guard's list |
+| The guard of observe mode | The sidecar's card lists no routines. Set `block:` on the source to the list in [examples/toolbox/nf.yaml](../examples/toolbox/nf.yaml), which is the guard's list, or for MySQL in [examples/toolbox/mysql/nf.yaml](../examples/toolbox/mysql/nf.yaml) |
 | Functions and views that act outside the transaction | Not looked for at sign-on, so a function that calls `dblink_exec` or takes a session lock is refused only by the identity's privileges. Revoke `EXECUTE` from `PUBLIC` on such functions |
 | The writer | None: `propose` and `apply` are refused |
 | Attached tools | Run as Toolbox runs them, outside the read-only transaction and without `block:`. The envelope's `read_only` does not cover them. A tool that runs SQL text it is given, such as `postgres-execute-sql`, can do whatever the reading identity may do, so attach such tools only to a source whose identity holds `SELECT` alone |
-| Restricted columns | Kept for `sql` and `catalog`. A source with `restricted:` cannot have attached tools, because a tool's result does not say which columns it read |
+| Restricted columns | Kept for `sql` and `catalog` on PostgreSQL. A source with `restricted:` cannot have attached tools, because a tool's result does not say which columns it read. A MySQL source cannot have `restricted:` at all, because its results do not say which column each one reads |
+| The identity check on MySQL | Reads the account's own grants at every level, and counts `SUPER` and `FILE` as unsafe. It does not follow roles granted to the account, so a write privilege that comes from a role is not reported |
 
 The sidecar is a program that `nf` builds from the Toolbox source pinned in the repository and runs on your machine with `nf`'s environment, so the Toolbox file's `${NAME}` variables come from the same shell.
 

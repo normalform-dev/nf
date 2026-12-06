@@ -6,7 +6,7 @@ Status: proposed, third draft, waiting for approval. Branch `feat/toolbox-source
 
 A `type: toolbox` source lets `nf` query any database that MCP Toolbox for Databases can connect to, through one adapter and one protocol. The principle, agreed in discussion, is that **the Toolbox source is the contract**. The Toolbox file decides the connection, the identity the source signs on as, and the tools attached to it. `nf` is a way to query that source: it keeps the sandbox, the budgets, the evidence and the envelope, and it applies its own per-source checks before a call reaches Toolbox, but it no longer decides what a database identity may do.
 
-The protocol is MCP. A Go sidecar, built on Toolbox's own source and tool packages, is a standard MCP server on standard input and output. It offers the Toolbox tools attached to the source exactly as configured, plus four query tools whose output schemas are the same for every database: `execute`, `describe`, `explain` and `catalog`. On the `nf` side a single Toolbox adapter is an MCP client, built on the `@modelcontextprotocol/sdk` package that `nf` already uses. Adding a database means adding code to the sidecar behind the same four tools, not to `nf`. Because the sidecar is an ordinary MCP server, any agent can also use it directly. This MVP implements PostgreSQL only.
+The protocol is MCP. A Go sidecar, built on Toolbox's own source and tool packages, is a standard MCP server on standard input and output. It offers the Toolbox tools attached to the source exactly as configured, plus four query tools whose output schemas are the same for every database: `execute`, `describe`, `explain` and `catalog`. On the `nf` side a single Toolbox adapter is an MCP client, built on the `@modelcontextprotocol/sdk` package that `nf` already uses. Adding a database means adding code to the sidecar behind the same four tools, not to `nf`. Because the sidecar is an ordinary MCP server, any agent can also use it directly. This MVP implemented PostgreSQL; MySQL followed as the second engine, through the steps of [toolbox-new-engine.md](toolbox-new-engine.md).
 
 ## Decisions from the discussion
 
@@ -124,7 +124,7 @@ User-facing docs change with the feature: `docs/toolbox.md`, `docs/reference.md`
 
 ## Left out of the MVP
 
-- Every Toolbox source type other than `postgres`, including the other PostgreSQL-family types (`cloudsql-postgres`, `alloydb-postgres`, `cockroachdb`, `yugabytedb`), which would reuse most of the Postgres file.
+- Every Toolbox source type other than `postgres` and `mysql`, including the other PostgreSQL-family types (`cloudsql-postgres`, `alloydb-postgres`, `cockroachdb`, `yugabytedb`), which would reuse most of the Postgres file.
 - A writer source, and so propose and apply.
 - Tools that need an `authService` or an embedding model.
 - Toolbox definitions written inline in `nf.yaml`.

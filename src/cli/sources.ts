@@ -2,8 +2,9 @@
 // to each and the identity check a run makes before its script starts. Without --check nothing connects and no
 // password variable needs to be set, so the listing never prints a connection field.
 import { existsSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import type { Adapter } from "../../spec/adapter.js";
+import { toolboxEngine } from "../adapters/toolbox/index.js";
 import { DbError, SignOnError, UsageError } from "../runtime/errors.js";
 import { hintOf } from "../runtime/hints.js";
 import { checkContract } from "../runtime/run.js";
@@ -74,11 +75,16 @@ export function configSources(cfg: Config): SourceEntry[] {
       from: cfg.path,
       type: s.type,
       engine:
-        s.type === "postgres" || s.type === "toolbox"
+        s.type === "postgres"
           ? "postgresql"
-          : s.type === "mapepire"
-            ? (s.engine ?? null)
-            : null,
+          : s.type === "toolbox"
+            ? toolboxEngine(
+                resolve(dirname(cfg.path), String(s.file)),
+                s.source,
+              )
+            : s.type === "mapepire"
+              ? (s.engine ?? null)
+              : null,
       ...(s.type === "module" && typeof s.module === "string"
         ? { module: s.module }
         : {}),

@@ -26,7 +26,7 @@ Each example below is a tested script on the sample shop. `nf guide example <nam
 
 ## Tools on a Toolbox source
 
-A source whose `nf sources` entry shows `"type": "toolbox"` offers the tools of its MCP Toolbox file as `tools.<name>({ ... })`, which MCP Toolbox runs itself. Their rows come back like a `sql` call's, but each column's type is read off the values, so cast a number you compare or add up in a later `sql` call. A tool may return more rows than the call keeps: check `rows.truncated` as for `sql`. The source has no writer, so `propose` is refused on it.
+A source whose `nf sources` entry shows `"type": "toolbox"` offers the tools of its MCP Toolbox file as `tools.<name>({ ... })`, which MCP Toolbox runs itself. Their rows come back like a `sql` call's, but each column's type is read off the values, so cast a number you compare or add up in a later `sql` call. A tool may return more rows than the call keeps: check `rows.truncated` as for `sql`. The source has no writer, so `propose` is refused on it. Its engine may be PostgreSQL or MySQL: read `source(name).card` for the parameter style (`$1` or `?`) and the notes.
 
 ## Counting things, not joined rows
 

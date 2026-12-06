@@ -24,6 +24,7 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/googleapis/mcp-toolbox/internal/log"
 	"github.com/googleapis/mcp-toolbox/internal/sources"
+	"github.com/googleapis/mcp-toolbox/internal/sources/mysql"
 	"github.com/googleapis/mcp-toolbox/internal/sources/postgres"
 	"github.com/googleapis/mcp-toolbox/internal/util"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -75,17 +76,33 @@ func main() {
 	}
 	ctx := util.WithLogger(util.WithUserAgent(context.Background(), "nf-"+version), logger)
 
-	cfg, err := sources.DecodeConfig(ctx, "postgres", sourceName, decoderOf(srcDoc))
+	typ := srcDoc["type"].(string)
+	cfg, err := sources.DecodeConfig(ctx, typ, sourceName, decoderOf(srcDoc))
 	if err != nil {
 		fail(exitConfig, "source %s: %v", sourceName, err)
+	}
+	if ms, ok := cfg.(mysql.Config); ok && strings.EqualFold(ms.QueryParams["multiStatements"], "true") {
+		fail(exitConfig, "source %s: queryParams sets multiStatements, which would let one statement turn its session's read-only setting off: remove it", sourceName)
 	}
 	src, err := cfg.Initialize(ctx, noop.NewTracerProvider().Tracer("nf-toolbox-sidecar"))
 	if err != nil {
 		fail(exitSignOn, "source %s: %v", sourceName, err)
 	}
-	pgSource := src.(*postgres.Source)
-	pg, err := openPostgres(ctx, pgSource.PostgresPool())
+	// The engine is chosen by the source's own type, whose package gives the connection handle.
+	var e engine
+	var closePool func()
+	switch s := src.(type) {
+	case *postgres.Source:
+		closePool = s.PostgresPool().Close
+		e, err = openPostgres(ctx, s.PostgresPool())
+	case *mysql.Source:
+		closePool = func() { _ = s.MySQLPool().Close() }
+		e, err = openMySQL(ctx, s.MySQLPool())
+	default:
+		fail(exitConfig, "source %s: type %s is not served", sourceName, typ)
+	}
 	if err != nil {
+		closePool()
 		fail(exitSignOn, "source %s: sign-on failed: %v", sourceName, err)
 	}
 
@@ -95,13 +112,13 @@ func main() {
 	}
 
 	server := mcp.NewServer(&mcp.Implementation{Name: "nf-toolbox-sidecar", Version: version}, nil)
-	addQueryTools(server, pg)
+	addQueryTools(server, e)
 	for _, t := range attached {
-		addAttachedTool(ctx, server, t, src, pg)
+		addAttachedTool(ctx, server, t, src, e)
 	}
 	meta := map[string]any{
-		"card":     pg.card(),
-		"identity": pg.identity(),
+		"card":     e.card(),
+		"identity": e.identity(),
 		"readOnly": src.IsReadOnly(),
 		"source":   sourceName,
 		"warnings": warnings,
@@ -120,7 +137,7 @@ func main() {
 	})
 
 	err = server.Run(context.Background(), &mcp.StdioTransport{})
-	pgSource.PostgresPool().Close()
+	closePool()
 	if err != nil && !errors.Is(err, context.Canceled) && !strings.Contains(err.Error(), "EOF") {
 		fmt.Fprintf(os.Stderr, "nf-toolbox-sidecar: %v\n", err)
 		os.Exit(1)
@@ -174,6 +191,9 @@ func splitDocs(text string) ([]map[string]any, error) {
 	return docs, nil
 }
 
+// servedTypes are the Toolbox source types the sidecar has an engine for.
+var servedTypes = map[string]bool{"postgres": true, "mysql": true}
+
 func pickSource(docs []map[string]any, name string) (map[string]any, error) {
 	var found []map[string]any
 	for _, d := range docs {
@@ -196,8 +216,8 @@ func pickSource(docs []map[string]any, name string) (map[string]any, error) {
 	if _, ok := d["name"].(string); !ok {
 		return nil, fmt.Errorf("a source has no name")
 	}
-	if d["type"] != "postgres" {
-		return nil, fmt.Errorf("source %s has type %v: nf reaches only type postgres through Toolbox so far", d["name"], d["type"])
+	if !servedTypes[fmt.Sprint(d["type"])] {
+		return nil, fmt.Errorf("source %s has type %v: nf reaches only types postgres and mysql through Toolbox so far", d["name"], d["type"])
 	}
 	return d, nil
 }

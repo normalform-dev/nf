@@ -14,7 +14,7 @@ import (
 	"github.com/googleapis/mcp-toolbox/internal/util/parameters"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	// The Postgres tool types register themselves with Toolbox's tool registry.
+	// The tool types register themselves with Toolbox's tool registry. The Postgres tool types:
 	_ "github.com/googleapis/mcp-toolbox/internal/tools/postgres/postgresdatabaseoverview"
 	_ "github.com/googleapis/mcp-toolbox/internal/tools/postgres/postgresexecutesql"
 	_ "github.com/googleapis/mcp-toolbox/internal/tools/postgres/postgresgetcolumncardinality"
@@ -39,6 +39,18 @@ import (
 	_ "github.com/googleapis/mcp-toolbox/internal/tools/postgres/postgreslongrunningtransactions"
 	_ "github.com/googleapis/mcp-toolbox/internal/tools/postgres/postgresreplicationstats"
 	_ "github.com/googleapis/mcp-toolbox/internal/tools/postgres/postgressql"
+
+	// The MySQL tool types.
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqlexecutesql"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqlgetqueryplan"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqllistactivequeries"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqllistalllocks"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqllisttablefragmentation"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqllisttables"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqllisttablesmissinguniqueindexes"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqllisttablestats"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqlshowquerystats"
+	_ "github.com/googleapis/mcp-toolbox/internal/tools/mysql/mysqlsql"
 )
 
 // The names of the query tools, which an attached tool may not take.

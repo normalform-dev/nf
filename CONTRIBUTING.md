@@ -38,6 +38,8 @@ The [MCP Toolbox sources](docs/dbs/toolbox.md) have their own suite, which needs
 npm run build:toolbox && NF_PGDATABASE=shop_you npm run test:toolbox
 ```
 
+The suite's MySQL tests, `test/toolbox/mysql.test.ts`, run when MySQL listens on 127.0.0.1:53306, as [MCP Toolbox sources](docs/dbs/toolbox.md#mysql) shows how to start it, and are skipped otherwise. They seed their own database, `shop_toolbox_test`, or the one `NF_MYSQL_TEST_DATABASE` names.
+
 A pull request must also pass `npm run lint`, which CI runs on every push and pull request. It checks the formatting and the lint rules of `src/`, `scripts/`, `packages/adapter-kit/src` and `test/` with [Biome](https://biomejs.dev) and changes no file. `npm run format` rewrites those files in Biome's formatting and applies its safe fixes, so that what `npm run lint` still reports afterwards needs a change by hand. `biome.json` holds the rules and lists the files Biome leaves alone, such as the generated files and the example scripts.
 
 ## Generated text

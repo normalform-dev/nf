@@ -241,6 +241,14 @@ export async function connectToolbox(
       "the Toolbox sidecar's initialize result has no nf/source description",
     );
   }
+  const engine = ENGINES[meta.card.engine];
+  if (!engine) {
+    await client.close();
+    throw new UsageError(
+      `source ${cfg.name}: the Toolbox sidecar serves engine ${meta.card.engine}, which this nf does not know`,
+      "BAD_CONFIG",
+    );
+  }
 
   const inFlight = new Map<string, AbortController>();
   /** One query tool call. A database error comes back as a DbError, a cancel as TIMEOUT. */
@@ -278,13 +286,9 @@ export async function connectToolbox(
       return out ?? {};
     } catch (e) {
       if (e instanceof DbError) throw e;
-      // MCP has no reply to a cancelled request; the sidecar cancelled the statement on the server, as 57014 says.
+      // MCP has no reply to a cancelled request; the sidecar stopped the statement on the server.
       if (ac.signal.aborted)
-        throw new DbError({
-          code: "TIMEOUT",
-          sqlstate: "57014",
-          message: "canceling statement due to user request",
-        });
+        throw new DbError({ code: "TIMEOUT", ...engine.cancelled });
       // The SDK reports a closed connection before the child's exit arrives, so the exit gets a moment to.
       await Promise.race([
         transport.exited,
@@ -315,11 +319,7 @@ export async function connectToolbox(
     warnings: meta.warnings ?? [],
     card: meta.card,
     identity: meta.identity,
-    fragments: {
-      bucket: (unit, expr) =>
-        `to_char(${expr}, '${({ year: "YYYY", month: "YYYY-MM", day: "YYYY-MM-DD" } as const)[unit]}')`,
-      decimal: (expr, scale) => `CAST(${expr} AS DECIMAL(38, ${scale}))`,
-    },
+    fragments: engine.fragments,
     async describe(text) {
       return (await call("describe", { sql: text })).columns as Column[];
     },
@@ -392,6 +392,47 @@ export async function connectToolbox(
 
 const QUERY_TOOLS = new Set(["execute", "describe", "explain", "catalog"]);
 
+/**
+ * What nf needs per engine beyond the card: the SQL of the portable fragments, and how the engine reports a
+ * statement that the sidecar stopped when nf cancelled it, since MCP gives a cancelled request no reply.
+ */
+const ENGINES: Record<
+  string,
+  {
+    fragments: Adapter["fragments"];
+    cancelled: { sqlstate: string; message: string };
+  }
+> = {
+  postgresql: {
+    fragments: {
+      bucket: (unit, expr) =>
+        `to_char(${expr}, '${({ year: "YYYY", month: "YYYY-MM", day: "YYYY-MM-DD" } as const)[unit]}')`,
+      decimal: (expr, scale) => `CAST(${expr} AS DECIMAL(38, ${scale}))`,
+    },
+    cancelled: {
+      sqlstate: "57014",
+      message: "canceling statement due to user request",
+    },
+  },
+  mysql: {
+    fragments: {
+      bucket: (unit, expr) =>
+        `DATE_FORMAT(${expr}, '${({ year: "%Y", month: "%Y-%m", day: "%Y-%m-%d" } as const)[unit]}')`,
+      decimal: (expr, scale) => `CAST(${expr} AS DECIMAL(38, ${scale}))`,
+    },
+    cancelled: {
+      sqlstate: "70100",
+      message: "Query execution was interrupted",
+    },
+  },
+};
+
+/** The engine names of the Toolbox source types the sidecar serves. */
+const ENGINE_OF_TYPE: Record<string, string> = {
+  postgres: "postgresql",
+  mysql: "mysql",
+};
+
 /** A tool a Toolbox file attaches to a source, as nf guide lists it. */
 export interface AttachedTool {
   name: string;
@@ -409,19 +450,8 @@ export interface AttachedTool {
  * needs an authService, is still named here, and the run's warnings name it.
  */
 export function attachedTools(file: string, source?: string): AttachedTool[] {
-  let docs: Record<string, unknown>[];
-  try {
-    docs = parseAllDocuments(readFileSync(file, "utf8")).map(
-      (d) => d.toJS() as Record<string, unknown>,
-    );
-  } catch (e) {
-    throw new UsageError(
-      `${file}: ${e instanceof Error ? e.message : String(e)}`,
-      "BAD_CONFIG",
-    );
-  }
-  const sources = docs.filter((d) => d?.kind === "source").map((d) => d.name);
-  const name = source ?? (sources.length === 1 ? sources[0] : undefined);
+  const docs = readDocs(file);
+  const name = sourceDoc(docs, source)?.name;
   return docs
     .filter(
       (d) =>
@@ -446,14 +476,50 @@ export function attachedTools(file: string, source?: string): AttachedTool[] {
       return {
         name: d.name as string,
         description:
-          listed ||
-          !String(d.type).startsWith("postgres-") ||
-          d.type === "postgres-sql"
+          listed || /^(postgres|mysql)-sql$/.test(String(d.type))
             ? description
             : `${description.replace(/\.\s*$/, "")} (a ${String(d.type)} tool, whose parameters MCP Toolbox defines).`.trim(),
         parameters: { properties, required },
       };
     });
+}
+
+/** A Toolbox file's documents, read without filling in its variables. */
+function readDocs(file: string): Record<string, unknown>[] {
+  try {
+    return parseAllDocuments(readFileSync(file, "utf8")).map(
+      (d) => d.toJS() as Record<string, unknown>,
+    );
+  } catch (e) {
+    throw new UsageError(
+      `${file}: ${e instanceof Error ? e.message : String(e)}`,
+      "BAD_CONFIG",
+    );
+  }
+}
+
+/** The source document that a source name, or the file's only source, picks. */
+function sourceDoc(docs: Record<string, unknown>[], source?: string) {
+  const sources = docs.filter((d) => d?.kind === "source");
+  return source === undefined
+    ? sources.length === 1
+      ? sources[0]
+      : undefined
+    : sources.find((d) => d.name === source);
+}
+
+/**
+ * The engine of a Toolbox file's source, as its card will name it, read without starting the sidecar; null when the
+ * file cannot be read or the source's type is not one the sidecar serves.
+ */
+export function toolboxEngine(file: string, source?: string): string | null {
+  try {
+    return (
+      ENGINE_OF_TYPE[String(sourceDoc(readDocs(file), source)?.type)] ?? null
+    );
+  } catch {
+    return null;
+  }
 }
 
 /** The names of the tools a Toolbox file attaches to the source. */
