@@ -1,6 +1,6 @@
 # Name check: `normalform` and `nf`
 
-This page is the name check that the phase 5 gate in [ROADMAP.md](ROADMAP.md#phase-5-standard) asks to be recorded. Every check on it was run on 5 December 2026, from public registries, APIs and web searches, without contacting anyone.
+This page is the name check that the phase 5 gate in [ROADMAP.md](ROADMAP.md#phase-5-mvp-complete) asks to be recorded. Every check on it was run on 5 December 2026, from public registries, APIs and web searches, without contacting anyone.
 
 ## Short answer
 
