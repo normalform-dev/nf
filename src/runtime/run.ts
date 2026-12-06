@@ -3156,6 +3156,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       for (const f of failed)
         warnings.push(`field note ${f.id} was not written: ${f.problem}`);
     }
+    // A token that no propose() of this run gave applies nothing, so a run with a mistyped or stale token would
+    // otherwise exit 0 with no word of it.
+    if (mode === "apply")
+      for (const token of approve)
+        if (!changes.some((c) => c.token === token))
+          warnings.push(
+            `approved token ${token} was not proposed in this run, so nothing was applied for it; the person who approved it should check it against the token that the propose run gave`,
+          );
     return finish({ result }, EXIT.ok);
   } catch (e) {
     // Before the script starts: usage, or sign-on. A database error here can only come from signing on.
