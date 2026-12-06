@@ -17,29 +17,29 @@ When `nf` stops with `NO_CONFIG`, it found no `nf.yaml`. Ask the person where th
 
 **Read the question before you write the script.** List every condition it sets (the filters, the time range, the grouping, the ordering, any limit such as "the top three", what to do with ties, the unit of each value, and the unit of each count) and the columns it asks for, in the order it names them. Every condition must appear in the SQL, and those columns are what the script returns.
 
-**Count the unit the question counts.** "How many customers" counts distinct customers, and "how many orders" counts orders. A join repeats a thing once for each row it matches, so when the question counts things, count their distinct key, such as `COUNT(DISTINCT c.customer_id)`, rather than the joined rows, and when it adds up a value of each thing, take each thing once, such as from a subquery of distinct keys, before you sum.
+**Count the unit the question counts.** "How many customers" counts distinct customers, and "how many orders" counts orders. A join repeats a thing once for each row it matches, so count the distinct key of the things the question counts rather than the joined rows, as [references/features.md](references/features.md) shows.
 
 Then most questions take three steps, of which the first two are `nf` calls:
 
-1. **Explore.** Find the tables and columns the question needs. Read the field notes about them first, with `catalog.notes(table)` or `catalog.search`. `nf catalog` lists the tables, `nf catalog <table>` gives one table's columns and keys, and a small script with `catalog.search`, `catalog.sample` or `catalog.profile` finds a column by meaning. Through MCP, use `search` and `describe`. Run a small query to check a value you are unsure of, such as the spelling of a status. Before you count or group by a text column, look at a sample of its values, because one value may list several items, or one thing may be spelled several ways. Decide from the question what one thing is, and split or normalise the values in SQL so that each thing counts once.
+1. **Explore.** Find the tables and columns the question needs. Read the field notes about them first, with `catalog.notes(table)` or `catalog.search`. `nf catalog` lists the tables, `nf catalog <table>` gives one table's columns and keys, and a small script with `catalog.search`, `catalog.sample` or `catalog.profile` finds a column by meaning. Through MCP, use `search` and `describe`. Run a small query to check a value you are unsure of, such as the spelling of a status. Before you count or group by a text column, look at a sample of its values, because one value may list several items or spell one thing several ways, and decide from the question what one thing is.
 2. **Answer with one script.** Aggregate in SQL, run independent statements with `parallel`, and return the answer itself. Pipe the script to `nf run -` as the guide shows, or pass its text to the `run` tool.
 3. **Check the answering run's envelope.** Read `ok`, `result` and `warnings`: a call cut at its row limit means the answer may be incomplete, so fix the script rather than report it. Read `evidence` to confirm that each figure comes from the statement you meant.
 
-**The answering run comes last.** Whoever asked takes the result of your last run that succeeded, through `nf run` or the `run` tool, as the answer. Run every other script, such as a check, an exploration or a note, before the answering script, and if you run anything after it, run the answering script again last.
+**The answering run comes last.** Whoever asked takes the result of your last successful run, through `nf run` or the `run` tool, as the answer, so run every check, exploration or note before the answering script, and if you run anything after it, run the answering script again last.
 
 ### The script's result is the answer
 
 Whoever asked reads the script's result as the answer table, so it holds exactly what the question asks for:
 
-- **The columns the question asks for, in its order, and nothing else.** Leave out ids, counts and helper or diagnostic columns unless the question asks for them. A figure that supports the answer belongs in your reply or in a run before the answering run, never in the answering script's result.
+- **The columns the question asks for, in its order, and nothing else.** Leave out ids, counts and helper or diagnostic columns unless the question asks for them. A supporting figure belongs in your reply or an earlier run, never in the answering script's result.
 - **One flat table of rows, or a single value** when the question asks for one table or one value, which most questions do. Then never return an object that wraps the rows, several result sets side by side, or the raw output of `parallel`. A question that asks for several separate things, and a proposal's report, are the exceptions.
-- **The number of rows the question implies.** "Which one is the highest" means one row, "the top three" three, and "list every" all that qualify. The question's wording decides whether tied rows all appear or only one, and in what order.
+- **The number of rows the question implies.** "Which one is the highest" means one row, "the top three" three, and "list every" all that qualify.
 
 **Before you answer, compare the result with the question.** Count its columns and check their order, count its rows, and check that every condition on your list is in the SQL. If anything differs, fix the script and run it again; never patch the answer by hand.
 
 ## 3. Pick the feature for the question
 
-`nf guide examples` lists the tested example scripts, and [references/features.md](references/features.md) maps kinds of question to features. A join across two sources, or a comparison over more rows than one call returns, loads rows with `local.table` and queries them with `local.sql`. A count or join over a restricted column works on its tokens, as the example `restricted-tokens` shows.
+`nf guide examples` lists the tested example scripts, and [references/features.md](references/features.md) maps kinds of question to features. A count or join over a restricted column works on its tokens, as the example `restricted-tokens` shows.
 
 ## 4. Keep the field notes as your working memory
 
@@ -65,7 +65,7 @@ Every run has limits on statements, rows, seconds and result bytes, which `nf gu
 
 Every error has a `code`, a `next` sentence that says what to do, and `see`, the `nf guide` topic that explains it. [references/recovery.md](references/recovery.md) lists every code with its owner, who decides what you do.
 
-- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix only what the error names, as `error.next` says, and keep the result what the script was meant to return: a budget error changes how the script computes its result (aggregate in SQL, merge statements), and the fix adds no columns, rows, counts or checks the question did not ask for. When the answer itself is larger than the result budget, `save()` the rows and return the file as `nf guide BUDGET_EXCEEDED` shows. Run the fixed script once, and when it succeeds, answer.
+- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix only what the error names, as `error.next` says, and keep the result what the script was meant to return: a budget error changes how the script computes its result (aggregate in SQL, merge statements), and the fix adds no columns, rows, counts or checks the question did not ask for. `save()` an answer larger than the result budget, as `nf guide BUDGET_EXCEEDED` shows. Run the fixed script once, and when it succeeds, answer.
 - **An operator owns it** (such as `SIGN_ON_FAILED`, `BAD_CONFIG`, `NO_CONFIG` or `DENIED`). Stop and tell the person what the message says.
 - **Approval owns it** (`APPROVAL_REQUIRED`, `CHANGE_DRIFTED`). Stop and tell the person; only they decide.
 - **nf owns it** (`INTERNAL`). Tell the person, with the run id and the message.
