@@ -339,6 +339,7 @@ function toolsSection(input: GuideInput, brief = false): string {
       "## Named tools",
       "",
       'A script calls each as `tools.<name>({ ... })`, or as `tools["<name>"]({ ... })` when the name is not a JavaScript identifier, such as a name with a hyphen, and gets rows as from a `sql` call.',
+      `A run has a tool only when it has the tool's source: ${input.mcp ? "pass that source as the call's `source`" : "pass it with `--source`"}, or add it to the run's sources and set \`meta.sources\` to \`"many"\`.`,
       "",
     );
     for (const t of input.tools) {
@@ -684,7 +685,7 @@ function errorsTopic(): string {
   const out = [
     "## Error codes",
     "",
-    'A code marked "ends the run" ends it even inside `parallel` and `pipeline`; inside them, any other code makes the failed call return null.',
+    'Inside `parallel` and `pipeline`, a call that fails with a code marked "null in parallel" returns null; any other code raised while the script runs ends the run.',
   ];
   for (const owner of Object.keys(OWNERS)) {
     const codes = surface().codes.filter((c) => c.owner === owner);
@@ -692,7 +693,7 @@ function errorsTopic(): string {
     out.push("", `### ${OWNERS[owner]!.replace(/,.*$/, "")}`, "");
     for (const c of codes)
       out.push(
-        `- \`${c.code}\` (exit ${c.exit}${c.endsRun ? ", ends the run" : ""}): ${c.meaning} Next: ${c.next}`,
+        `- \`${c.code}\` (exit ${c.exit}${c.endsRun === false ? ", null in parallel" : ""}): ${c.meaning} Next: ${c.next}`,
       );
   }
   return out.join("\n");
@@ -747,7 +748,7 @@ function codeTopic(code: string): string {
   return [
     `## ${c.code}`,
     "",
-    `Exit ${c.exit}. Owner: ${c.owner}. ${c.endsRun ? "It ends the run even inside `parallel` and `pipeline`." : "Inside `parallel` and `pipeline`, the call returns null instead of ending the run."}`,
+    `Exit ${c.exit}. Owner: ${c.owner}. ${c.endsRun === null ? "It is raised before the script starts." : c.endsRun ? "It ends the run even inside `parallel` and `pipeline`." : "Inside `parallel` and `pipeline`, the call returns null instead of ending the run."}`,
     "",
     c.meaning,
     "",

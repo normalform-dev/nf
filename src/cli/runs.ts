@@ -80,6 +80,7 @@ export function showRun(
     throw new UsageError(
       `run ${id} has no envelope: it has not finished, or its process stopped before it wrote one`,
       "NO_SUCH_RUN",
+      "Wait until the run finishes and show it again; nf runs lists its exit as null until then. If it never finishes, its process stopped before it wrote its envelope, so start the run again.",
     );
   try {
     return JSON.parse(readFileSync(file, "utf8"));
@@ -87,6 +88,7 @@ export function showRun(
     throw new UsageError(
       `${file} is not JSON: ${(e as Error).message}`,
       "NO_SUCH_RUN",
+      "The run folder is damaged, so its envelope cannot be read: start the run again, and tell the person if the folder matters.",
     );
   }
 }

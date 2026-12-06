@@ -444,8 +444,24 @@ describe("a named tool through the bridge", () => {
       }),
     );
     expect(exit).toBe(EXIT.script);
-    expect(envelope.error!.message).toMatch(
-      /no tool t in this run. Tools: none/,
+    // The tool exists in the configuration, so the error names its source and how to give the run that source,
+    // instead of saying the tool does not exist.
+    expect(envelope.error!.code).toBe("SCRIPT_ERROR");
+    expect(envelope.error!.message).toBe(
+      "RangeError: tool t runs on source db, which this run does not have",
+    );
+    expect(envelope.error!.next).toContain(
+      "A run has a named tool only when it has the tool's source.",
+    );
+    expect(envelope.error!.next).toContain("--source other,db");
+    // A tool that no Toolbox file defines still reads as missing.
+    const none = await run(
+      opts(`export default async () => tools.nosuch({})`, other, {
+        toolbox: tb,
+      }),
+    );
+    expect(none.envelope.error!.message).toMatch(
+      /no tool nosuch in this run. Tools: none/,
     );
   });
 

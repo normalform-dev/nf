@@ -29,6 +29,7 @@ import type { GlobalDoc, MemberDoc, Surface } from "../src/cli/surface.js";
 export interface Sources {
   CODES: Record<string, number>;
   STOP_EXIT: Record<string, number>;
+  endsRunOf: (code: string) => boolean | null;
   CODE_DOCS: Record<string, { meaning: string; owner: string; next: string }>;
   DEFAULT_LIMITS: Record<string, number | undefined>;
   COMMANDS: CommandDoc[];
@@ -320,7 +321,7 @@ export function buildSurface(root: string, src: Sources): Surface {
       owner: d.owner,
       meaning: d.meaning,
       next: d.next,
-      endsRun: Object.hasOwn(src.STOP_EXIT, code),
+      endsRun: src.endsRunOf(code),
     };
   });
   const clamp = (s: string, n: number) =>
@@ -441,7 +442,11 @@ function regions(s: Surface, src: Sources): Record<string, string> {
         `<a id="${c.code.toLowerCase()}"></a>${code(c.code)}`,
         String(c.exit),
         c.owner,
-        c.endsRun ? "Yes" : "No",
+        c.endsRun === null
+          ? "Before the script starts"
+          : c.endsRun
+            ? "Yes"
+            : "No",
         cell(c.meaning),
         cell(c.next),
       ]),
@@ -727,6 +732,7 @@ async function cli(): Promise<number> {
   const files = generate(root, {
     CODES: errors.CODES,
     STOP_EXIT: errors.STOP_EXIT,
+    endsRunOf: errors.endsRunOf,
     CODE_DOCS: hints.CODE_DOCS,
     DEFAULT_LIMITS: meta.DEFAULT_LIMITS,
     COMMANDS: options.COMMANDS,

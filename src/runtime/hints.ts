@@ -115,7 +115,7 @@ export const CODE_DOCS = {
     meaning:
       "A named tool needs a verified token that the run does not have, or a token of the run's identity failed verification.",
     owner: "operator",
-    next: `${STOP} the run needs a valid token for the auth service the message names, passed with --auth or NF_AUTH_<SERVICE>.`,
+    next: `${STOP} the run needs a valid token for the auth service the message names, which nf run takes with --auth and nf mcp from NF_AUTH_<SERVICE>.`,
   },
   BUDGET_EXCEEDED: {
     meaning:
@@ -201,7 +201,7 @@ export const CODE_DOCS = {
     meaning:
       "The command line is wrong: no command or an unknown one, an unknown option or one without its value, a bad value, or options that cannot be used together.",
     owner: "script",
-    next: "Fix the command; nf guide lists the commands and their options.",
+    next: "Fix the command; nf <command> --help and nf guide commands list the commands and their options.",
   },
   BAD_SCRIPT: {
     meaning:

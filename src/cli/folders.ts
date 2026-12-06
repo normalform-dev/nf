@@ -3,8 +3,9 @@
 // A value from the command line or the environment is relative to the current folder; loadConfig has already
 // resolved an nf.yaml value against the folder that holds the file. Before #66 notes and scripts defaulted to
 // notes/ and scripts/ beside nf.yaml, and runs to ~/.nf/runs: a project that still has such a folder, and sets
-// nothing, keeps using it with a warning, and nothing is moved.
-import { existsSync, statSync } from "node:fs";
+// nothing, keeps using it with a warning, and nothing is moved. A notes/ or scripts/ folder that holds no field
+// note and no saved script is the project's own, and nf leaves it alone.
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { Config } from "./config.js";
@@ -85,10 +86,44 @@ const KINDS = {
   },
 } as const;
 
+/** A field note's file name, as notes.propose writes it in notes/<source>/. */
+const NOTE_FILE = /^note_[0-9a-f]{16}\.json$/;
+/** A saved script exports meta; a project's own build or shell scripts do not. */
+const SAVED_SCRIPT = /\bexport\s+const\s+meta\b/;
+
+const entries = (dir: string): string[] => {
+  try {
+    return readdirSync(dir);
+  } catch {
+    return [];
+  }
+};
+
+/**
+ * Whether notes/ or scripts/ beside nf.yaml is a folder that nf wrote before #66: notes/ when one of its source
+ * folders holds a field note, scripts/ when one of its .ts files exports meta. A project's own scripts/ or notes/
+ * folder, such as one of npm or shell scripts, holds neither, so nf leaves it alone and uses the .nf/ default.
+ */
+function heldByNf(kind: keyof typeof KINDS, dir: string): boolean {
+  if (!isDir(dir)) return false;
+  if (kind === "notes")
+    return entries(dir).some((s) =>
+      entries(join(dir, s)).some((f) => NOTE_FILE.test(f)),
+    );
+  return entries(dir).some((f) => {
+    if (!f.endsWith(".ts")) return false;
+    try {
+      return SAVED_SCRIPT.test(readFileSync(join(dir, f), "utf8"));
+    } catch {
+      return false;
+    }
+  });
+}
+
 /**
  * The field notes folder or the saved scripts folder: its option, then its variable, then its nf.yaml field, then
- * .nf/notes or .nf/scripts beside nf.yaml. When none is set and notes/ or scripts/ exists beside nf.yaml, that folder
- * is used, with a warning; it wins over .nf/notes or .nf/scripts when both exist.
+ * .nf/notes or .nf/scripts beside nf.yaml. When none is set and notes/ or scripts/ beside nf.yaml holds what nf wrote
+ * there before #66, that folder is used, with a warning; it wins over .nf/notes or .nf/scripts when both exist.
  */
 export function projectFolder(
   kind: keyof typeof KINDS,
@@ -104,7 +139,7 @@ export function projectFolder(
   const base = dirname(cfg.path);
   const fresh = join(base, ".nf", kind);
   const old = join(base, kind);
-  if (!isDir(old)) return { path: fresh, origin: "default" };
+  if (!heldByNf(kind, old)) return { path: fresh, origin: "default" };
   const pin = `add "${k.field}: ${kind}" to nf.yaml (or set ${k.env}, or pass ${k.option})`;
   const warning = isDir(fresh)
     ? `both ${old} and ${fresh} exist. The default folder of ${k.what} is now .nf/${kind}/ beside nf.yaml, but nf uses ${old}, the folder from before, because nf.yaml sets no ${k.field}. Move the files of ${old} into ${fresh} and delete ${old}, or ${pin} to keep ${old}.`

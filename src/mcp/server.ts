@@ -157,7 +157,7 @@ export default async function (args) {
   const same = (want, t) => [t.name, t.schema + "." + t.name].some((n) => n.toLowerCase() === want.toLowerCase());
   const tables = args.tables ? all.filter((t) => args.tables.some((w) => same(w, t))) : all;
   const missing = (args.tables || []).filter((w) => !all.some((t) => same(w, t)));
-  if (missing.length) throw new Error("no table " + missing.join(", ") + " in this source. catalog.tables lists " + all.length + " tables");
+  if (missing.length) return { missing, names: all.map((t) => t.name) };
   const columns = {};
   const keys = {};
   for (const t of tables) {
@@ -223,6 +223,30 @@ function inputSchemaOf(
     );
     return z.looseObject({});
   }
+}
+
+const isMap = (v: unknown): v is Record<string, unknown> =>
+  !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Whether a saved script's arguments schema leaves the name source free for the tool's own source argument. */
+const takesSource = (schema: Record<string, unknown>) =>
+  schema.type === "object" &&
+  !(isMap(schema.properties) && Object.hasOwn(schema.properties, "source"));
+
+/** A saved script's arguments schema with the optional source argument that picks the run's default source. */
+function withSource(schema: Record<string, unknown>): Record<string, unknown> {
+  if (!takesSource(schema)) return schema;
+  return {
+    ...schema,
+    properties: {
+      ...(isMap(schema.properties) ? schema.properties : {}),
+      source: {
+        type: "string",
+        description:
+          "The run's default source, as the run tool's source argument. Default: the server's first source",
+      },
+    },
+  };
 }
 
 /**
@@ -467,6 +491,16 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
         },
       });
       if (out.exit !== EXIT.ok || !adapter) return envelopeResult(out);
+      const absent = out.envelope.result as {
+        missing?: string[];
+        names?: string[];
+      };
+      if (absent.missing)
+        return refuse(
+          "UNKNOWN_TABLE",
+          `source ${name} has no table ${absent.missing.join(", ")} in its default schema. Tables: ${absent.names!.join(", ") || "none"}`,
+          "Call describe with tables the message lists, or without tables for every table of the default schema; search finds a table by part of its name.",
+        );
       const r = out.envelope.result as {
         tables: CatalogTable[];
         columns: Record<string, CatalogColumn[]>;
@@ -591,7 +625,9 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
       },
     },
     async ({ topic }) => {
-      const words = topic?.trim() ? topic.trim().split(/\s+/) : [];
+      // An error's see reads "nf guide <CODE>", the command line's form, so a topic given that way is read as the code.
+      const t = topic?.trim().replace(/^nf\s+guide(\s+|$)/, "") ?? "";
+      const words = t ? t.split(/\s+/) : [];
       return refusing(async () => text(await guideText(guideInput(), words)));
     },
   );
@@ -637,20 +673,41 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
       {
         description: `${sentence(s.description)} A saved script; runs in observe mode and returns the run's envelope.`,
         inputSchema: inputSchemaOf(
-          s.inputSchema,
+          withSource(s.inputSchema),
           `the saved script ${s.name}`,
           warn,
         ),
       },
       async (values: unknown) =>
         refusing(async () => {
-          const { text: body } = loadSavedScript(o.scriptsDir!, s.name);
+          // A script whose own arguments have no source takes the run's default source as a source argument, as
+          // the run tool does, so that a saved script that calls a named tool of another source can reach it.
+          let args = values;
+          let first = names[0]!;
+          if (takesSource(s.inputSchema) && isMap(values)) {
+            const { source, ...rest } = values;
+            args = rest;
+            if (source !== undefined) first = String(source);
+          }
+          if (!isSource(first)) return unknownSource(first);
+          let body: string;
+          try {
+            body = loadSavedScript(o.scriptsDir!, s.name).text;
+          } catch (e) {
+            if (e instanceof UsageError && e.code === "USAGE")
+              return refuse(
+                e.code,
+                e.message,
+                `The saved script ${s.name} was removed after this server started, so stop and tell the person to restart nf mcp, which then offers the saved scripts its folder holds.`,
+              );
+            throw e;
+          }
           return envelopeResult(
             await runSavedScript(o.scriptsDir!, s.name, {
               ...common(),
-              args: values,
+              args,
               mode: "observe",
-              ...(await sourcesFor(body, names[0]!)),
+              ...(await sourcesFor(body, first)),
             }),
           );
         }),

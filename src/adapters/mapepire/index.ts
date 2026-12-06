@@ -24,7 +24,12 @@ import type {
   ExecuteResult,
   Transaction,
 } from "../../../spec/adapter.js";
-import { DbError, SignOnError, UsageError } from "../../runtime/errors.js";
+import {
+  DbError,
+  reasonOf,
+  SignOnError,
+  UsageError,
+} from "../../runtime/errors.js";
 import { lex } from "../../runtime/lexer.js";
 import {
   type MapepireCatalogKind,
@@ -111,7 +116,7 @@ export async function connectMapepire(
   ] as const) {
     if (!existsSync(path))
       throw new UsageError(
-        `sources.${cfg.name}.${field}: ${path} does not exist. Build the server and fetch the drivers with scripts/build-mapepire.sh, then set NF_MAPEPIRE_DIR or ${field}`,
+        `sources.${cfg.name}.${field}: ${path} does not exist. Build the server and fetch the drivers with scripts/build-mapepire.sh in a clone of the nf repository, which an installed nf does not include, and then set NF_MAPEPIRE_DIR, or ${field} in nf.yaml, to where it wrote them, outside node_modules`,
         "BAD_CONFIG",
       );
   }
@@ -318,12 +323,7 @@ export async function openMapepire(
     );
   } catch (e) {
     await reader.close();
-    const why =
-      e instanceof Started
-        ? e.message
-        : e instanceof Error
-          ? e.message
-          : String(e);
+    const why = reasonOf(e);
     throw new SignOnError(
       cfg.name,
       `source ${cfg.name}: sign-on failed: ${why}`,

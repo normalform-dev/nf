@@ -121,7 +121,7 @@ The reading identity can bypass read-only mode, such as a superuser, and the sou
 
 ### `AUTH_REQUIRED` (exit 5)
 
-A named tool needs a verified token that the run does not have, or a token of the run's identity failed verification. The run needs a valid token for the auth service the message names, passed with `--auth` or `NF_AUTH_<SERVICE>`. `nf guide AUTH_REQUIRED` and [the reference](reference.md#auth_required) say more.
+A named tool needs a verified token that the run does not have, or a token of the run's identity failed verification. The run needs a valid token for the auth service the message names, which `nf` run takes with `--auth` and `nf` mcp from `NF_AUTH_<SERVICE>`. `nf guide AUTH_REQUIRED` and [the reference](reference.md#auth_required) say more.
 
 <a id="identity_may_write"></a>
 

@@ -188,6 +188,89 @@ const NO_CONFIG_NEXT = [
   "    password: ${NF_READER_PASSWORD}",
 ].join("\n");
 
+/** The fields nf.yaml takes at its top level. */
+const TOP_FIELDS = [
+  "sources",
+  "toolbox",
+  "runsDir",
+  "notes",
+  "scriptsDir",
+  "budget",
+  "traceTags",
+];
+/** The fields of a postgres source and of a mapepire source, as the adapters and the runtime read them. */
+const SHARED_FIELDS = [
+  "type",
+  "url",
+  "host",
+  "port",
+  "database",
+  "user",
+  "password",
+  "writer",
+  "statementTimeoutMs",
+  "allowWritableReader",
+  "restricted",
+  "notes",
+];
+const SOURCE_FIELDS = {
+  postgres: [...SHARED_FIELDS, "ssl", "poolSize", "connectTimeoutMs"],
+  mapepire: [
+    ...SHARED_FIELDS,
+    "engine",
+    "library",
+    "jar",
+    "driver",
+    "java",
+    "allowSpecialAuthorities",
+  ],
+} as const;
+const WRITER_FIELDS = ["user", "password"];
+
+/**
+ * Refuse a field nf does not know, so that a mistyped field, such as budgets for budget or pasword for password,
+ * stops the command instead of being ignored and leaving the default in force.
+ */
+function knownFields(
+  path: string,
+  prefix: string,
+  what: string,
+  v: Record<string, unknown>,
+  known: readonly string[],
+): void {
+  const unknown = Object.keys(v).find((k) => !known.includes(k));
+  if (unknown !== undefined)
+    throw new UsageError(
+      `${path}: ${prefix}${unknown} is not a field of ${what}, which takes ${known.join(", ")}`,
+      "BAD_CONFIG",
+    );
+}
+
+/** The fields of a postgres or mapepire source, and of its writer when that is a map. */
+function knownSourceFields(
+  path: string,
+  name: string,
+  v: Record<string, unknown>,
+  type: keyof typeof SOURCE_FIELDS,
+): void {
+  knownFields(
+    path,
+    `sources.${name}.`,
+    `a ${type} source`,
+    v,
+    SOURCE_FIELDS[type],
+  );
+  const w = v.writer;
+  if (w && typeof w === "object" && !Array.isArray(w))
+    knownFields(
+      path,
+      `sources.${name}.writer.`,
+      "a writer",
+      w as Record<string, unknown>,
+      WRITER_FIELDS,
+    );
+}
+
 /**
  * Read the Toolbox files and add their sources to the config. A Toolbox source may not take the name of a source
  * nf.yaml already has, because a script names a source by its name alone.
@@ -260,6 +343,7 @@ export function loadConfig(
       `${path}: needs a sources: map or a toolbox: list`,
       "BAD_CONFIG",
     );
+  knownFields(path, "", "nf.yaml", doc as Record<string, unknown>, TOP_FIELDS);
   const raw = doc as {
     sources?: Record<string, Record<string, unknown>>;
     runsDir?: unknown;
@@ -357,6 +441,7 @@ export function loadConfig(
           `${path}: sources.${name}.engine ${JSON.stringify(v.engine)}: a mapepire source names its engine, db2i or postgresql`,
           "BAD_CONFIG",
         );
+      knownSourceFields(path, name, v, "mapepire");
       sources[name] = {
         ...(v as object),
         name,
@@ -369,6 +454,7 @@ export function loadConfig(
         `${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, or module for a custom connector`,
         "BAD_CONFIG",
       );
+    knownSourceFields(path, name, v, "postgres");
     sources[name] = {
       ...(v as object),
       name,

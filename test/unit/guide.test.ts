@@ -458,9 +458,11 @@ describe("guide topics", () => {
     expect(topicText(["errors"])).toMatch(
       /### A fault in nf\n\n- `INTERNAL` \(exit 1\): /,
     );
+    // Only the codes a database call fails with as data are marked: every other code ends the run.
     expect(topicText(["errors"])).toMatch(
-      /- `BUDGET_EXCEEDED` \(exit 6, ends the run\): /,
+      /- `UNKNOWN_TABLE` \(exit 3, null in parallel\): /,
     );
+    expect(topicText(["errors"])).toMatch(/- `BUDGET_EXCEEDED` \(exit 6\): /);
     expect(topicText(["examples"])).toContain("- `revenue`");
     expect(topicText(["example", "revenue"])).toContain(
       readFileSync(

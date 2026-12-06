@@ -1,5 +1,8 @@
 # A local PostgreSQL for the examples and the integration tests. Development only: the passwords
 # below are fixed test values for this container, and the port listens on 127.0.0.1 only.
+# The project name is fixed, so that podman compose exec reaches the container from any clone or worktree,
+# whatever its folder is called.
+name: normalform
 services:
   postgres:
     image: docker.io/library/postgres:17

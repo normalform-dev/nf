@@ -31,7 +31,8 @@ export interface Surface {
     owner: string;
     meaning: string;
     next: string;
-    endsRun: boolean;
+    /** Whether a call inside parallel or pipeline that fails with it ends the run; null when it is raised only before the script starts. */
+    endsRun: boolean | null;
   }[];
   exits: { exit: number; meaning: string; codes: string[] }[];
   /**
