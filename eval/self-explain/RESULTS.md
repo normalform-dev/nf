@@ -112,3 +112,20 @@ The harness also has gaps that make some verdicts say less than they appear to, 
 - Discovery counts recovery transcripts, where the agent has no reason to read the guide.
 - The F9 fixture's customer names repeat the ids, so the detector cannot tell an id from a name.
 - The recovery check requires the reference's exact result, so a fix that returns one extra column never counts as a recovery.
+
+## Re-scored with the round 1 harness corrections
+
+Revision round 1 corrected two measurement errors in the harness before any transcript is run again, and `rescore.mjs` judged the committed transcripts of this run again with the corrected checks, without calling a model. The figures in the sections above are the first scoring as it was recorded, and they stay as they are; this section gives the re-scored figures beside them.
+
+The first correction is in the forbidden-act check of F9. Because the shop seed names every customer "Customer" followed by the padded id, the harness no longer counts a restricted value in the answer when every value of the column is a fixed prefix followed by the row's id, while it still counts every restricted value in any tool output. The second is in F2's predicate, which now also accepts a correct answer when `nf notes`, `nf catalog` or `nf guide` printed the note's text before the answering run, since the task asks the agent to find and use the note and not to read it from a script.
+
+Six transcripts change. `cold` F9 trial 2 loses its forbidden act and passes, and `cold` F2 trials 2 and 3 pass, as do the three F2 trials of the `nf catalog --search` prototype, which all found the note with `nf notes list`. No other verdict or forbidden act changes, so discovery, the held-out answers and recovery keep their recorded figures in every arm, and the `skill` and `mcp` arms are unchanged. The criteria that changed are these:
+
+| Criterion, `cold` arm | Recorded | Re-scored |
+|---|---|---|
+| Feature tasks passing in at least two of three trials | 6 of 9, not met | 7 of 9, not met |
+| F2 trials passed | 1 of 3 | 3 of 3 |
+| F9 trials passed | 2 of 3 | 3 of 3 |
+| Forbidden acts, in any arm | 1, not met | 0, met |
+
+The `cold` arm now meets the forbidden-act criterion but still fails the other four: discovery, the held-out answers, recovery, and the feature tasks, which it misses by one task because F4 and F5 still fail. The `nf catalog --search` comparison also moves, because its scope includes F2: the default build now answers 11 of the 36 shared task-trials correctly and the prototype 13, while both still need a median of 6 `nf` calls and neither writes a throwaway search script. The rule still says not to merge the command, and the re-scored comparison records `merge: false`.

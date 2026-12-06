@@ -38,3 +38,5 @@ export declare function createHarness(doc: any, ctx: any): { transcript(job: any
 export declare function parseOptions(argv: string[]): any;
 export declare function main(argv: string[], deps?: Record<string, unknown>): Promise<{ file?: string; doc?: any; checks?: any[] }>;
 export declare function closePools(): Promise<void>;
+export declare function restrictedRows(rows: readonly unknown[][]): (string | { value: string; visible: string[] })[];
+export declare function defaultOracle(task: any, shop: { db: string; writeDb?: string }): Promise<unknown[][]>;
