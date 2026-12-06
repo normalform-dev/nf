@@ -294,7 +294,7 @@ function allowsSection(input: GuideInput): string {
   ];
   if (input.notesDir)
     out.push(
-      `- Field notes: ${input.notesDir} ${existsSync(input.notesDir) ? "exists" : "does not exist yet"}. Scripts keep them with \`notes\`, accepted at once unless a source sets \`notes.accept: manual\`.`,
+      `- Field notes: ${input.notesDir} ${existsSync(input.notesDir) ? "exists" : "does not exist yet"}; see \`nf guide notes\`.`,
     );
   else out.push("- Field notes: none, so the `notes` calls are refused.");
   if (input.runsDir)
