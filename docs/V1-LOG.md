@@ -726,7 +726,7 @@ Adam asked for issues #65 and #66 to be part of phase 5, and then set their scop
 
 #65 does not reopen phase 3's kill criterion. The criterion was met, so notes stay on by default, and the `auto` policy is the benchmark's own notes policy made a supported setting. Because arm C showed no measurable gain over the `nf` arm, the spec draft still keeps field notes an optional feature set of a host.
 
-### Notes as the agent's working memory (PR #N, issue #65)
+### Notes as the agent's working memory (PR #74, issue #65)
 
 A run's field notes are now accepted on its behalf by default, and a script can fix or remove them, so notes work as the agent's memory of a database instead of a queue of proposals waiting for a person. Each source takes `notes.accept: auto` or `manual` in `nf.yaml`. Under `auto`, the default, `nf` writes each note a run proposes as accepted, with `accepted_by` set to `auto:<run id>` and `accepted_at` to the time it wrote the file, so the next run reads it at once. Under `manual`, `nf` behaves as before, and the notes tests that predate this change pass with `manual` set. Scripts gain `notes.update(id, { text, evidence })` and `notes.delete(id)`, which `spec/script.d.ts`, the `noteRequest` definition of `spec/bridge.schema.json` and the prelude define together.
 
