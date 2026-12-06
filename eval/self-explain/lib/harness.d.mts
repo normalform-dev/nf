@@ -2,8 +2,8 @@
 export declare const HERE: string;
 export declare const ROOT: string;
 export declare const ARMS: string[];
-export declare const SYSTEM_COLD: string;
-export declare const SYSTEM_MCP: string;
+export declare const DESIGN: string;
+export declare const FRAMING: string;
 export declare const MODEL: string;
 export declare const EFFORT: string;
 export declare const MAX_TURNS: number;
@@ -13,6 +13,8 @@ export declare const NF_TOOL: { name: string; description: string; input_schema:
 export declare const ANSWER_RULE: string;
 export declare function loadTasks(file?: string): { databases: string[]; tables: Record<string, string[]>; tasks: any[] };
 export declare function skillText(root?: string): string;
+export declare const SKILL_TOOL: { name: string; description: string; input_schema: object };
+export declare function readSkillFile(root: string, path: unknown): { text: string; isError: boolean };
 export declare function checkPasted(root?: string): void;
 export declare function selectTasks(tasks: readonly any[], options: { split?: string; splitMap: Map<string, string>; filter?: string[] | null }): any[];
 export declare function nfYaml(task: any, doc: any, ctx: any): string;

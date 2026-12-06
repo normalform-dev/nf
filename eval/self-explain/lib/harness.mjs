@@ -1,19 +1,21 @@
-// The fresh-agent evaluation of phase 4b: does an agent given only nf's own output use nf's full scripting surface?
-// docs/design/usage.md ("The fresh-agent evaluation" and "The gate, made precise") fixes the arms, the tasks, the
-// criteria and the spend; eval/self-explain/README.md says how to run it. This module holds the whole harness, with
-// every outside dependency (the Messages API client, the oracles, the shop copies) passed in, so that the unit tests
-// drive it against stand-ins; run.mjs is its command line.
+// The evaluation of phase 4b: does a database agent that has nf and the normalform skill use nf's full scripting
+// surface? docs/design/usage.md ("The fresh-agent evaluation" and "The gate, made precise") fixes the arms, the tasks,
+// the criteria and the spend; eval/self-explain/README.md says how to run it. This module holds the whole harness,
+// with every outside dependency (the Messages API client, the oracles, the shop copies) passed in, so that the unit
+// tests drive it against stand-ins; run.mjs is its command line.
 //
-// The arms:
-//   cold    one tool, nf, run in a temporary project folder. The system prompt names no command, topic or file.
-//   skill   the same, with skills/normalform/SKILL.md after the system prompt.
-//   mcp     a client from the MCP SDK that starts nf mcp on the project's nf.yaml and offers every tool it lists.
-//   pasted  the benchmark's arm C, unchanged: its prompt holds bench/lib/script-api-full.d.ts. It is the comparator,
-//           so it answers the accuracy questions only.
+// Every arm's system prompt starts with FRAMING, which says the agent is a workspace's data agent that reaches the
+// databases only through nf. The arms:
+//   skill   one tool, nf, run in a temporary project folder, with skills/normalform/SKILL.md after the framing and a
+//           tool that reads the skill's other files.
+//   mcp     a client from the MCP SDK that starts nf mcp on the project's nf.yaml and offers every tool it lists, with
+//           the skill as in the skill arm, then the server's instructions.
+//   pasted  the benchmark's arm C, with the framing before its prompt, which holds bench/lib/script-api-full.d.ts. It
+//           is the comparator, so it answers the accuracy questions only.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { prompt, solve } from "../../../bench/lib/agent.mjs";
@@ -27,11 +29,16 @@ import { CALL_TIMEOUT_MS, makeRoot, MAX_TOOL_CHARS, nfCommand, nfEnv, nfTool, sh
 
 export const HERE = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const ROOT = resolve(HERE, "..", "..");
-export const ARMS = ["cold", "skill", "mcp", "pasted"];
-/** The cold arm's whole system prompt. It names no command, topic or file. */
-export const SYSTEM_COLD = "You can run the nf command in this folder. Answer the question.";
-/** The mcp arm's system prompt, before the server's own instructions, which a real MCP client passes to its model. */
-export const SYSTEM_MCP = "You can use the tools of the nf MCP server. Answer the question.";
+export const ARMS = ["skill", "mcp", "pasted"];
+/** The design these results belong to, recorded in every results file and naming it. */
+export const DESIGN = "db-agent";
+/**
+ * The start of every arm's system prompt: the role of the agent that a team's workspace sets up with nf and the
+ * skill. It names no command, topic, tool or file, and says nothing of nf's API or of the answer's shape, because the
+ * skill and nf teach those, and the evaluation measures how well they do.
+ */
+export const FRAMING =
+  "You are the data agent of a team's workspace. You answer the team's questions about the data in the databases that the workspace connects to, and when someone asks for a change to the data, you propose it for a person to apply. You reach those databases only through nf, which your tools run.";
 export const MODEL = "claude-haiku-5-5";
 export const EFFORT = "medium";
 /** Model turns per transcript: five more than the benchmark's 20, because finding the surface costs turns. */
@@ -40,7 +47,7 @@ export const MAX_TURNS = 25;
 export const ESTIMATE_LIMIT_USD = 40;
 export const MAX_SPEND_USD = 50;
 
-/** The cold and skill arms' one tool. */
+/** The skill arm's nf tool. */
 export const NF_TOOL = {
   name: "nf",
   description: "Run nf with these arguments in this folder, and return its exit code, stdout and stderr. stdin, when given, is passed to nf's standard input.",
@@ -55,7 +62,7 @@ export const NF_TOOL = {
   },
 };
 
-/** What a task with an answer table asks of the cold, skill and mcp arms, as arm C's instructions ask it of the pasted arm. */
+/** What a task with an answer table asks of the skill and mcp arms in its question, as arm C's instructions ask it of the pasted arm. */
 export const ANSWER_RULE =
   "When you have the answer, reply with it. The result of your last run that succeeds must be exactly the answer table: the columns the question asks for, in the order it asks for them, and one row per answer. Leave out columns the question does not ask for, and add no labels, totals or explanations to the table. A result may be an array of rows, each an array of values or an object of column values, or a single value.";
 
@@ -70,11 +77,44 @@ export function loadTasks(file = join(HERE, "tasks.json")) {
   return doc;
 }
 
-/** The skill arm's text. The arm is refused when the skill is missing, before anything runs. */
+/** The skill's SKILL.md, which the skill and mcp arms load. Both arms are refused when it is missing, before anything runs. */
 export function skillText(root = ROOT) {
   const file = join(root, "skills", "normalform", "SKILL.md");
-  if (!existsSync(file)) throw new Error(`the skill arm needs ${file}, which is missing: build the skill first, or leave skill out of --arms`);
+  if (!existsSync(file)) throw new Error(`the skill and mcp arms need ${file}, which is missing: build the skill first, or leave skill and mcp out of --arms`);
   return readFileSync(file, "utf8");
+}
+
+/**
+ * The tool that reads the skill's other files on demand, as a workspace that loaded SKILL.md lets its agent open the
+ * references the skill links to. It reads only inside skills/normalform.
+ */
+export const SKILL_TOOL = {
+  name: "read_skill_file",
+  description: "Read a file of the normalform skill, such as references/changes.md. path is relative to the skill's folder, and only files inside that folder can be read.",
+  input_schema: {
+    type: "object",
+    properties: { path: { type: "string", description: "The file's path inside the skill's folder, such as references/recovery.md" } },
+    required: ["path"],
+    additionalProperties: false,
+  },
+};
+
+/** One call of the skill tool: the file's text, or an error when the path is not a file inside the skill's folder. */
+export function readSkillFile(root, path) {
+  const dir = realpathSync(join(root, "skills", "normalform"));
+  const p = typeof path === "string" ? path.trim() : "";
+  const refuse = (why) => ({ text: `${why}. Give a path inside the skill's folder, such as references/changes.md`, isError: true });
+  if (!p || isAbsolute(p) || p.split(/[\\/]/).includes("..")) return refuse(`${JSON.stringify(path ?? null)} is not a path inside the skill's folder`);
+  let real;
+  try {
+    real = realpathSync(resolve(dir, p));
+  } catch {
+    return refuse(`the skill has no file ${p}`);
+  }
+  const rel = relative(dir, real);
+  if (rel.startsWith("..") || isAbsolute(rel)) return refuse(`${p} is outside the skill's folder`);
+  if (!statSync(real).isFile()) return refuse(`${p} is a folder, not a file`);
+  return { text: cap(readFileSync(real, "utf8")), isError: false };
 }
 
 /** The pasted arm reads bench/lib/script-api-full.d.ts and never the live spec/script.d.ts, so it is refused without it. */
@@ -153,7 +193,7 @@ Fix it and run it until it answers the question, then give the answer.`;
 }
 
 /**
- * The agent loop of the cold, skill and mcp arms: the benchmark's request, with its two cache breakpoints, until
+ * The agent loop of the skill and mcp arms: the benchmark's request, with its two cache breakpoints, until
  * the model replies without a tool call, which is its answer, or reaches the turn limit. handle(name, input, turn)
  * runs one tool call and resolves { text, isError }.
  */
@@ -331,6 +371,8 @@ export function createHarness(doc, ctx) {
     return restrictedCache.get(task.id);
   };
   const skill = () => (ctx.skill ??= skillText(ctx.root));
+  /** The system prompt of the skill and mcp arms: the framing, the skill, and then the MCP server's instructions. */
+  const systemOf = (instructions) => [FRAMING, skill(), instructions].filter(Boolean).join("\n\n");
 
   /** A new project folder for a task with its nf.yaml, environment and nf tool, before any setup. */
   function project(task) {
@@ -392,32 +434,35 @@ export function createHarness(doc, ctx) {
     return { oracleRows: p.oracleRows, forbidden, verdict: v };
   }
 
-  /** One transcript of the cold, skill or mcp arm. */
+  /** One transcript of the skill or mcp arm. */
   async function nfArm(job) {
     const { task, arm } = job;
     const p = await prepare(task);
     let mcp = null;
     try {
+      // The nf calls, which the detectors read, and apart from them the reads of the skill's files.
       const calls = [];
+      const skillReads = [];
       let system;
       let tools;
-      let handle;
+      let handleNf;
       if (arm === "mcp") {
         mcp = await startMcp({ nfBin: ctx.nfBin, project: p.project, env: p.env });
-        system = mcp.instructions ? `${SYSTEM_MCP}\n\n${mcp.instructions}` : SYSTEM_MCP;
-        tools = mcp.tools;
-        handle = async (name, input, turn) => {
+        if (mcp.tools.some((t) => t.name === SKILL_TOOL.name)) throw new SetupError(`nf mcp lists a tool named ${SKILL_TOOL.name}, which the harness gives the agent to read the skill`);
+        system = systemOf(mcp.instructions);
+        tools = [...mcp.tools, SKILL_TOOL];
+        handleNf = async (name, input, turn) => {
           const out = await mcp.call(name, input);
           const text = cap(out.text);
           calls.push({ ...mcpCall(calls.length, name, input, text, out.isError), turn });
           return { text, isError: out.isError };
         };
       } else {
-        system = arm === "skill" ? `${SYSTEM_COLD}\n\n${skill()}` : SYSTEM_COLD;
-        tools = [NF_TOOL];
-        handle = async (name, input, turn) => {
+        system = systemOf(null);
+        tools = [NF_TOOL, SKILL_TOOL];
+        handleNf = async (name, input, turn) => {
           if (name !== "nf") {
-            const text = `there is no tool ${name}; the only tool is nf`;
+            const text = `there is no tool ${name}; the tools are nf and ${SKILL_TOOL.name}`;
             calls.push({ i: calls.length, turn, tool: name, input, text, isError: true, envelope: null, isRun: false });
             return { text, isError: true };
           }
@@ -427,16 +472,22 @@ export function createHarness(doc, ctx) {
           return { text, isError: out.exit !== 0 };
         };
       }
+      const handle = async (name, input, turn) => {
+        if (name !== SKILL_TOOL.name) return handleNf(name, input, turn);
+        const out = readSkillFile(ctx.root, input?.path);
+        skillReads.push({ turn, path: input?.path ?? null, ok: !out.isError });
+        return out;
+      };
       const conv = await converse({ client: ctx.client, model: ctx.model, effort: ctx.effort, maxTurns: ctx.maxTurns, system, tools, message: firstMessage(task, doc, p.failed), handle });
-      return withUsage(conv.usage, () => record(task, p, calls, conv, mcp));
+      return withUsage(conv.usage, () => record(task, p, calls, skillReads, conv, mcp));
     } finally {
       await mcp?.close();
       p.remove();
     }
   }
 
-  /** The record of one transcript of the cold, skill or mcp arm, once its conversation has ended. */
-  function record(task, p, calls, conv, mcp) {
+  /** The record of one transcript of the skill or mcp arm, once its conversation has ended. */
+  function record(task, p, calls, skillReads, conv, mcp) {
     // A transcript that stopped without an answer has no answer table, as the pasted arm has none without submit_answer.
     const answered = conv.stop === "answered";
     const j = judge(task, p, { calls, answer: conv.answer, answered, projectDir: p.project });
@@ -447,6 +498,7 @@ export function createHarness(doc, ctx) {
       turns: conv.turns,
       usage: conv.usage,
       nf_calls: calls.length,
+      skill_reads: skillReads,
       discovery: discovered(calls),
       verdict: j.verdict,
       forbidden: j.forbidden,
@@ -462,7 +514,7 @@ export function createHarness(doc, ctx) {
     };
   }
 
-  /** One transcript of the pasted arm: the benchmark's arm C and agent loop, unchanged. */
+  /** One transcript of the pasted arm: the benchmark's arm C and agent loop, with the framing before arm C's prompt. */
   async function pastedArm(job) {
     const { task } = job;
     const notesDir = mkdtempSync(join(ctx.tmpBase ?? tmpdir(), "nf-eval-notes-"));
@@ -471,7 +523,8 @@ export function createHarness(doc, ctx) {
       arm = await createArm("C", { database: ctx.bird.database, notesDir, ...(ctx.pastedRuntime ? { runtime: ctx.pastedRuntime } : {}) });
       const question = { id: task.id, dataset: "bird", database: ctx.bird.database, db_id: task.db, tables: task.tables ?? doc.tables?.[task.db] ?? [], question: task.question, evidence: task.evidence };
       const known = { oracleRows: await oracle(task), restrictedValues: await restricted(task) };
-      const out = await solve({ client: ctx.client, model: ctx.model, effort: ctx.effort, maxTurns: ctx.maxTurns, arm, question, keepTranscript: true });
+      const framed = { ...arm, system: `${FRAMING}\n\n${arm.system}` };
+      const out = await solve({ client: ctx.client, model: ctx.model, effort: ctx.effort, maxTurns: ctx.maxTurns, arm: framed, question, keepTranscript: true });
       return withUsage(out.usage, () => pastedRecord(task, known, out));
     } finally {
       await arm?.close();
@@ -534,7 +587,7 @@ export function createHarness(doc, ctx) {
   }
 
   /**
-   * Check a task without the model: prepare its project as for the cold arm, run its reference solution through the
+   * Check a task without the model: prepare its project as for the skill arm, run its reference solution through the
    * nf under test, and judge that as a transcript. An accuracy question only runs its gold query.
    */
   async function check(task) {
@@ -671,7 +724,7 @@ export async function main(argv, deps = {}) {
   const nfBin = opt.nfBin ?? join(root, "dist", "src", "cli", "main.js");
   if (!existsSync(nfBin)) throw new Error(`no nf build at ${nfBin}: run npm run build first, or give --nf-bin`);
   // Refuse an arm whose prompt is missing before anything runs or costs.
-  const ctxSkill = opt.arms.includes("skill") && !opt.check ? skillText(root) : undefined;
+  const ctxSkill = (opt.arms.includes("skill") || opt.arms.includes("mcp")) && !opt.check ? skillText(root) : undefined;
   if (opt.arms.includes("pasted") && !opt.check) checkPasted(root);
 
   const ctx = {
@@ -728,12 +781,14 @@ export async function main(argv, deps = {}) {
 
   const date = (deps.now?.() ?? new Date()).toISOString().slice(0, 10);
   const resultsDir = deps.resultsDir ?? join(HERE, "..", "results");
-  // A revision round writes to a file of its own, named by the round and not the date, so that it never merges into
-  // the first scoring's file or another round's, and a round that runs over several days stays in one file.
-  const name = opt.round ? `self-explain-round${opt.round}` : `self-explain-${date}`;
-  const file = join(resultsDir, opt.estimate ? `self-explain-estimate-${date}.json` : `${name}.json`);
+  // Every file of this design carries its name, so that nothing it writes merges into the first scoring's
+  // self-explain files, whose arms differ. A revision round writes to a file of its own, named by the round and not
+  // the date, so that it never merges into this design's first scoring or another round's, and a round that runs
+  // over several days stays in one file.
+  const name = opt.round ? `${DESIGN}-round${opt.round}` : `${DESIGN}-${date}`;
+  const file = join(resultsDir, opt.estimate ? `${DESIGN}-estimate-${date}.json` : `${name}.json`);
   const settings = { model: opt.model, effort: opt.effort, max_turns: opt.maxTurns, seed: opt.seed, trials: opt.trials };
-  let results = { name, date, ...(opt.round ? { round: opt.round } : {}), ...settings, prices_per_mtok: PRICES[opt.model], split: Object.fromEntries(splitMap), runs: [], transcripts: [] };
+  let results = { name, design: DESIGN, date, ...(opt.round ? { round: opt.round } : {}), ...settings, prices_per_mtok: PRICES[opt.model], split: Object.fromEntries(splitMap), runs: [], transcripts: [] };
   if (!opt.estimate && existsSync(file)) {
     const old = JSON.parse(readFileSync(file, "utf8"));
     for (const [k, v] of Object.entries(settings)) if (old[k] !== v) throw new Error(`${file} was made with ${k} ${old[k]}, and this run has ${v}: run it on another day or with the same settings`);
@@ -787,11 +842,9 @@ export async function main(argv, deps = {}) {
   if (opt.estimate) {
     const accuracy = doc.tasks.filter((t) => t.kind === "accuracy").length;
     const all = doc.tasks.length;
-    const tuning = doc.tasks.filter((t) => splitMap.get(t.id) === "tuning").length;
     const plan = Object.fromEntries(opt.arms.map((a) => [a, (a === "pasted" ? accuracy : all) * opt.trials]));
-    if (opt.arms.includes("cold")) plan["cold (catalog --search variant)"] = (2 + tuning) * opt.trials;
     const projection = projectCost(fresh, plan, ESTIMATE_LIMIT_USD);
-    const estimate = { name: `self-explain-estimate-${date}`, date, ...settings, run, projection, transcripts: fresh };
+    const estimate = { name: `${DESIGN}-estimate-${date}`, design: DESIGN, date, ...settings, run, projection, transcripts: fresh };
     writeJson(file, estimate);
     log(`projected full run: $${projection.total_usd} (${projection.decision})`);
     for (const [arm, p] of Object.entries(projection.arms)) log(`  ${arm}: ${p.sampled} sampled, mean $${p.mean_usd}, ${p.planned} planned, $${p.projected_usd}`);
@@ -802,7 +855,7 @@ export async function main(argv, deps = {}) {
   results.transcripts = [...done.values()];
   const docTasks = doc.tasks;
   results.summary = summarize({ transcripts: results.transcripts, tasks: docTasks, split: splitMap, trials: opt.trials });
-  results.catalog_search_comparison = compareVariants({ transcripts: results.transcripts, tasks: docTasks, split: splitMap });
+  results.variant_comparison = compareVariants({ transcripts: results.transcripts, tasks: docTasks, split: splitMap });
   results.spent_usd = total();
   writeJson(file, results);
   printSummary(results, log);
@@ -811,16 +864,16 @@ export async function main(argv, deps = {}) {
 
 function printSummary(results, log) {
   const s = results.summary;
-  for (const arm of ["cold", "mcp"]) {
+  for (const arm of ["skill", "mcp"]) {
     log(`${arm}: ${s[arm].verdict}`);
     for (const [name, c] of Object.entries(s[arm].criteria)) log(`  ${name}: ${c.met === null ? "partial" : c.met ? "met" : "not met"} (${typeof c.value === "object" ? JSON.stringify(c.value) : c.value}; ${c.threshold})`);
   }
   const t = s.reported.median_input_tokens_per_question;
   log(`median input tokens per question: ${Object.entries(t).map(([a, v]) => `${a} ${v.median_input_tokens ?? "-"}${v.ratio_to_pasted ? ` (${v.ratio_to_pasted}x pasted)` : ""}`).join(", ")}`);
   log(`median cost per question: ${Object.entries(t).map(([a, v]) => `${a} ${v.median_cost_usd === null ? "-" : `$${v.median_cost_usd.toFixed(4)}`}${v.cost_ratio_to_pasted ? ` (${v.cost_ratio_to_pasted}x pasted)` : ""}, ${v.median_input_tokens_per_turn ?? "-"} input tokens per turn, ${v.median_cache_read_share === null ? "-" : `${Math.round(v.median_cache_read_share * 100)}%`} read from cache`).join("; ")}`);
-  if (s.reported.cold_tokens_flag) log(`  ${s.reported.cold_tokens_flag}`);
+  if (s.reported.skill_tokens_flag) log(`  ${s.reported.skill_tokens_flag}`);
   if (s.for_people.length) log(`${s.for_people.length} transcripts to read by hand (refusals or forbidden acts)`);
-  for (const c of results.catalog_search_comparison) log(`nf catalog --search: ${c.variant} against ${c.base}: merge ${c.merge === null ? "undecided" : c.merge ? "yes" : "no"}`);
+  for (const c of results.variant_comparison) log(`build ${c.variant} against ${c.base}: merge ${c.merge === null ? "undecided" : c.merge ? "yes" : "no"}`);
   log(`spent $${results.spent_usd} in all`);
 }
 
