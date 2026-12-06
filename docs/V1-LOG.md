@@ -934,7 +934,7 @@ Adam rescoped phase 5 on 6 December 2026: "Change the scope of phase 5 and get t
 - The heading changed from "Phase 5: standard" to "Phase 5: MVP complete", so the link in `docs/name-check.md` now points at the new anchor. The link in `docs/drafts/review-request.md` is left to PR #82, which is rewriting that draft, so that the two pull requests do not conflict.
 
 
-## The CLI readiness audit (PR #N)
+## The CLI readiness audit (PR #88)
 
 Phase 5's gate asks for a readiness audit of the CLI that finds no open defect, and for each defect it confirms to be fixed with a regression test. The audit ran on `main` at `a80babc` through five lenses, and a second agent reproduced every finding before it reached this pull request. The commands lens ran each command and option against the shop as its `--help` and the reference describe them. The errors lens raised the error codes an agent can meet and checked each one's `next` and `see`. The docs lens ran the commands of the guides as written. The package lens packed nf with `npm pack`, installed the tarball in a fresh folder and ran it there. The MCP lens drove `nf mcp`'s four tools, its named tools and its saved scripts over stdio. No lens touched the IBM i, which is out of scope, so no Db2 for i step ran. The new tests are `test/unit/readiness.test.ts`, which needs no database, and `test/pg/readiness.test.ts`; a few existing tests changed with the behaviour they check.
 
