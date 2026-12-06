@@ -160,6 +160,7 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
         s.engine === "db2i" &&
         s.allowSpecialAuthorities === true,
       ...(s.restricted ? { restricted: s.restricted } : {}),
+      notesAccept: s.notes?.accept ?? "auto",
     };
   }
   return specs;

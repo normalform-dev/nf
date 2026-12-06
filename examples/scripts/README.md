@@ -74,9 +74,10 @@ npx nf run examples/scripts/two-sources.ts --config examples/archive.yaml --sour
 | 23 | [propose-note.ts](propose-note.ts) | 5 | What values does orders.status hold, written down as a field note for the next agent? | `catalog.profile`, `notes.propose` |
 | 24 | [read-notes.ts](read-notes.ts) | 5 | What have people accepted as true about the orders table, and where does "returned" appear? | `catalog.notes`, `catalog.search`, and `nf notes accept` in the manifest |
 | 25 | [archive-note.ts](archive-note.ts) | 5 | Up to which day does the archive hold orders, recorded as a field note on the archive? | `source.sql`, `source.notes`, `meta.sources` |
-| 26 | [investigate-returns.ts](investigate-returns.ts) | 5 | Which region and month of 2025 had the highest share of returned orders, and which products drove it? | `phase`, `meta.phases`, `sql.bucket`, `parallel`, `log` |
-| 27 | [checks.ts](checks.ts) | 5 | What does nf do with a misspelled column, a hidden write, a proposed change and a large read? | `query.describe`, `query.explain`, `propose`, `apply`, the catalog |
-| 28 | [propose-change.ts](propose-change.ts) | 5 | Can one customer's open 2024 orders be marked shipped, once a person approves the change? | `propose`, `apply`, propose and apply mode |
+| 26 | [update-note.ts](update-note.ts) | 5 | Do the field notes about orders.status still describe the data, and which ones does this run fix or delete? | `catalog.notes`, `notes.update`, `notes.delete` |
+| 27 | [investigate-returns.ts](investigate-returns.ts) | 5 | Which region and month of 2025 had the highest share of returned orders, and which products drove it? | `phase`, `meta.phases`, `sql.bucket`, `parallel`, `log` |
+| 28 | [checks.ts](checks.ts) | 5 | What does nf do with a misspelled column, a hidden write, a proposed change and a large read? | `query.describe`, `query.explain`, `propose`, `apply`, the catalog |
+| 29 | [propose-change.ts](propose-change.ts) | 5 | Can one customer's open 2024 orders be marked shipped, once a person approves the change? | `propose`, `apply`, propose and apply mode |
 
 The Uses column shortens each file's own `// Uses:` line to the features the example is there to show.
 

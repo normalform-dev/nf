@@ -143,10 +143,10 @@
       "signatures": [
         "notes: Notes"
       ],
-      "summary": "The field notes of the run's default source.",
-      "doc": "The field notes of the run's default source. notes.propose leaves a note for the next agent, with this run's\nevidence refs; a person accepts it before any run sees it.\nThrows: BAD_ARGS for a bad table, column, text or evidence ref; REFUSED when the run has no notes folder.",
+      "summary": "The field notes of the run's default source: guidance to check, never the answer.",
+      "doc": "The field notes of the run's default source: guidance to check, never the answer. Fix or delete a note at once\nwhen a run contradicts it.\nThrows: BAD_ARGS for a bad argument; REFUSED for a person's note or no notes folder.",
       "examples": [
-        "const text = `orders.status holds ${status.distinct} values: ${values}.`;\n// The note is proposed, not accepted: a person accepts it with nf notes accept before any run sees it.\nconst { id } = await notes.propose({ table: \"orders\", column: \"status\", text, evidence: [status.ref] });"
+        "const text = `orders.status holds ${status.distinct} values: ${values}.`;\n// Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.\nconst { id } = await notes.propose({ table: \"orders\", column: \"status\", text, evidence: [status.ref] });"
       ],
       "members": [
         {
@@ -154,8 +154,26 @@
           "signatures": [
             "notes.propose(note: NoteProposal): Promise<{ id: string }>"
           ],
-          "summary": "Propose a note.",
-          "doc": "Propose a note. Every mode allows it, because a note changes nothing until a person accepts it. The run ends\nwith BAD_ARGS when a ref is not an evidence entry of this run, ran on another source, failed or has not\nfinished, when the table, the column or the text is missing or unknown, or when the text is longer than 2000\ncharacters. Returns the note's id, which the envelope's notes also list.",
+          "summary": "Write a note, or confirm one that says the same.",
+          "doc": "Write a note, or confirm one that says the same. BAD_ARGS for a ref not of this run, of another source, failed\nor unfinished, for an unknown table or column, and for an empty text or one over 2000 characters.",
+          "examples": []
+        },
+        {
+          "name": "notes.update",
+          "signatures": [
+            "notes.update(id: string, note: { text: string; evidence: string[] }): Promise<{ id: string }>"
+          ],
+          "summary": "Rewrite a note that a run found wrong, keeping its id.",
+          "doc": "Rewrite a note that a run found wrong, keeping its id. REFUSED for a person's note.",
+          "examples": []
+        },
+        {
+          "name": "notes.delete",
+          "signatures": [
+            "notes.delete(id: string): Promise<{ id: string }>"
+          ],
+          "summary": "Delete a note that no longer holds.",
+          "doc": "Delete a note that no longer holds. REFUSED for a person's note.",
           "examples": []
         }
       ]
@@ -957,12 +975,12 @@
     {
       "field": "notes",
       "required": false,
-      "description": "The ids of the field notes the run proposed with notes.propose that are in the notes folder: each was either written to <source>/<id>.json in the notes folder with status proposed, or already existed there as a proposed, accepted or rejected note and was kept, which a warning names. A note that could not be written is not listed, and a warning names it. Present only when the run returned and at least one note is listed; a run that fails writes no notes."
+      "description": "The ids of the field notes the run wrote with notes.propose or notes.update, each now at <source>/<id>.json in the notes folder, and of those it found already there and kept, which a warning names. A note that could not be written, or that a person decided about while the run ran, is not listed, and a warning names it. Present only when the run returned and at least one note is listed; a run that fails changes no notes."
     },
     {
       "field": "warnings",
       "required": true,
-      "description": "Things the caller should know, as plain sentences. nf warns when a sql or named tool call that set no .opts({ limit }) was cut at the default limit, so that a result built from it may be incomplete; when a call failed with a database error that is not a refusal or a limit, whether or not the script caught it (\"q3 (label) failed: CODE\", followed by what to do next); when a source's reading identity may write or can bypass read-only mode and the source allows it; when a proposed change is bound only to the rows as it leaves them, or its before or after sample is withheld because of a restricted column; when the commit of an applied change failed and may have taken effect; when a field note already existed, could not be written, or a note file in the notes folder is not a valid note; when the run uses a notes/ or scripts/ folder beside nf.yaml from before nf kept them in .nf/ by default; when an MCP Toolbox file has a document, a group's prompts or resources, or a field that nf skips or ignores; and when an auth service's keys were fetched over plain HTTP"
+      "description": "Things the caller should know, as plain sentences. nf warns when a sql or named tool call that set no .opts({ limit }) was cut at the default limit, so that a result built from it may be incomplete; when a call failed with a database error that is not a refusal or a limit, whether or not the script caught it (\"q3 (label) failed: CODE\", followed by what to do next); when a source's reading identity may write or can bypass read-only mode and the source allows it; when a proposed change is bound only to the rows as it leaves them, or its before or after sample is withheld because of a restricted column; when the commit of an applied change failed and may have taken effect; when a field note already existed or could not be written or changed, or a note file in the notes folder is not a valid note; when the run uses a notes/ or scripts/ folder beside nf.yaml from before nf kept them in .nf/ by default; when an MCP Toolbox file has a document, a group's prompts or resources, or a field that nf skips or ignores; and when an auth service's keys were fetched over plain HTTP"
     },
     {
       "field": "budget",
@@ -1000,7 +1018,7 @@
   "globalsIndex": [
     "sql: SqlTag — The sql tag of the run's default source: write a statement as sql`SELECT ...`, and await it to run it.",
     "catalog: Catalog — The catalog of the run's default source: its schemas, tables, columns, keys and accepted field notes, and search, sample and profile to find and look at tables.",
-    "notes: Notes — The field notes of the run's default source.",
+    "notes: Notes — The field notes of the run's default source: guidance to check, never the answer.",
     "source(name: string): Source — A configured source by its name in nf.yaml, with its own sql tag, catalog and notes.",
     "sources: readonly Source[] — Every source of the run, the default first.",
     "local: Workspace — The run's workspace, an in-memory SQL engine.",

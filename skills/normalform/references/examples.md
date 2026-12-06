@@ -34,3 +34,4 @@ Each example is a tested script on the seeded shop. `nf guide example <name>` pr
 | [tables](../../../examples/scripts/tables.ts) | Which schemas and tables does the shop have, and about how many rows does each table hold? | catalog, catalog.schemas, catalog.tables, parallel |
 | [top-per-group](../../../examples/scripts/top-per-group.ts) | Who was the largest customer of each region in one year, and what did they spend? | sql, sql.decimal, sql.id, meta.args |
 | [two-sources](../../../examples/scripts/two-sources.ts) | Which 2025 orders does the shop have that the archive lacks, and what do they come to? | source, source.sql, local.table, local.sql, meta.sources, sql.decimal |
+| [update-note](../../../examples/scripts/update-note.ts) | Do the field notes about orders.status still describe the data, and which ones does this run fix or delete? | catalog.notes, catalog.profile, notes.update, notes.delete |

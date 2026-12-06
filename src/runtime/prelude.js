@@ -186,6 +186,13 @@
     return strictApi(Object.freeze(sql), "sql");
   };
 
+  /** A notes call: the host answers with the note's id, or with an error that always stops the run. */
+  const noteHost = (request) =>
+    host("note", stringify(request)).then((json) => {
+      const r = parse(json);
+      if (r.error) throw new StopError(r.error);
+      return r;
+    });
   const info = parse(hostSync("info", ""));
   const api = ({ name, card }) => {
     const cat =
@@ -232,27 +239,36 @@
       ),
       notes: strictApi(
         Object.freeze({
-          /** Propose a field note about a table or column of this source. It is written as proposed when the run returns. */
+          /** Write a field note about a table or column of this source. It is written when the run returns. */
           propose: (n) => {
             if (!n || typeof n !== "object")
               throw new TypeError(
                 "notes.propose: pass { table, column?, text, evidence }",
               );
-            return host(
-              "note",
-              stringify({
-                source: name,
-                table: n.table,
-                column: n.column,
-                text: n.text,
-                evidence: n.evidence,
-              }),
-            ).then((json) => {
-              const r = parse(json);
-              if (r.error) throw new StopError(r.error);
-              return r;
+            return noteHost({
+              source: name,
+              table: n.table,
+              column: n.column,
+              text: n.text,
+              evidence: n.evidence,
             });
           },
+          /** Rewrite a note of this source with new text and evidence. It is written when the run returns. */
+          update: (id, n) => {
+            if (!n || typeof n !== "object")
+              throw new TypeError(
+                "notes.update: pass the note's id and { text, evidence }",
+              );
+            return noteHost({
+              action: "update",
+              source: name,
+              id,
+              text: n.text,
+              evidence: n.evidence,
+            });
+          },
+          /** Delete a note of this source. Its file is removed when the run returns. */
+          delete: (id) => noteHost({ action: "delete", source: name, id }),
         }),
         "notes",
       ),

@@ -34,6 +34,8 @@ export interface SourceConfig extends PostgresConfig {
   readOnlyAccount?: boolean;
   /** Columns whose values leave the host only as keyed tokens, each "schema.table.column" as the catalog stores the names. */
   restricted?: string[];
+  /** How the source's field notes are accepted: auto (the default) by the run that writes them, or manual by a person. */
+  notes?: { accept: "auto" | "manual" };
   /** For a source from an MCP Toolbox file: that file. Its variables were filled in when the file was read. */
   toolbox?: string;
 }
@@ -309,6 +311,21 @@ export function loadConfig(
             "BAD_CONFIG",
           );
     }
+    // notes: { accept: auto | manual }, used exactly as written, like restricted.
+    if (
+      v.notes !== undefined &&
+      (!v.notes ||
+        typeof v.notes !== "object" ||
+        Array.isArray(v.notes) ||
+        Object.keys(v.notes).some((k) => k !== "accept") ||
+        !["auto", "manual"].includes(
+          (v.notes as { accept?: unknown }).accept as string,
+        ))
+    )
+      throw new UsageError(
+        `${path}: sources.${name}.notes takes one field, accept: auto or manual`,
+        "BAD_CONFIG",
+      );
     // The runtime refuses an identity that can bypass read-only mode. Only a Db2 for i source may accept one,
     // because no Db2 for i profile is provably read-only (see docs/security.md); a PostgreSQL superuser never is.
     if (
@@ -417,9 +434,10 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
   // A Toolbox source's variables were filled in, Toolbox's way, when its file was read.
   if (s.toolbox) return { ...s };
   // The restricted columns are used exactly as written, so that a variable cannot change which columns are protected.
-  const { restricted, ...fields } = s;
+  const { restricted, notes, ...fields } = s;
   const out = interpolate(fields, `sources.${name}`) as SourceConfig;
   if (restricted !== undefined) out.restricted = restricted;
+  if (notes !== undefined) out.notes = notes;
   // A connector checks its own fields. Only readOnlyAccount belongs to the runtime, and it must be a real
   // boolean, so that a value from a variable cannot change the check by accident.
   if (out.type === "module") {

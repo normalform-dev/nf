@@ -1,6 +1,8 @@
 // Field notes: what a run learned about one table or column of a source, kept as one JSON file per note in
-// <source>/<id>.json in the notes folder (by default .nf/notes beside nf.yaml) and valid against spec/note.schema.json. A run proposes a note, a
-// person accepts or rejects it with `nf notes`, and a note goes stale when its subject's columns change.
+// <source>/<id>.json in the notes folder (by default .nf/notes beside nf.yaml) and valid against spec/note.schema.json. Notes are
+// the agent's working memory about a source: a run proposes, updates and deletes notes, which nf accepts on the run's behalf
+// unless the source's nf.yaml asks for a person, who then accepts or rejects each with `nf notes`. A note a person accepted
+// or rejected is never changed by a run, and a note goes stale when its subject's columns change.
 // Whoever reads a note, a run or a command, recomputes its staleness and writes the status stale when it finds it.
 import { createHash } from "node:crypto";
 import {
@@ -8,6 +10,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -314,38 +317,127 @@ export async function noteSearchRows(
   return { rows, invalid };
 }
 
-/** What a script passed to notes.propose, with the source the prelude added. */
+/**
+ * What a script passed to notes.propose, notes.update or notes.delete, with the source the prelude added. `action`
+ * is absent for notes.propose; `id` names the note that notes.update or notes.delete changes.
+ */
 export interface NoteRequest {
   source: string;
+  action?: unknown;
+  id?: unknown;
   table?: unknown;
   column?: unknown;
   text?: unknown;
   evidence?: unknown;
 }
 
-const bad = (message: string) =>
-  new UsageError(`notes.propose: ${message}`, "BAD_ARGS");
+/** The call a note request comes from, for messages. */
+export type NoteCall = "notes.propose" | "notes.update" | "notes.delete";
+
+const bad = (message: string, call: NoteCall = "notes.propose") =>
+  new UsageError(`${call}: ${message}`, "BAD_ARGS");
 
 /**
- * The most characters a note's text may have, as the maxLength of text in spec/note.schema.json. A run may propose
+ * The most characters a note's text may have, as the maxLength of text in spec/note.schema.json. A run may write
  * one note per statement of its budget, so this bounds what a run can write to the notes folder.
  */
 export const MAX_TEXT = 2000;
 
+/** The shape of a note's id, as noteId() makes it. */
+export const NOTE_ID = /^note_[0-9a-f]{16}$/;
+
+/** The prefix of accepted_by for a note that nf accepted on behalf of a run, followed by the run's id. */
+export const AUTO = "auto:";
+
+/**
+ * How a source's notes are accepted: auto, when the run that writes a note returns, or manual, by a person with
+ * nf notes accept.
+ */
+export type AcceptPolicy = "auto" | "manual";
+
+/** The evidence entries of a run, as the checks of a note read them. */
+export type EvidenceView = readonly {
+  ref: string;
+  source: string;
+  elapsed_ms?: number;
+  error?: { code: string };
+}[];
+
+function checkText(text: unknown, call: NoteCall): string {
+  if (typeof text !== "string" || !text.trim())
+    throw bad("text is what the note says, as a non-empty string", call);
+  if (text.length > MAX_TEXT)
+    throw bad(
+      `text has ${text.length} characters, and a note allows at most ${MAX_TEXT}`,
+      call,
+    );
+  return text;
+}
+
+/**
+ * Check the evidence refs of a note: a non-empty list of distinct refs, each of which names an evidence entry of
+ * this run on the note's source that finished without an error, because only a call that returned its result can
+ * support a note.
+ */
+function checkEvidence(
+  refs: unknown,
+  source: string,
+  evidence: EvidenceView,
+  call: NoteCall,
+): string[] {
+  if (!Array.isArray(refs) || !refs.length)
+    throw bad(
+      'evidence is a non-empty list of evidence refs of this run, such as ["q1"]',
+      call,
+    );
+  const seen = new Set<string>();
+  for (const ref of refs) {
+    if (typeof ref !== "string" || !/^q[0-9]+$/.test(ref))
+      throw bad(
+        `${JSON.stringify(ref)} is not an evidence ref such as "q1"`,
+        call,
+      );
+    if (seen.has(ref)) throw bad(`evidence lists ${ref} twice`, call);
+    seen.add(ref);
+    const ev = evidence.find((e) => e.ref === ref);
+    if (!ev) throw bad(`${ref} is not an evidence entry of this run`, call);
+    if (ev.source !== source)
+      throw bad(
+        `${ref} ran on source ${ev.source}, and the note is about source ${source}: its evidence must come from its own source`,
+        call,
+      );
+    if (ev.error)
+      throw bad(
+        `${ref} failed with ${ev.error.code}, so it has no result that can support the note`,
+        call,
+      );
+    if (ev.elapsed_ms === undefined)
+      throw bad(
+        `${ref} has not finished: await the call before naming it as evidence`,
+        call,
+      );
+  }
+  return refs as string[];
+}
+
+/** Check the id that notes.update or notes.delete names. The id is matched against the files, never joined into a path. */
+export function checkId(id: unknown, call: NoteCall): string {
+  if (typeof id !== "string" || !NOTE_ID.test(id))
+    throw bad(
+      `${JSON.stringify(id)} is not a note id such as "note_0123456789abcdef": take it from catalog.notes or from what notes.propose returned`,
+      call,
+    );
+  return id;
+}
+
 /**
  * Check a proposal against the run, before anything is read: the table, column and text are non-empty strings,
  * the text has at most MAX_TEXT characters, and the evidence is a non-empty list of distinct refs, each of which
- * names an evidence entry of this run on the note's source that finished without an error, because only a call
- * that returned its result can support a note. Throws BAD_ARGS otherwise.
+ * names an evidence entry of this run on the note's source that finished without an error. Throws BAD_ARGS otherwise.
  */
 export function checkProposal(
   req: NoteRequest,
-  evidence: readonly {
-    ref: string;
-    source: string;
-    elapsed_ms?: number;
-    error?: { code: string };
-  }[],
+  evidence: EvidenceView,
 ): {
   source: string;
   table: string;
@@ -353,51 +445,58 @@ export function checkProposal(
   text: string;
   evidence: string[];
 } {
-  const { source, table, column, text } = req;
+  const { source, table, column } = req;
   if (typeof table !== "string" || !table)
     throw bad("table is the name of a table, as catalog.columns takes it");
   if (column !== undefined && (typeof column !== "string" || !column))
     throw bad("column, when given, is the name of one column of the table");
-  if (typeof text !== "string" || !text.trim())
-    throw bad("text is what the note says, as a non-empty string");
-  if (text.length > MAX_TEXT)
-    throw bad(
-      `text has ${text.length} characters, and a note allows at most ${MAX_TEXT}`,
-    );
-  const refs = req.evidence;
-  if (!Array.isArray(refs) || !refs.length)
-    throw bad(
-      'evidence is a non-empty list of evidence refs of this run, such as ["q1"]',
-    );
-  const seen = new Set<string>();
-  for (const ref of refs) {
-    if (typeof ref !== "string" || !/^q[0-9]+$/.test(ref))
-      throw bad(`${JSON.stringify(ref)} is not an evidence ref such as "q1"`);
-    if (seen.has(ref)) throw bad(`evidence lists ${ref} twice`);
-    seen.add(ref);
-    const ev = evidence.find((e) => e.ref === ref);
-    if (!ev) throw bad(`${ref} is not an evidence entry of this run`);
-    if (ev.source !== source)
-      throw bad(
-        `${ref} ran on source ${ev.source}, and the note is about source ${source}: its evidence must come from its own source`,
-      );
-    if (ev.error)
-      throw bad(
-        `${ref} failed with ${ev.error.code}, so it has no result that can support the note`,
-      );
-    if (ev.elapsed_ms === undefined)
-      throw bad(
-        `${ref} has not finished: await the call before naming it as evidence`,
-      );
-  }
+  const text = checkText(req.text, "notes.propose");
   return {
     source,
     table,
     ...(column !== undefined ? { column: column as string } : {}),
     text,
-    evidence: refs as string[],
+    evidence: checkEvidence(req.evidence, source, evidence, "notes.propose"),
   };
 }
+
+/** Check an update against the run, as checkProposal checks a proposal: the note's id, its new text and its new evidence. */
+export function checkUpdate(
+  req: NoteRequest,
+  evidence: EvidenceView,
+): { source: string; id: string; text: string; evidence: string[] } {
+  const id = checkId(req.id, "notes.update");
+  const text = checkText(req.text, "notes.update");
+  return {
+    source: req.source,
+    id,
+    text,
+    evidence: checkEvidence(req.evidence, req.source, evidence, "notes.update"),
+  };
+}
+
+/**
+ * Why a run may not change or delete a note, or null when it may. A run may change a note that nobody has accepted
+ * and one that nf accepted on behalf of a run, whose accepted_by starts with "auto:". A note that a person accepted
+ * or rejected keeps that person's decision. That holds for a stale note too, because freshen() keeps accepted_by.
+ */
+export function heldByPerson(n: Note): string | null {
+  if (n.status === "rejected")
+    return `a person rejected note ${n.id}, so no run changes it, deletes it or writes it again`;
+  if (n.accepted_by !== null && !n.accepted_by.startsWith(AUTO))
+    return `${n.accepted_by} accepted note ${n.id}, so no run changes or deletes it`;
+  return null;
+}
+
+/** Whether two notes say the same text about the same table or column. */
+export const sameNote = (
+  a: Pick<Note, "subject" | "text">,
+  b: Pick<Note, "subject" | "text">,
+) =>
+  a.subject.schema === b.subject.schema &&
+  a.subject.table === b.subject.table &&
+  (a.subject.column ?? null) === (b.subject.column ?? null) &&
+  a.text === b.text;
 
 /**
  * Build a proposed note from a checked proposal: read the table's columns to learn the subject as the catalog
@@ -432,6 +531,189 @@ export async function buildNote(
     accepted_at: null,
     columns_digest: digest,
   };
+}
+
+/**
+ * Rebuild the note that notes.update changes: the same id, source and subject, with the new text and evidence, the
+ * updating run, and the digest of the subject's current columns, so that an update also confirms a stale note on
+ * the columns as they are now. The note comes back as proposed; writeNotes() accepts it when the source accepts notes
+ * automatically. A table or column that the catalog no longer has is BAD_ARGS, because the note can only be deleted.
+ */
+export async function rebuildNote(
+  note: Note,
+  u: { text: string; evidence: string[] },
+  run: string,
+  catalog: ColumnsReader,
+): Promise<Note> {
+  const { schema, table, column } = note.subject;
+  const columns = await catalog.columns(`${schema}.${table}`);
+  if (!columns.length)
+    throw bad(
+      `source ${note.source} has no table ${schema}.${table} any more: delete note ${note.id} instead`,
+      "notes.update",
+    );
+  if (column !== undefined && !columns.some((c) => c.name === column))
+    throw bad(
+      `table ${schema}.${table} has no column ${column} any more: delete note ${note.id} instead`,
+      "notes.update",
+    );
+  return {
+    ...note,
+    text: u.text,
+    evidence: u.evidence,
+    status: "proposed",
+    run,
+    accepted_by: null,
+    accepted_at: null,
+    columns_digest: columnsDigest(columns, column),
+  };
+}
+
+/**
+ * The id a proposal goes under when its source accepts notes automatically. A known note, on file or written
+ * earlier in the run, that says the same text about the same subject gives the proposal its id, so that proposing
+ * a note again confirms it instead of adding a copy, also after notes.update changed its text and so left its id no
+ * longer the digest of what it says. Otherwise the proposal keeps its own id, unless a note that now says something
+ * else holds that id, and then the proposal's id is a digest that also takes in the run's id.
+ */
+export function placeProposal(note: Note, known: readonly Note[]): Note {
+  const same =
+    known.find((n) => n.id === note.id && sameNote(n, note)) ??
+    known.find((n) => sameNote(n, note));
+  if (same) return { ...note, id: same.id };
+  if (!known.some((n) => n.id === note.id)) return note;
+  return {
+    ...note,
+    id: noteId(
+      note.source,
+      note.subject,
+      note.text,
+      `${note.columns_digest}:${note.run}`,
+    ),
+  };
+}
+
+/** A note as nf accepts it on behalf of the run that wrote it, at `now`. */
+export const autoAccepted = (n: Note, now: Date): Note => ({
+  ...n,
+  status: "accepted",
+  accepted_by: `${AUTO}${n.run}`,
+  accepted_at: now.toISOString(),
+});
+
+/** A change a run makes to its source's notes, kept until the run returns. */
+export type NoteChange =
+  | { op: "propose" | "update"; note: Note; accept: AcceptPolicy }
+  | { op: "delete"; source: string; id: string };
+
+/** Make a source's notes folder, and give the .nf folder that holds it, as the default .nf/notes, its .gitignore. */
+function sourceFolder(dir: string, source: string): void {
+  mkdirSync(join(dir, source), { recursive: true });
+  writeNfGitignore(dirname(dir));
+}
+
+/**
+ * Write the changes a run made to its notes, in order, when it returns. Each change is written on its own, so one
+ * that cannot be written leaves the others as they are, and each is checked against the files as they are now,
+ * because a person may have accepted, rejected, edited or deleted a note while the run ran.
+ *
+ * - A proposal on a source whose notes are accepted by a person is written as writeProposed() writes it.
+ * - A proposal on a source that accepts notes automatically is written as accepted by "auto:<run id>" at `now`. An
+ *   existing file with its id that says the same is written over when a run may change it, which confirms it
+ *   again; one that a person accepted is kept, unless it is stale, and then the proposal is written over it as
+ *   proposed so that a person reviews it again. A note that a person rejected, with this id or with the same
+ *   subject and text, is kept, and so is a file that now says something else.
+ * - An update is written over its note, accepted as a proposal is, unless the note is gone, a person accepted or
+ *   rejected it, or a person rejected a note that says the same.
+ * - A delete removes its note's file, unless a person accepted or rejected the note. A note already gone is left so.
+ *
+ * Returns the ids written, the existing notes that were kept, the ids deleted, the changes skipped with the reason,
+ * and the changes that could not be written, with the problem.
+ */
+export function writeNotes(
+  dir: string,
+  changes: readonly NoteChange[],
+  now = new Date(),
+): {
+  written: string[];
+  existing: Note[];
+  deleted: string[];
+  skipped: { id: string; reason: string }[];
+  failed: { id: string; problem: string }[];
+} {
+  const written: string[] = [];
+  const existing: Note[] = [];
+  const deleted: string[] = [];
+  const skipped: { id: string; reason: string }[] = [];
+  const failed: { id: string; problem: string }[] = [];
+  for (const c of changes) {
+    const id = c.op === "delete" ? c.id : c.note.id;
+    try {
+      if (c.op === "propose" && c.accept === "manual") {
+        const r = writeProposed(dir, [c.note]);
+        written.push(...r.written);
+        existing.push(...r.existing);
+        failed.push(...r.failed);
+        continue;
+      }
+      const source = c.op === "delete" ? c.source : c.note.source;
+      const mine = readNotes(dir, source).notes;
+      const found = mine.find((f) => f.note.id === id);
+      if (c.op === "delete") {
+        if (!found) continue;
+        const held = heldByPerson(found.note);
+        if (held) skipped.push({ id, reason: held });
+        else {
+          unlinkSync(found.path);
+          deleted.push(id);
+        }
+        continue;
+      }
+      const problem = noteProblem(c.note);
+      if (problem)
+        throw new Error(`refusing to write an invalid note ${id}: ${problem}`);
+      const rejected = mine.find(
+        (f) => f.note.status === "rejected" && sameNote(f.note, c.note),
+      );
+      const accepted = c.accept === "auto" ? autoAccepted(c.note, now) : c.note;
+      if (c.op === "update") {
+        const held = found
+          ? heldByPerson(found.note)
+          : `note ${id} was deleted while the run ran`;
+        if (held) skipped.push({ id, reason: held });
+        else if (rejected)
+          skipped.push({
+            id,
+            reason: `a person rejected note ${rejected.note.id}, which says the same, so no run writes it again`,
+          });
+        else {
+          writeNote(found!.path, accepted);
+          written.push(id);
+        }
+        continue;
+      }
+      if (rejected) existing.push(rejected.note);
+      else if (!found) {
+        sourceFolder(dir, source);
+        writeFileSync(
+          notePath(dir, c.note),
+          `${JSON.stringify(accepted, null, 2)}\n`,
+          { flag: "wx" },
+        );
+        written.push(id);
+      } else if (!sameNote(found.note, c.note)) existing.push(found.note);
+      else if (!heldByPerson(found.note)) {
+        writeNote(found.path, accepted);
+        written.push(id);
+      } else if (found.note.status === "stale") {
+        writeNote(found.path, c.note);
+        written.push(id);
+      } else existing.push(found.note);
+    } catch (e) {
+      failed.push({ id, problem: (e as Error).message });
+    }
+  }
+  return { written, existing, deleted, skipped, failed };
 }
 
 /**
@@ -559,6 +841,11 @@ export async function acceptNote(
   if (!by.trim())
     throw new UsageError(
       "nf notes accept: --by names the person who accepts the note",
+    );
+  // accepted_by that starts with auto: marks a note a run may change, so a person's name never does.
+  if (by.startsWith(AUTO))
+    throw new UsageError(
+      `nf notes accept: --by names a person, and a name that starts with ${AUTO} is kept for the runs whose notes nf accepts automatically`,
     );
   const f = findNote(dir, id);
   const n = f.note;

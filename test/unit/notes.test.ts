@@ -79,11 +79,23 @@ beforeEach(() => {
   };
 });
 
+/** Run options whose sources take `accept` as notes.accept in nf.yaml. */
+const withAccept = (o: RunOptions, accept: "auto" | "manual"): RunOptions => ({
+  ...o,
+  sources: Object.fromEntries(
+    Object.entries(o.sources).map(([k, v]) => [
+      k,
+      { ...v, notesAccept: accept },
+    ]),
+  ),
+});
+// The tests from before notes were accepted automatically run with accept: manual, where nf behaves as it did.
 const go = (
   script: string,
   extra: Partial<RunOptions> = {},
   adapter: Fake | Fake[] = source("db", table),
-) => run(opts(script, adapter, { notesDir: dir, ...extra }));
+) =>
+  run(withAccept(opts(script, adapter, { notesDir: dir, ...extra }), "manual"));
 const connect: NotesConnect = async () => ({
   columns: async (t) => (t === "public.orders" ? table.columns : []),
   close: async () => {},

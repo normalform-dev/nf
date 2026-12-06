@@ -36,7 +36,10 @@ const META = `export const meta = { name: "pg-notes", description: "a field note
 async function go(text: string) {
   const out = await run({
     script: META + text,
-    sources: { shop: { connect: () => connectPostgres(shop) } },
+    // The tests from before notes were accepted automatically run with accept: manual.
+    sources: {
+      shop: { connect: () => connectPostgres(shop), notesAccept: "manual" },
+    },
     runsDir: null,
     notesDir,
     progress: () => {},
@@ -178,7 +181,9 @@ describe("the evidence of a note, from named tools and the workspace", () => {
   async function cite(text: string) {
     const out = await run({
       script: META + text,
-      sources: { shop: { connect: () => connectPostgres(shop) } },
+      sources: {
+        shop: { connect: () => connectPostgres(shop), notesAccept: "manual" },
+      },
       toolbox: loadToolbox([toolsFile]),
       runsDir: null,
       notesDir: dir,

@@ -326,7 +326,8 @@ ${scriptApi}
       async run_script({ script }) {
         const { envelope } = await runtime.run({
           script: String(script),
-          sources: { [database]: { connect: () => runtime.connectPostgres(cfg) } },
+          // The benchmark accepts notes with its own policy (bench-policy), so its runs write them as proposed.
+          sources: { [database]: { connect: () => runtime.connectPostgres(cfg), notesAccept: "manual" } },
           runsDir: null,
           mode: "observe",
           defaultLimit: MAX_ROWS,

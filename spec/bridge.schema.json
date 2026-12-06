@@ -212,24 +212,26 @@
     },
     "noteRequest": {
       "type": "object",
-      "description": "__host(\"note\", json): the script called notes.propose(note), on the global notes or on source(name).notes. The host checks the proposal, reads the subject's columns, keeps the note until the run returns, and answers with noteAnswer or errorAnswer. A proposal is not evidence, so it gets no ref. A refused proposal always stops the run.",
+      "description": "__host(\"note\", json): the script called notes.propose(note), notes.update(id, change) or notes.delete(id), on the global notes or on source(name).notes. The host checks the request, reads the subject's columns for a proposal or an update, keeps the change until the run returns, and answers with noteAnswer or errorAnswer. A note that a person accepted or rejected is refused with REFUSED for an update or a delete. A notes call is not evidence, so it gets no ref. A refused notes call always stops the run.",
       "required": ["source"],
       "additionalProperties": false,
       "properties": {
+        "action": { "enum": ["update", "delete"], "description": "update for notes.update and delete for notes.delete. It is absent for notes.propose." },
+        "id": { "description": "For update and delete, the id of the note, as the script passed it. The host refuses with BAD_ARGS anything but the id of a note of the source, on file or proposed earlier in the run and not deleted since." },
         "source": { "type": "string", "description": "The source the note is about: the default source for the global notes, and the named one for source(name).notes." },
-        "table": { "description": "The table, as the script passed it. The host refuses anything but the name of a table the source's catalog knows with BAD_ARGS." },
-        "column": { "description": "The column, as the script passed it, or absent for a note about the whole table. The host refuses anything but the name of one of the table's columns with BAD_ARGS." },
-        "text": { "description": "What the note says, as the script passed it. The host refuses anything but a non-empty string of at most 2000 characters with BAD_ARGS." },
-        "evidence": { "description": "The evidence refs, as the script passed them. The host refuses with BAD_ARGS anything but a non-empty list of distinct refs, each naming an evidence entry of this run on the note's source whose call has finished without an error." }
+        "table": { "description": "For a proposal, the table, as the script passed it. The host refuses anything but the name of a table the source's catalog knows with BAD_ARGS." },
+        "column": { "description": "For a proposal, the column, as the script passed it, or absent for a note about the whole table. The host refuses anything but the name of one of the table's columns with BAD_ARGS." },
+        "text": { "description": "For a proposal or an update, what the note says, as the script passed it. The host refuses anything but a non-empty string of at most 2000 characters with BAD_ARGS." },
+        "evidence": { "description": "For a proposal or an update, the evidence refs, as the script passed them. The host refuses with BAD_ARGS anything but a non-empty list of distinct refs, each naming an evidence entry of this run on the note's source whose call has finished without an error." }
       }
     },
     "noteAnswer": {
       "type": "object",
-      "description": "The answer to note: the id of the proposed note. The prelude gives this object to the script as the value of notes.propose(note).",
+      "description": "The answer to note: the id of the note proposed, updated or deleted. The prelude gives this object to the script as the value of the notes call.",
       "required": ["id"],
       "additionalProperties": false,
       "properties": {
-        "id": { "type": "string", "pattern": "^note_[0-9a-f]{16}$", "description": "The note's id, which the envelope's notes list once the run returns." }
+        "id": { "type": "string", "pattern": "^note_[0-9a-f]{16}$", "description": "The note's id. The envelope's notes list the id of a note proposed or updated once the run returns." }
       }
     },
     "rowsAnswer": {

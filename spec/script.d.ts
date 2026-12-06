@@ -212,17 +212,19 @@ interface NoteProposal {
   evidence: string[];
 }
 /**
- * The field notes of a source. A proposed note is written to the notes folder beside nf.yaml when the run
- * returns, with status proposed, and later runs see it through catalog.notes only after a person accepts it.
+ * The field notes of a source, the agent's working memory. Changes are written when the run returns, in any mode, as
+ * accepted by "auto:<run id>" unless nf.yaml sets notes.accept: manual. A run never changes a person's note.
  */
 interface Notes {
   /**
-   * Propose a note. Every mode allows it, because a note changes nothing until a person accepts it. The run ends
-   * with BAD_ARGS when a ref is not an evidence entry of this run, ran on another source, failed or has not
-   * finished, when the table, the column or the text is missing or unknown, or when the text is longer than 2000
-   * characters. Returns the note's id, which the envelope's notes also list.
+   * Write a note, or confirm one that says the same. BAD_ARGS for a ref not of this run, of another source, failed
+   * or unfinished, for an unknown table or column, and for an empty text or one over 2000 characters.
    */
   propose(note: NoteProposal): Promise<{ id: string }>;
+  /** Rewrite a note that a run found wrong, keeping its id. REFUSED for a person's note. */
+  update(id: string, note: { text: string; evidence: string[] }): Promise<{ id: string }>;
+  /** Delete a note that no longer holds. REFUSED for a person's note. */
+  delete(id: string): Promise<{ id: string }>;
 }
 
 /** What a database says about itself, as data. */
@@ -359,12 +361,12 @@ declare const sql: SqlTag;
  */
 declare const catalog: Catalog;
 /**
- * The field notes of the run's default source. notes.propose leaves a note for the next agent, with this run's
- * evidence refs; a person accepts it before any run sees it.
- * Throws: BAD_ARGS for a bad table, column, text or evidence ref; REFUSED when the run has no notes folder.
+ * The field notes of the run's default source: guidance to check, never the answer. Fix or delete a note at once
+ * when a run contradicts it.
+ * Throws: BAD_ARGS for a bad argument; REFUSED for a person's note or no notes folder.
  * @example
  * const text = `orders.status holds ${status.distinct} values: ${values}.`;
- * // The note is proposed, not accepted: a person accepts it with nf notes accept before any run sees it.
+ * // Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.
  * const { id } = await notes.propose({ table: "orders", column: "status", text, evidence: [status.ref] });
  */
 declare const notes: Notes;

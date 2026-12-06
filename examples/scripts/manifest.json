@@ -271,6 +271,22 @@
       "expect": { "result.lastDay": "2025-12-24", "result.id": { "$match": "^note_" }, "evidence.0.source": "archive" }
     },
     {
+      "script": "update-note.ts",
+      "level": 5,
+      "steps": [
+        { "script": "propose-note.ts", "source": "archive", "expect": { "result.id": { "$match": "^note_" } } },
+        {
+          "source": "archive",
+          "expect": {
+            "result.kept": [],
+            "result.updated": ["$1.result.id"],
+            "result.deleted": [],
+            "notes": ["$1.result.id"]
+          }
+        }
+      ]
+    },
+    {
       "script": "investigate-returns.ts",
       "level": 5,
       "expect": {

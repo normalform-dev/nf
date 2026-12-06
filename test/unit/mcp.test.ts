@@ -609,7 +609,19 @@ describe("search", () => {
   it("finds the accepted field notes whose text holds the text, and leaves out a proposed one", async () => {
     const configPath = project();
     const notesDir = join(configPath, "..", "notes");
-    const c = await connect(base({ configPath, notesDir }));
+    // Notes wait for a person here, as before notes were accepted automatically.
+    const c = await connect(
+      base({
+        configPath,
+        notesDir,
+        sources: {
+          shop: {
+            connect: async () => fakeAdapter("shop", [], { shop }),
+            notesAccept: "manual",
+          },
+        },
+      }),
+    );
     const propose = (text: string) =>
       call(c, "run", {
         script: `export const meta = { name: "note", description: "x" };
