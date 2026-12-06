@@ -39,13 +39,15 @@ The script writes `mapepire-server.jar` and the drivers that the tests use, `pos
 
 ### Add a postgresql source
 
-Add the source to `nf.yaml`:
+Add the source to `nf.yaml` in the repository's root folder, attaching the bridge and the database's driver:
 
 ```yaml
 sources:
   shop_jdbc:
     type: mapepire
     engine: postgresql
+    jar: .nf/mapepire/mapepire-server.jar
+    driver: .nf/mapepire/postgresql.jar
     host: 127.0.0.1
     port: 54329
     database: shop
@@ -56,7 +58,7 @@ sources:
       password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
 ```
 
-`nf` builds the JDBC URL from `host`, `port` and `database`, or takes it from `url`. When the jars are somewhere else, set `jar` and `driver` to their paths, and `java` to the Java executable if it is not on the `PATH`. The [reference](../reference.md#fields) lists every field. [examples/mapepire/nf.yaml](../../examples/mapepire/nf.yaml) holds this source.
+`jar` is the bridge and `driver` is the JDBC driver that the bridge loads, each a path relative to the folder that holds `nf.yaml`. `nf` starts Java with both on the classpath, so the driver jar is what decides which database the bridge can reach. You can leave both out while they are in `.nf/mapepire`, because `nf` looks there by default. `nf` builds the JDBC URL from `host`, `port` and `database`, or takes it from `url`. Set `java` to the Java executable if it is not on the `PATH`. The [reference](../reference.md#fields) lists every field. [examples/mapepire/nf.yaml](../../examples/mapepire/nf.yaml) holds this source.
 
 ## Check the connection
 
