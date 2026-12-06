@@ -9,27 +9,31 @@ These pages explain how to use NormalForm, whose command is `nf`. If you are new
 
 ## Databases
 
-`nf` has native adapters for two databases, PostgreSQL and Db2 for i, which means the adapter for each is built into `nf`. Every other way to connect a source is experimental: it works and has tests, but its setup and behaviour may still change, and its page says what it does not do yet.
+PostgreSQL and Db2 for i have native adapters, built into `nf`. Every other way to connect is experimental and may still change.
 
-Each guide connects `nf` to one kind of database, follows the same steps from the reading identity (the database account `nf` signs on as) to a first query, and lists that database's limits. The level in the tables says how much `nf` can do on the source: level 1 reads, level 2 also describes and explains statements and has the database itself refuse writes, and level 3 also proposes changes for a person to approve.
+The level says what `nf` can do on a source:
+
+| Level | What `nf` can do |
+|---|---|
+| 1 | Read |
+| 2 | Also describe and explain statements, with the database refusing writes |
+| 3 | Also propose changes for a person to approve |
 
 ### Native
 
-| Database | Source type | How `nf` connects | Level | Guide |
-|---|---|---|---|---|
-| PostgreSQL | `postgres` | Its own adapter, built on node-postgres | 3 with a writer identity, 2 without | [PostgreSQL](dbs/postgres.md) |
-| Db2 for i | `mapepire`, `engine: db2i` | Its own adapter, which connects to the Mapepire server running on the IBM i | 2 | [Db2 for i](dbs/db2i.md) |
+| Database | Source type | Level | Guide |
+|---|---|---|---|
+| PostgreSQL | `postgres` | 3 with a writer, 2 without | [PostgreSQL](dbs/postgres.md) |
+| Db2 for i | `mapepire`, `engine: db2i` | 2 | [Db2 for i](dbs/db2i.md) |
 
-### Experimental ways to connect
+### Experimental
 
 | Way to connect | Source type | Databases | Level | Guide |
 |---|---|---|---|---|
-| JDBC through Mapepire | `mapepire`, `engine: postgresql` | A database reached through its JDBC driver, in a bridge that `nf` starts on your machine with Java. Only PostgreSQL has an engine profile yet, and it exists to exercise the path that other JDBC databases will take; for PostgreSQL itself, use `postgres` | 3 with a writer identity | [JDBC through Mapepire](dbs/jdbc.md) |
-| MCP Toolbox sources | `toolbox` | PostgreSQL and MySQL, for a team that already keeps its connections in an MCP Toolbox `tools.yaml`. `nf`'s Toolbox sidecar, which you build once with Go, opens the file's source with Toolbox's own code. It is the only way to reach MySQL | 2 | [MCP Toolbox sources](dbs/toolbox.md) |
+| JDBC | `mapepire`, `engine: postgresql` | PostgreSQL only, to exercise the JDBC path | 3 with a writer | [JDBC through Mapepire](dbs/jdbc.md) |
+| MCP Toolbox | `toolbox` | PostgreSQL and MySQL, from a Toolbox `tools.yaml` | 2 | [MCP Toolbox sources](dbs/toolbox.md) |
 
-### Other databases
-
-Any other database needs a [connector](connectors.md), a JavaScript module that you write and test with `nf adapter test`.
+Any other database needs a [connector](connectors.md), a JavaScript module that you write.
 
 ## Guides
 
