@@ -2,7 +2,7 @@
 
 This page connects `nf` to Db2 for i on an IBM i and runs the example revenue script there, which gives the same figures as on the PostgreSQL sample database. You first load the sample shop into a library of its own on the IBM i, and then add the IBM i as a source in `nf.yaml` and run the script.
 
-`nf` reaches the IBM i through the `mapepire` source type. For each source, `nf` starts the Mapepire server as a Java process on your own machine, and that server connects to the IBM i with the IBM Toolbox for Java JDBC driver (jt400). Nothing is installed on the IBM i.
+`nf` reaches the IBM i through the `mapepire` source type. For each source, `nf` starts the Mapepire server as a Java process on your own machine, and that server connects to the IBM i with the IBM Toolbox for Java JDBC driver (jt400). Nothing is installed on the IBM i. If your IBM i already runs a Mapepire server, `nf` can connect to it instead, and then needs neither Java nor the build: see [Use a Mapepire server on the IBM i](#use-a-mapepire-server-on-the-ibm-i).
 
 ## What you need
 
@@ -61,6 +61,32 @@ sources:
 `library` is the library that unqualified table names refer to, so a script can write `FROM orders`. `nf` finds the jars where the build put them; if you keep them elsewhere, set `jar` and `driver` to their paths, relative to the folder that holds `nf.yaml`. The repository's [examples/mapepire/nf.yaml](../examples/mapepire/nf.yaml) holds this source.
 
 `allowWritableReader: true` is required. `nf` cannot prove that a Db2 for i profile may only read, because objects often grant `*PUBLIC` the `*CHANGE` authority, so it reports every profile as one that may write and refuses to sign on unless the source accepts that. `nf` also refuses a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE`, such as a `*SECOFR` profile, unless the source also sets `allowSpecialAuthorities: true`. [Security](security.md#db2-for-i) explains what still keeps a run from writing, and how to choose the profile.
+
+## Use a Mapepire server on the IBM i
+
+If the IBM i runs a Mapepire server, which listens on port 8076 unless its administrator chose another port, give the source a `server` map. `nf` then connects to that server over a secure WebSocket with mapepire-js, instead of starting a server of its own, so you can skip [Build the Mapepire server](#build-the-mapepire-server):
+
+```yaml
+sources:
+  ibmi:
+    type: mapepire
+    engine: db2i
+    host: ibmi.example.com
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    library: NFSCRATCH
+    server:
+      port: 8076
+    allowWritableReader: true
+```
+
+`host` must be a name that the server's certificate lists, because `nf` checks the certificate and stops with `SIGN_ON_FAILED` when the name does not match. When a public certificate authority, such as Let's Encrypt, did not sign the certificate, save the certificate as a PEM file and set `ca` under `server` to its path, relative to the folder that holds `nf.yaml`. A source with `server` cannot also set `jar`, `driver`, `java`, `url` or `port`, because the Mapepire server opens the database connection on the IBM i itself.
+
+The standard Mapepire server lacks a few requests that `nf`'s own build of the server adds, so `nf` does the same work in other ways, and runs on either server give the same results:
+
+- `nf` reads the catalog through the IBM i catalog procedures, such as `SYSIBM.SQLTABLES` and `SYSIBM.SQLCOLUMNS`.
+- `nf` rolls back after each statement with the CL command `ROLLBACK`, which it runs through `QSYS2.QCMDEXC`, because the reading connection refuses the SQL statement `ROLLBACK`.
+- To stop a statement that passes its deadline, `nf` opens a second connection and calls `QSYS2.CANCEL_SQL` with the reader's database job. If IBM i does not let the profile cancel that statement, the statement runs on until it finishes, because closing the WebSocket does not stop a statement on the IBM i.
 
 ## Run the revenue script
 

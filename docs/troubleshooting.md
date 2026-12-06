@@ -31,6 +31,8 @@ A working server prints `nf mcp: serving shop on stdio`; press Ctrl-D. Otherwise
 | `connect ECONNREFUSED 127.0.0.1:54399` | Start the database, or fix `host` and `port` |
 | `password authentication failed for user "nf_reader"` | Set the variable that `password` reads |
 | `database "nosuchdb" does not exist` | Fix `database` |
+| `Hostname/IP does not match certificate's altnames` | On a Db2 for i source with `server`, set `host` to a name that the Mapepire server's certificate lists, which the message names after `DNS:` |
+| `unable to verify the first certificate` or `self-signed certificate` | On a Db2 for i source with `server`, save the Mapepire server's certificate as a PEM file and set `server.ca` to its path |
 
 With a wrong password, `nf sources --check` exits 5:
 

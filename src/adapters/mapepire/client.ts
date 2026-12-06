@@ -140,6 +140,25 @@ export type MapepireErrorReason =
   /** The client was closed before the reply came. */
   | "closed";
 
+/**
+ * What the adapter needs of a client: the client over the local server (MapepireClient) and the client over a
+ * Mapepire server already running on IBM i (DaemonClient, in daemon.ts) both give it.
+ */
+export type MapepireSession = Pick<
+  MapepireClient,
+  | "job"
+  | "query"
+  | "prepare"
+  | "fetchMore"
+  | "closeQuery"
+  | "cancel"
+  | "catalog"
+  | "commit"
+  | "rollback"
+  | "setAutoCommit"
+  | "close"
+>;
+
 /** Every failure this client reports. */
 export class MapepireError extends Error {
   override readonly name = "MapepireError";
@@ -179,7 +198,7 @@ export class MapepireError extends Error {
   }
 }
 
-type Reply = Record<string, unknown>;
+export type Reply = Record<string, unknown>;
 interface Pending {
   type: string;
   resolve(r: Reply): void;
@@ -622,7 +641,7 @@ function readLines(
 }
 
 /** JSON has no bigint, so a bigint parameter travels as its decimal string. */
-function param(v: unknown): unknown {
+export function param(v: unknown): unknown {
   return typeof v === "bigint" ? v.toString() : v;
 }
 
@@ -647,7 +666,7 @@ function num(v: unknown, fallback = 0): number {
   return typeof v === "number" ? v : fallback;
 }
 
-function columns(raw: unknown): MapepireColumn[] {
+export function columns(raw: unknown): MapepireColumn[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((c: Reply) => {
     const col: MapepireColumn = {
@@ -664,7 +683,7 @@ function columns(raw: unknown): MapepireColumn[] {
   });
 }
 
-function parametersOf(raw: unknown): MapepireParameter[] {
+export function parametersOf(raw: unknown): MapepireParameter[] {
   if (!Array.isArray(raw)) return [];
   return raw.map((p: Reply) => {
     const out: MapepireParameter = {
@@ -679,7 +698,7 @@ function parametersOf(raw: unknown): MapepireParameter[] {
   });
 }
 
-function result(r: Reply): MapepireResult {
+export function result(r: Reply): MapepireResult {
   const meta = (r.metadata ?? {}) as Reply;
   return {
     id: String(r.id),

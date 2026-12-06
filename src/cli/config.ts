@@ -25,6 +25,11 @@ export interface SourceConfig extends PostgresConfig {
   jar?: string;
   driver?: string;
   java?: string;
+  /**
+   * For type: mapepire with engine db2i, a Mapepire server already running on IBM i at host and this port
+   * (default 8076), which nf reaches with mapepire-js instead of starting its own; ca is a PEM file to trust.
+   */
+  server?: { port?: number; ca?: string };
   allowWritableReader?: boolean;
   /** For type: mapepire with engine db2i, accept a profile with *ALLOBJ, *SECADM or *SERVICE. The envelope warns. */
   allowSpecialAuthorities?: boolean;
@@ -234,6 +239,7 @@ const SOURCE_FIELDS = {
     "jar",
     "driver",
     "java",
+    "server",
     "allowSpecialAuthorities",
   ],
 } as const;
@@ -456,6 +462,25 @@ export function loadConfig(
           "BAD_CONFIG",
         );
       knownSourceFields(path, name, v, "mapepire");
+      if (v.server !== undefined) {
+        if (
+          !v.server ||
+          typeof v.server !== "object" ||
+          Array.isArray(v.server) ||
+          v.engine !== "db2i"
+        )
+          throw new UsageError(
+            `${path}: sources.${name}.server: only a mapepire source with engine db2i takes it, as a map with port and ca`,
+            "BAD_CONFIG",
+          );
+        knownFields(
+          path,
+          `sources.${name}.server.`,
+          "server",
+          v.server as Record<string, unknown>,
+          ["port", "ca"],
+        );
+      }
       sources[name] = {
         ...(v as object),
         name,
@@ -561,6 +586,15 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
       if (!p) delete out[k];
       else if (k !== "java" || p.includes("/"))
         out[k] = resolve(dirname(cfg.path), p);
+    }
+    if (out.server) {
+      const server = { ...out.server };
+      if (typeof server.port === "string")
+        server.port = server.port ? Number(server.port) : undefined;
+      if (server.port === undefined) delete server.port;
+      if (server.ca) server.ca = resolve(dirname(cfg.path), server.ca);
+      else delete server.ca;
+      out.server = server;
     }
     if (
       out.allowWritableReader !== undefined &&
