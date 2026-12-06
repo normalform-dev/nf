@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"sort"
 
 	"github.com/googleapis/mcp-toolbox/internal/sources"
@@ -43,8 +42,6 @@ import (
 )
 
 // The names of the query tools, which an attached tool may not take.
-var copyStream = regexp.MustCompile(`(?is)^\s*copy\b.*\b(stdout|stdin)\b`)
-
 var queryTools = map[string]bool{"execute": true, "describe": true, "explain": true, "catalog": true}
 
 func schema(props map[string]any, required ...string) map[string]any {
@@ -52,14 +49,14 @@ func schema(props map[string]any, required ...string) map[string]any {
 }
 
 var (
-	sqlProp    = map[string]any{"type": "string", "description": "One SQL statement, with $1, $2 ... parameters."}
+	sqlProp    = map[string]any{"type": "string", "description": "One SQL statement, with parameters in the style of the card's parameters.style."}
 	paramsProp = map[string]any{"type": "array", "description": "The parameters' values, in order."}
 	objectOut  = map[string]any{"type": "object"}
 )
 
 // errorResult reports a database error as a tool result with isError set and the contract's error shape.
-func errorResult(err error) *mcp.CallToolResult {
-	de := mapError(err).(*dbError)
+func errorResult(e engine, err error) *mcp.CallToolResult {
+	de := e.mapError(err)
 	return &mcp.CallToolResult{
 		IsError:           true,
 		StructuredContent: de,
@@ -78,7 +75,7 @@ func args(req *mcp.CallToolRequest, into any) error {
 	return d.Decode(into)
 }
 
-func addQueryTools(s *mcp.Server, pg *postgresDB) {
+func addQueryTools(s *mcp.Server, e engine) {
 	s.AddTool(&mcp.Tool{
 		Name:        "execute",
 		Description: "Run one statement on the read path, in a read-only transaction that is rolled back. Returns typed columns, rows as arrays in column order, and whether the rows were cut at maxRows.",
@@ -107,13 +104,12 @@ func addQueryTools(s *mcp.Server, pg *postgresDB) {
 		if a.TimeoutMs != nil {
 			timeout, _ = a.TimeoutMs.Int64()
 		}
-		// A COPY to STDOUT or from STDIN sends a data stream, not rows, as the native adapter says when it refuses one.
-		if copyStream.MatchString(a.SQL) {
-			return errorResult(&dbError{Code: "OTHER", Message: "COPY to STDOUT or from STDIN is not supported: its data does not arrive as rows. Read the rows with SELECT instead"}), nil
+		if de := e.refusal(a.SQL); de != nil {
+			return errorResult(e, de), nil
 		}
-		r, err := pg.read(ctx, a.SQL, a.Params, maxRows, int(timeout), true)
+		r, err := e.read(ctx, a.SQL, a.Params, maxRows, int(timeout), true)
 		if err != nil {
-			return errorResult(err), nil
+			return errorResult(e, err), nil
 		}
 		return okResult(r, fmt.Sprintf("%d rows", len(r.Rows))), nil
 	})
@@ -130,9 +126,9 @@ func addQueryTools(s *mcp.Server, pg *postgresDB) {
 		if err := args(req, &a); err != nil {
 			return nil, err
 		}
-		cols, err := pg.describe(ctx, a.SQL)
+		cols, err := e.describe(ctx, a.SQL)
 		if err != nil {
-			return errorResult(err), nil
+			return errorResult(e, err), nil
 		}
 		return okResult(map[string]any{"columns": cols}, fmt.Sprintf("%d columns", len(cols))), nil
 	})
@@ -150,9 +146,9 @@ func addQueryTools(s *mcp.Server, pg *postgresDB) {
 		if err := args(req, &a); err != nil {
 			return nil, err
 		}
-		r, err := pg.explain(ctx, a.SQL, a.Params)
+		r, err := e.explain(ctx, a.SQL, a.Params)
 		if err != nil {
-			return errorResult(err), nil
+			return errorResult(e, err), nil
 		}
 		return okResult(r, "plan"), nil
 	})
@@ -175,9 +171,9 @@ func addQueryTools(s *mcp.Server, pg *postgresDB) {
 		if err := args(req, &a); err != nil {
 			return nil, err
 		}
-		rows, err := pg.catalog(ctx, a.Kind, a.Schema, a.Table)
+		rows, err := e.catalog(ctx, a.Kind, a.Schema, a.Table)
 		if err != nil {
-			return errorResult(err), nil
+			return errorResult(e, err), nil
 		}
 		return okResult(map[string]any{"rows": rows}, a.Kind), nil
 	})
@@ -255,7 +251,7 @@ func loadTools(ctx context.Context, docs []map[string]any, sourceName string, sr
 	return out, warnings, nil
 }
 
-func addAttachedTool(ctx context.Context, s *mcp.Server, t attachedTool, src sources.Source) {
+func addAttachedTool(ctx context.Context, s *mcp.Server, t attachedTool, src sources.Source, e engine) {
 	s.AddTool(&mcp.Tool{
 		Name:        t.tool.GetName(),
 		Description: t.tool.GetDescription(),
@@ -274,7 +270,7 @@ func addAttachedTool(ctx context.Context, s *mcp.Server, t attachedTool, src sou
 		}
 		res, terr := t.tool.Invoke(callCtx, src, values, "")
 		if terr != nil {
-			de := mapError(terr).(*dbError)
+			de := e.mapError(terr)
 			if de.Code == "OTHER" {
 				de.Message = terr.Error()
 			}

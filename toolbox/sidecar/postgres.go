@@ -93,9 +93,25 @@ type postgresDB struct {
 	elementOf map[uint32]uint32
 	// The columns of each table by OID, read the first time a result names it; nil for a relation that is not a table.
 	tableColumns map[uint32]map[uint16]origin
-	card         map[string]any
-	identity     map[string]any
+	cardOf       map[string]any
+	identityOf   map[string]any
 }
+
+func (p *postgresDB) card() map[string]any     { return p.cardOf }
+func (p *postgresDB) identity() map[string]any { return p.identityOf }
+
+// A COPY to STDOUT or from STDIN sends a data stream, not rows.
+var copyStream = regexp.MustCompile(`(?is)^\s*copy\b.*\b(stdout|stdin)\b`)
+
+// refusal refuses a COPY stream, as the native adapter does.
+func (p *postgresDB) refusal(sql string) *dbError {
+	if copyStream.MatchString(sql) {
+		return &dbError{Code: "OTHER", Message: "COPY to STDOUT or from STDIN is not supported: its data does not arrive as rows. Read the rows with SELECT instead"}
+	}
+	return nil
+}
+
+func (p *postgresDB) mapError(err error) *dbError { return mapError(err).(*dbError) }
 
 const capMs = 30_000
 
@@ -160,13 +176,13 @@ func (p *postgresDB) signOn(ctx context.Context) error {
 	if flag(7) {
 		writes = append(writes, "CREATE on the database")
 	}
-	p.identity = map[string]any{
+	p.identityOf = map[string]any{
 		"user":     r[0],
 		"safe":     len(unsafe) == 0,
 		"canWrite": len(writes) > 0 || len(unsafe) > 0,
 		"reasons":  append(append([]string{}, unsafe...), writes...),
 	}
-	p.card = postgresCard(fmt.Sprint(r[2]), r[3])
+	p.cardOf = postgresCard(fmt.Sprint(r[2]), r[3])
 	return nil
 }
 

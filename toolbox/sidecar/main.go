@@ -97,11 +97,11 @@ func main() {
 	server := mcp.NewServer(&mcp.Implementation{Name: "nf-toolbox-sidecar", Version: version}, nil)
 	addQueryTools(server, pg)
 	for _, t := range attached {
-		addAttachedTool(ctx, server, t, src)
+		addAttachedTool(ctx, server, t, src, pg)
 	}
 	meta := map[string]any{
-		"card":     pg.card,
-		"identity": pg.identity,
+		"card":     pg.card(),
+		"identity": pg.identity(),
 		"readOnly": src.IsReadOnly(),
 		"source":   sourceName,
 		"warnings": warnings,
