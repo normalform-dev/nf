@@ -13,12 +13,21 @@ import type {
   Transaction,
 } from "../../spec/adapter.js";
 import {
+  type AcceptPolicy,
   buildNote,
+  checkId,
   checkProposal,
+  checkUpdate,
+  heldByPerson,
   type Note,
+  type NoteCall,
+  type NoteChange,
   type NoteRequest,
   notesAbout,
-  writeProposed,
+  placeProposal,
+  readNotes,
+  rebuildNote,
+  writeNotes,
 } from "../notes/index.js";
 import type { Toolbox } from "../toolbox/load.js";
 import {
@@ -108,6 +117,11 @@ export interface SourceSpec {
    * false: such an identity is refused.
    */
   allowUnsafeIdentity?: boolean;
+  /**
+   * How the source's field notes are accepted: auto, where the notes a run writes are accepted by "auto:<run id>"
+   * when it returns, or manual, where every note waits for a person's nf notes accept. Default auto.
+   */
+  notesAccept?: AcceptPolicy;
 }
 
 export interface RunOptions {
@@ -348,8 +362,14 @@ const NEXT = {
     "Stop and tell the person what the message says: nf refuses this view or function in every mode, propose included, because its effect can outlive the transaction. Never reach it through another statement, view or function.",
   noNotes:
     "Leave notes.propose out of this run, and put what you learned in the result instead.",
+  heldNote:
+    "Leave this note as it is, because a person decided about it: put what you learned in the result, or propose a new note with notes.propose.",
 } as const;
-const NO_NOTES = "notes.propose: this run has no notes folder";
+/** The refusals of a notes call that causeNext() gives its own advice: no notes folder, and a note a person holds. */
+const NO_NOTES_ANY =
+  /^notes\.(propose|update|delete): this run has no notes folder$/;
+const HELD_NOTE =
+  /^notes\.(update|delete): .*, because a person decided about it$/;
 /** The PostgreSQL adapter's refusal of a view or function whose effect can outlive the transaction (effects.ts). */
 const OUTSIDE = /whose effect can outlive the transaction/;
 /**
@@ -371,7 +391,8 @@ function causeNext(
   if (source === WORKSPACE && (code === "READ_ONLY" || code === "DENIED"))
     return NEXT.workspace;
   if (code === "READ_ONLY" && OUTSIDE.test(message)) return NEXT.outside;
-  if (code === "REFUSED" && message === NO_NOTES) return NEXT.noNotes;
+  if (code === "REFUSED" && NO_NOTES_ANY.test(message)) return NEXT.noNotes;
+  if (code === "REFUSED" && HELD_NOTE.test(message)) return NEXT.heldNote;
   return undefined;
 }
 const CACHEABLE = new Set(["sql", "describe", "explain", "catalog", "tool"]);
@@ -657,10 +678,11 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
   const changes: Envelope["changes"] = [];
   const artifacts: Envelope["artifacts"] = [];
   /**
-   * Notes the script proposed, by id, written when the run returns; the ids a replay took from the journal; and
-   * the ids the envelope lists, filled only once the run has returned.
+   * The changes the script made to notes, by "<source>/<id>", the last change to a note replacing the earlier ones,
+   * written when the run returns; the ids a replay took from the journal; and the ids the envelope lists, filled
+   * only once the run has returned.
    */
-  const proposedNotes = new Map<string, Note>();
+  const noteChanges = new Map<string, NoteChange>();
   const replayedNoteIds = new Set<string>();
   const noteIds: string[] = [];
   const warnings: string[] = [...(opts.warnings ?? [])];
@@ -2446,57 +2468,185 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       return rows as unknown as Record<string, unknown>[];
     };
     /**
-     * notes.propose: check the proposal, read the subject's columns, and keep the note until the run returns. The
-     * note is not evidence, so it has no ref, but its read of the columns spends one statement, so that the statement
-     * budget bounds both the reads and the notes a run can write. A replay sends nothing, so it takes the note's id
-     * from the journal and spends nothing. A refusal ends the run, like a refused save.
+     * notes.propose, notes.update and notes.delete: check the request, and keep the change until the run returns.
+     * A change is not evidence, so it has no ref. Proposing and updating read the subject's columns, which spends one
+     * statement, so that the statement budget bounds both the reads and the notes a run can write; deleting reads
+     * nothing. A note that a person accepted or rejected is refused with REFUSED. A replay sends nothing, so it takes
+     * the answer from the journal and spends nothing. A refusal ends the run, like a refused save.
      */
-    const proposeNote = (req: NoteRequest) =>
-      costed(() => proposeNoteUncosted(req));
-    const proposeNoteUncosted = async (req: NoteRequest) => {
+    const noteCall = (req: NoteRequest) => costed(() => noteCallUncosted(req));
+    const noteCallUncosted = async (req: NoteRequest) => {
       let key = "";
       let source = "";
+      const call: NoteCall =
+        req.action === "update"
+          ? "notes.update"
+          : req.action === "delete"
+            ? "notes.delete"
+            : "notes.propose";
       try {
-        const p = checkProposal(req, evidence);
-        // A note outlives the run, so it is about a configured source. The workspace's tables last only for the run.
-        if (p.source === WORKSPACE || !sourceNames.includes(p.source))
+        if (req.action !== undefined && call === "notes.propose")
           throw new UsageError(
-            `notes.propose: ${p.source} is not a configured source, and a note is about a table of one; the workspace's tables last only for the run`,
+            `notes: ${JSON.stringify(req.action)} is not a notes call; the calls are propose, update and delete`,
             "BAD_ARGS",
           );
-        key = keyOf(["note", p]);
-        source = p.source;
+        // A note outlives the run, so it is about a configured source. The workspace's tables last only for the run.
+        if (req.source === WORKSPACE || !sourceNames.includes(req.source))
+          throw new UsageError(
+            `${call}: ${req.source} is not a configured source, and a note is about a table of one; the workspace's tables last only for the run`,
+            "BAD_ARGS",
+          );
+        source = req.source;
+        const p =
+          call === "notes.propose"
+            ? checkProposal(req, evidence)
+            : call === "notes.update"
+              ? checkUpdate(req, evidence)
+              : { source, id: checkId(req.id, call) };
+        // A proposal keeps the key it has always had, so that the journal of an earlier run still replays.
+        key = keyOf(
+          call === "notes.propose" ? ["note", p] : ["note", req.action, p],
+        );
         if (opts.replay) {
           const e = replayed.get(key);
           if (!e)
             stop(
               "REPLAY_MISS",
-              `notes.propose (${p.table}) is not in the journal of ${opts.replay}: a replay sends nothing`,
+              `${call} (${"table" in p ? p.table : (p as { id: string }).id}) is not in the journal of ${opts.replay}: a replay sends nothing`,
             );
           creditFrom(e);
-          // A proposal the original run refused ends the replay with the same refusal.
+          // A request the original run refused ends the replay with the same refusal.
           if (e!.error) {
             const err = e!.error as { code: string; message: string };
             halt(err, causeNext(err.code, err.message, source));
             return { error: { ...err, stop: true } };
           }
           const id = (e!.note as Note).id;
-          replayedNoteIds.add(id);
+          // The original run listed the notes it wrote or kept, so a note it deleted later is not listed either.
+          if (call === "notes.delete") replayedNoteIds.delete(id);
+          else replayedNoteIds.add(id);
           return { id };
         }
-        if (!opts.notesDir) stop("REFUSED", NO_NOTES, NEXT.noNotes);
-        takeStatements(1);
-        const note = await buildNote(p, runId, adapters.get(p.source)!.catalog);
-        proposedNotes.set(note.id, note);
+        if (!opts.notesDir)
+          stop(
+            "REFUSED",
+            `${call}: this run has no notes folder`,
+            NEXT.noNotes,
+          );
+        const dir = opts.notesDir!;
+        const accept = opts.sources[source]?.notesAccept ?? "auto";
+        const pending = (id: string) => noteChanges.get(`${source}/${id}`);
+        const onFile = (id: string) =>
+          readNotes(dir, source).notes.find((f) => f.note.id === id)?.note;
+        /**
+         * The note an update or a delete names: as this run left it, or else as it is on file. A note on file that a
+         * person decided about is refused even when this run proposed the same text first.
+         */
+        const current = (id: string): Note => {
+          const change = pending(id);
+          if (change?.op === "delete")
+            throw new UsageError(
+              `${call}: this run deleted note ${id} already`,
+              "BAD_ARGS",
+            );
+          const file = onFile(id);
+          const note = change?.note ?? file;
+          if (!note)
+            throw new UsageError(
+              `${call}: source ${source} has no note ${id}. catalog.notes(table) lists the notes of a table with their ids`,
+              "BAD_ARGS",
+            );
+          const held = (file && heldByPerson(file)) || heldByPerson(note);
+          if (held)
+            stop(
+              "REFUSED",
+              `${call}: ${held}, because a person decided about it`,
+              NEXT.heldNote,
+            );
+          return note;
+        };
+        let note: Note;
+        if (call === "notes.delete") {
+          note = current((p as { id: string }).id);
+          const change = pending(note.id);
+          // A note that this run proposed and that is not on file is simply not written.
+          if (change?.op === "propose" && !onFile(note.id))
+            noteChanges.delete(`${source}/${note.id}`);
+          else
+            noteChanges.set(`${source}/${note.id}`, {
+              op: "delete",
+              source,
+              id: note.id,
+            });
+        } else if (call === "notes.update") {
+          const u = p as ReturnType<typeof checkUpdate>;
+          const before = current(u.id);
+          takeStatements(1);
+          note = await rebuildNote(
+            before,
+            u,
+            runId,
+            adapters.get(source)!.catalog,
+          );
+          // An update of a note on file is written over it, even when this run proposed the note first. A note this
+          // run proposed that is not on file is still a proposal.
+          noteChanges.set(`${source}/${note.id}`, {
+            op: onFile(note.id) ? "update" : "propose",
+            note,
+            accept,
+          });
+        } else {
+          takeStatements(1);
+          note = await buildNote(
+            p as ReturnType<typeof checkProposal>,
+            runId,
+            adapters.get(source)!.catalog,
+          );
+          // The proposal is placed among the notes as this run sees them: a note the run changed shadows its file,
+          // and a note it deleted is gone. Under auto, proposing a note again confirms it.
+          const changed = [...noteChanges.values()].filter((c) =>
+            c.op === "delete" ? c.source === source : c.note.source === source,
+          );
+          const ids = new Set(
+            changed.map((c) => (c.op === "delete" ? c.id : c.note.id)),
+          );
+          note = placeProposal(
+            note,
+            [
+              ...changed.flatMap((c) => (c.op === "delete" ? [] : [c.note])),
+              ...readNotes(dir, source)
+                .notes.map((f) => f.note)
+                .filter((n) => !ids.has(n.id)),
+            ],
+            accept,
+          );
+          // A proposal that lands on a note on file that this run already updated or deleted is written over the
+          // file, so the run's last word on the note stands. Any other proposal is checked against the file as it is.
+          const before = pending(note.id);
+          noteChanges.set(`${source}/${note.id}`, {
+            op:
+              before && before.op !== "propose" && onFile(note.id)
+                ? "update"
+                : "propose",
+            note,
+            accept,
+          });
+        }
         journal({
           key,
           ref: "",
           kind: "note",
-          source: note.source,
+          source,
           note: note as unknown as Record<string, unknown>,
         });
+        const verb =
+          call === "notes.delete"
+            ? "deleted"
+            : call === "notes.update"
+              ? "updated"
+              : "proposed";
         progress(
-          `  note ${note.id} · ${note.subject.table}${note.subject.column ? `.${note.subject.column}` : ""} · proposed`,
+          `  note ${note.id} · ${note.subject.table}${note.subject.column ? `.${note.subject.column}` : ""} · ${verb}`,
         );
         return { id: note.id };
       } catch (e) {
@@ -2509,7 +2659,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
               : "INTERNAL",
           message: (e as Error).message,
         };
-        // A refusal of the proposal itself is journaled under its key, so that a replay ends with it too. A spent
+        // A refusal of the request itself is journaled under its key, so that a replay ends with it too. A spent
         // budget is not: a replay spends nothing, so it never stops on one.
         if (
           key &&
@@ -3029,7 +3179,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
       if (op === "call") return call(payload as Record<string, unknown>);
       if (op === "save")
         return save(payload as { name: string; rows: unknown[] });
-      if (op === "note") return proposeNote(payload as NoteRequest);
+      if (op === "note") return noteCall(payload as NoteRequest);
       return {
         error: {
           code: "INTERNAL",
@@ -3146,14 +3296,16 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           next: "Return totals instead of rows, or save() the rows as an artifact and return what the answer needs from them.",
         },
       );
-    // Field notes are written only by a run that returned, as proposed. A replay writes none: the run it replays did.
+    // Field notes change only when a run returns. A replay changes none: the run it replays did.
     noteIds.push(...replayedNoteIds);
-    if (proposedNotes.size && opts.notesDir) {
-      // Each note is written on its own: the envelope lists every note that is on disk, and warns about each that is not.
-      const { written, existing, failed } = writeProposed(opts.notesDir, [
-        ...proposedNotes.values(),
+    if (noteChanges.size && opts.notesDir) {
+      // Each change is written on its own: the envelope lists every note written or kept, and warns about each that is not.
+      const { written, existing, skipped, failed } = writeNotes(opts.notesDir, [
+        ...noteChanges.values(),
       ]);
       noteIds.push(...written, ...existing.map((n) => n.id));
+      for (const s of skipped)
+        warnings.push(`field note ${s.id} was left as it is: ${s.reason}`);
       for (const n of existing)
         warnings.push(
           `field note ${n.id} already exists with status ${n.status}; it was left as it is`,

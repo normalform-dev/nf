@@ -1015,13 +1015,16 @@ export default async () => {
       (r) => r[0],
     ) as [string, string];
     // A note that a run outside the warm-up's records left in the folder: the policy does not count or accept it.
-    const other = await run(
-      opts(
-        `export default async () => { const r = await sql\`SELECT status FROM orders\`; return (await notes.propose({ table: "orders", text: "from elsewhere", evidence: [r.ref] })).id; }`,
-        source(),
-        { notesDir: dir },
-      ),
+    const stray0 = opts(
+      `export default async () => { const r = await sql\`SELECT status FROM orders\`; return (await notes.propose({ table: "orders", text: "from elsewhere", evidence: [r.ref] })).id; }`,
+      source(),
+      { notesDir: dir },
     );
+    // The run writes it as proposed, as the benchmark's runs do.
+    const other = await run({
+      ...stray0,
+      sources: { db: { ...stray0.sources.db!, notesAccept: "manual" } },
+    });
     const stray = other.envelope.result as string;
     // A note whose evidence names a ref the run's envelope does not hold is declined.
     const b = readNotes(dir, "db").notes.find((f) => f.note.id === idB)!;

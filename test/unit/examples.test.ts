@@ -75,6 +75,10 @@ const REFUSED_CAUSES: Record<string, { pair: string } | { exempt: string }> = {
   "remove the statement's RETURNING clause": { pair: "returning-given" },
   "keeps no run folder": { pair: "save-without-run-folder" },
   "this run has no notes folder": { pair: "note-without-notes-folder" },
+  "because a person decided about it": {
+    exempt:
+      "only a note that a person accepted or rejected with nf notes raises it, and a script run on the seeded shop leaves none",
+  },
   "a call it did not await": {
     exempt: "the script has already returned, so this refusal never ends a run",
   },

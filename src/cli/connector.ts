@@ -165,7 +165,8 @@ async function connectModule(
   s: SourceConfig,
   dir: string,
 ): Promise<ConnectorAdapter> {
-  const { type: _type, module = "", ...fields } = s;
+  // notes belongs to the runtime, not to the connector.
+  const { type: _type, module = "", notes: _notes, ...fields } = s;
   const info = locate(s.name, module, dir);
   const label = info.package
     ? `${info.package}${info.version ? `@${info.version}` : ""}`

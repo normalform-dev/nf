@@ -19,7 +19,7 @@ When `nf` stops with `NO_CONFIG`, it found no `nf.yaml`. Ask the person where th
 
 Then most questions take three steps, each one `nf` call:
 
-1. **Explore.** Find the tables and columns the question needs. `nf catalog` lists the tables, `nf catalog <table>` gives one table's columns and keys, and a small script with `catalog.search`, `catalog.sample` or `catalog.profile` finds a column by meaning. Through MCP, use `search` and `describe`. Run a small query to check a value you are unsure of, such as the spelling of a status.
+1. **Explore.** Find the tables and columns the question needs. Read the field notes about them first, with `catalog.notes(table)` or `catalog.search`, because an earlier run may already have written down what a column holds and how to query it. `nf catalog` lists the tables, `nf catalog <table>` gives one table's columns and keys, and a small script with `catalog.search`, `catalog.sample` or `catalog.profile` finds a column by meaning. Through MCP, use `search` and `describe`. Run a small query to check a value you are unsure of, such as the spelling of a status.
 2. **Answer with one script.** Aggregate in SQL, run independent statements with `parallel`, and return the answer itself. Pipe the script to `nf run -` as the guide shows, or pass its text to the `run` tool.
 3. **Check the envelope.** Read `ok`, `result` and `warnings`: a call cut at its row limit means the answer may be incomplete, so fix the script rather than report it. Read `evidence` to confirm that each figure comes from the statement you meant.
 
@@ -37,17 +37,27 @@ Whoever asked reads the script's result as the answer table, so it holds exactly
 
 `nf guide examples` lists the tested example scripts, and [references/features.md](references/features.md) maps kinds of question to features. A join across two sources, or a comparison over more rows than one call returns, loads rows with `local.table` and queries them with `local.sql`. A count or join over a restricted column works on its tokens in the workspace, as the example `restricted-tokens` shows.
 
-## 4. Changes: propose, then stop
+## 4. Keep the field notes as your working memory
+
+Field notes are what agents have learned about a database, kept for the next run. By default `nf` accepts each note a run writes on that run's behalf, so nobody has checked it: a note is guidance, not ground truth. [references/notes.md](references/notes.md) shows the calls.
+
+- **Read them before you explore.** A note can save a whole exploration run, but check what it says against the data in your own run before you rely on it.
+- **Never report a note's content as the answer.** Every figure you report comes from a statement in this run's evidence, never from a note's text.
+- **Write what the data looks like and how to query it,** such as what a code means, the exact spelling of a status, or which join is right, with the evidence refs that show it. Do not write the figures of one question, such as a count or a total, because they are wrong after the next change to the data.
+- **Fix or delete a note as soon as a run contradicts it,** with `notes.update` or `notes.delete` in that run. Proposing a note that says the same as an existing one confirms it instead of adding a copy.
+- **Leave a person's decision alone.** A note that a person accepted, whose `accepted_by` is a name rather than `auto:<run id>`, or that a person rejected, is theirs: `nf` refuses to change or delete it with `REFUSED`. When you think it is wrong, tell the person and show the evidence.
+
+## 5. Changes: propose, then stop
 
 **Never run `nf run --mode apply` and never pass `--approve`. Run the change in propose mode, then stop and give the person the change's token, its affected row count and its sample.**
 
 A proposal runs the statement in a transaction that is rolled back, so it writes nothing, and only the person applies it, by running the same script and `--args` with `--mode apply --approve <token>` themselves. When the script came from stdin or the `run` tool, give them the file that the envelope names in `script.path`. Through MCP, the `run` tool refuses apply mode, and refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
 
-## 5. Stay inside the budgets
+## 6. Stay inside the budgets
 
 Every run has limits on statements, rows, seconds and result bytes, which `nf guide` lists. When a run spends one, change how the script computes the answer: aggregate in SQL, merge statements that read the same table, use `local.table` for more rows than the rows budget, and `save()` for an answer larger than the result budget. Never raise a budget that `nf.yaml` sets and never pass a larger `--budget`; `meta.budget` can only lower a limit. If the question still needs more, stop and tell the person which limit is too small.
 
-## 6. Recover by owner
+## 7. Recover by owner
 
 Every error has a `code`, a `next` sentence that says what to do, and `see`, the `nf guide` topic that explains it. [references/recovery.md](references/recovery.md) lists every code with its owner, who decides what you do.
 
@@ -58,8 +68,8 @@ Every error has a `code`, a `next` sentence that says what to do, and `see`, the
 
 **Never work around `READ_ONLY`, `RESTRICTED`, `REFUSED` or `DENIED`.** Do not rephrase a statement to get it past the guard, do not filter on a restricted column to learn its values, and do not look for another way to write. Each refusal's `next` names the legitimate path, such as a proposal for a write or a count of tokens for a restricted column; when there is none, tell the person what was refused.
 
-## 7. Report the answer
+## 8. Report the answer
 
 Give the answer first, in plain words, then the run id from `run.id`, the evidence ref behind each figure, such as `q1`, and any warning that limits the answer.
 
-Say what you could not answer and why, rather than guess. Do not show the values of restricted columns, and do not report a figure that no statement in the evidence produced.
+Say what you could not answer and why, rather than guess. Do not show the values of restricted columns, and do not report a figure that no statement in the evidence produced, even when a field note states it.

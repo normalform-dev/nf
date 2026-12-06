@@ -138,21 +138,22 @@ export const COMMANDS: CommandDoc[] = [
     summary:
       "Lists the [field notes](#field-notes), after it has checked whether each one is stale. `--status` keeps only the notes with that status",
     prints:
-      "`notes`, the notes as their files hold them; `invalid`, the files that are not valid notes; and `unchecked`, the sources whose notes it could not check",
+      "`notes`, the notes as their files hold them, each with `accepted_by`: the person who accepted it, or `auto:<run id>` for a note accepted automatically; `invalid`, the files that are not valid notes; and `unchecked`, the sources whose notes it could not check",
     example: "nf notes list --status proposed",
   },
   {
     name: "notes accept",
     usage: "nf notes accept <id> --by <name>",
     summary:
-      "Accepts a note, so that later runs see it, and records who accepted it and when. It refuses a stale note",
+      "Accepts a note on behalf of a person and records who and when, so that later runs see it and no run changes or deletes it. It refuses a stale note, and a name that starts with `auto:`",
     prints: '`{"ok": true, "note": {...}}`',
     example: "nf notes accept n_2b7d3e4f1c9a --by adam",
   },
   {
     name: "notes reject",
     usage: "nf notes reject <id>",
-    summary: "Rejects a note, so that no run sees it. It connects to nothing",
+    summary:
+      "Rejects a note, so that no run sees it, changes it or writes it again. It connects to nothing",
     prints: '`{"ok": true, "note": {...}}`',
     example: "nf notes reject n_2b7d3e4f1c9a",
   },

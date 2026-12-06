@@ -36,7 +36,10 @@ const META = `export const meta = { name: "pg-notes", description: "a field note
 async function go(text: string) {
   const out = await run({
     script: META + text,
-    sources: { shop: { connect: () => connectPostgres(shop) } },
+    // The tests from before notes were accepted automatically run with accept: manual.
+    sources: {
+      shop: { connect: () => connectPostgres(shop), notesAccept: "manual" },
+    },
     runsDir: null,
     notesDir,
     progress: () => {},
@@ -178,7 +181,9 @@ describe("the evidence of a note, from named tools and the workspace", () => {
   async function cite(text: string) {
     const out = await run({
       script: META + text,
-      sources: { shop: { connect: () => connectPostgres(shop) } },
+      sources: {
+        shop: { connect: () => connectPostgres(shop), notesAccept: "manual" },
+      },
       toolbox: loadToolbox([toolsFile]),
       runsDir: null,
       notesDir: dir,
@@ -257,5 +262,95 @@ describe("the evidence of a note, from named tools and the workspace", () => {
       code: "BAD_ARGS",
       message: expect.stringMatching(/q1 failed with UNKNOWN_COLUMN/),
     });
+  });
+});
+
+describe("notes accepted automatically, the default (#65)", () => {
+  const dir = join(tmp, "notes-auto");
+  const auto = async (text: string, args?: unknown) => {
+    const out = await run({
+      script: META + text,
+      args,
+      sources: { shop: { connect: () => connectPostgres(shop) } },
+      runsDir: null,
+      notesDir: dir,
+      progress: () => {},
+    });
+    expect(validate(out.envelope), JSON.stringify(validate.errors)).toBe(true);
+    return out;
+  };
+  const NOTE = `export default async () => {
+  const kinds = await sql\`SELECT DISTINCT kind FROM notes_auto ORDER BY kind\`;
+  return (await notes.propose({ table: "notes_auto", column: "kind", text: "kind is a or b", evidence: [kinds.ref] })).id;
+}`;
+  const SERVED = `export default async () => (await catalog.notes("notes_auto")).map((n) => [n.text, n.accepted_by])`;
+  const file = (id: string) => join(dir, "shop", `${id}.json`);
+  beforeAll(async () => {
+    await admin.query("DROP TABLE IF EXISTS notes_auto");
+    await admin.query(
+      "CREATE TABLE notes_auto (id INTEGER PRIMARY KEY, kind VARCHAR(10) NOT NULL)",
+    );
+    await admin.query("INSERT INTO notes_auto VALUES (1, 'a'), (2, 'b')");
+  });
+  afterAll(async () => {
+    await admin.query("DROP TABLE IF EXISTS notes_auto");
+  });
+
+  it("serves a note to the next run at once, accepted by auto:<run id>; a run updates it, and it goes stale when its column changes", async () => {
+    const written = await auto(NOTE);
+    expect(written.exit, JSON.stringify(written.envelope.error)).toBe(EXIT.ok);
+    const id = written.envelope.result as string;
+    expect((await auto(SERVED)).envelope.result).toEqual([
+      ["kind is a or b", `auto:${written.envelope.run.id}`],
+    ]);
+
+    const updated = await auto(
+      `export default async () => {
+  const kinds = await sql\`SELECT DISTINCT kind FROM notes_auto ORDER BY kind\`;
+  return (await notes.update(args.id, { text: "kind is a or b, in lower case", evidence: [kinds.ref] })).id;
+}`,
+      { id },
+    );
+    expect(updated.exit, JSON.stringify(updated.envelope.error)).toBe(EXIT.ok);
+    expect((await auto(SERVED)).envelope.result).toEqual([
+      ["kind is a or b, in lower case", `auto:${updated.envelope.run.id}`],
+    ]);
+
+    await admin.query(
+      "ALTER TABLE notes_auto ALTER COLUMN kind TYPE VARCHAR(20)",
+    );
+    expect((await auto(SERVED)).envelope.result).toEqual([]);
+    expect((JSON.parse(readFileSync(file(id), "utf8")) as Note).status).toBe(
+      "stale",
+    );
+  });
+
+  it("never changes a note a person accepted", async () => {
+    const id = (await auto(NOTE)).envelope.result as string;
+    const accept = spawnSync(
+      process.execPath,
+      [
+        cli,
+        "notes",
+        "accept",
+        id,
+        "--by",
+        "Ada",
+        "--config",
+        config,
+        "--notes-dir",
+        dir,
+      ],
+      { encoding: "utf8", env: process.env },
+    );
+    expect(accept.status, accept.stdout).toBe(0);
+    const before = readFileSync(file(id), "utf8");
+    const refused = await auto(
+      "export default async () => (await notes.delete(args.id)).id;",
+      { id },
+    );
+    expect(refused.exit).toBe(EXIT.refused);
+    expect(refused.envelope.error).toMatchObject({ code: "REFUSED" });
+    expect(readFileSync(file(id), "utf8")).toBe(before);
   });
 });

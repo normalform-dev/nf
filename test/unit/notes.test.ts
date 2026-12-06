@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { CatalogColumn } from "../../spec/adapter.js";
+import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import {
   acceptNote,
   checkNotes,
@@ -25,6 +26,7 @@ import {
   noteSearchRows,
   readNotes,
   rejectNote,
+  writeNotes,
 } from "../../src/notes/index.js";
 import { EXIT } from "../../src/runtime/errors.js";
 import { type RunOptions, run } from "../../src/runtime/run.js";
@@ -79,11 +81,23 @@ beforeEach(() => {
   };
 });
 
+/** Run options whose sources take `accept` as notes.accept in nf.yaml. */
+const withAccept = (o: RunOptions, accept: "auto" | "manual"): RunOptions => ({
+  ...o,
+  sources: Object.fromEntries(
+    Object.entries(o.sources).map(([k, v]) => [
+      k,
+      { ...v, notesAccept: accept },
+    ]),
+  ),
+});
+// The tests from before notes were accepted automatically run with accept: manual, where nf behaves as it did.
 const go = (
   script: string,
   extra: Partial<RunOptions> = {},
   adapter: Fake | Fake[] = source("db", table),
-) => run(opts(script, adapter, { notesDir: dir, ...extra }));
+) =>
+  run(withAccept(opts(script, adapter, { notesDir: dir, ...extra }), "manual"));
 const connect: NotesConnect = async () => ({
   columns: async (t) => (t === "public.orders" ? table.columns : []),
   close: async () => {},
@@ -600,7 +614,9 @@ describe("the notes module", () => {
   });
 });
 
-describe("nf notes", () => {
+// Each test spawns the built nf a dozen times, and a process start can take seconds on a loaded machine, so these
+// tests get the timeout the other tests that spawn nf have, not vitest's default of five seconds.
+describe("nf notes", { timeout: 120_000 }, () => {
   const cli = join(
     fileURLToPath(new URL("../..", import.meta.url)),
     "dist",
@@ -680,5 +696,527 @@ describe("nf notes", () => {
         ],
       },
     });
+  });
+
+  it("lists who accepted each note: a person, or auto:<run id> for a note nf accepted when that run wrote it", async () => {
+    const project = join(tmp, `project-auto${n}`);
+    mkdirSync(project);
+    // The notes are about source db, which this nf.yaml does not name, so list reads them without connecting.
+    writeFileSync(
+      join(project, "nf.yaml"),
+      "sources:\n  other:\n    type: postgres\n    host: 127.0.0.1\n    port: 1\n    database: x\n    user: x\n    password: x\nnotes: kept/notes\n",
+    );
+    dir = join(project, "kept", "notes");
+    const out = await run(
+      opts(PROPOSE, source("db", table), { notesDir: dir }),
+    );
+    const [tableNote, columnNote] = out.envelope.result as string[];
+    await acceptNote(dir, columnNote!, "Ada", ["db"], connect);
+    const listed = nf(project, "list");
+    expect(listed.exit).toBe(0);
+    expect(listed.doc.unchecked).toEqual(["db"]);
+    expect(
+      Object.fromEntries(
+        listed.doc.notes.map((x: Note) => [x.id, [x.status, x.accepted_by]]),
+      ),
+    ).toEqual({
+      [tableNote!]: ["accepted", `auto:${out.envelope.run.id}`],
+      [columnNote!]: ["accepted", "Ada"],
+    });
+  });
+});
+
+describe("notes as the agent's working memory (accept: auto)", () => {
+  /** A run on a source that takes nf's default, notes.accept: auto. */
+  const auto = (
+    script: string,
+    extra: Partial<RunOptions> = {},
+    adapter: Fake | Fake[] = source("db", table),
+  ) => run(opts(script, adapter, { notesDir: dir, ...extra }));
+  const NOTE = `export default async () => {
+  const rows = await sql\`SELECT status FROM orders GROUP BY status\`;
+  return (await notes.propose({ table: "orders", column: "status", text: args.text ?? "status is open or shipped", evidence: [rows.ref] })).id;
+}`;
+  const UPDATE = `export default async () => {
+  const rows = await sql\`SELECT status FROM orders GROUP BY status\`;
+  return (await notes.update(args.id, { text: args.text, evidence: [rows.ref] })).id;
+}`;
+  const DELETE = `export default async () => (await notes.delete(args.id)).id;`;
+  const ok = (out: Awaited<ReturnType<typeof run>>) => {
+    expect(out.exit, JSON.stringify(out.envelope.error)).toBe(EXIT.ok);
+    return out.envelope;
+  };
+
+  it("writes a note as accepted by auto:<run id> by default, in observe mode, and the next run sees it", async () => {
+    const first = ok(await auto(NOTE));
+    expect(first.run.mode).toBe("observe");
+    const id = first.result as string;
+    expect(first.notes).toEqual([id]);
+    const note = readNote(id);
+    expect(note).toMatchObject({
+      status: "accepted",
+      run: first.run.id,
+      evidence: ["q1"],
+      accepted_by: `auto:${first.run.id}`,
+    });
+    expect(Date.parse(note.accepted_at!)).not.toBeNaN();
+    expect(ok(await auto(READ)).result).toEqual([
+      {
+        column: "status",
+        text: "status is open or shipped",
+        by: `auto:${first.run.id}`,
+      },
+    ]);
+  });
+
+  it("confirms a note proposed again: the same file, with the new run, evidence and accepted_at", async () => {
+    const first = ok(await auto(NOTE));
+    const before = readNote(first.result as string);
+    const again = ok(await auto(NOTE));
+    expect(again.result).toBe(first.result);
+    expect(again.warnings ?? []).toEqual([]);
+    expect(readNotes(dir).notes).toHaveLength(1);
+    const after = readNote(first.result as string);
+    expect(after).toMatchObject({
+      run: again.run.id,
+      accepted_by: `auto:${again.run.id}`,
+    });
+    expect(after.accepted_at! >= before.accepted_at!).toBe(true);
+  });
+
+  it("updates a note in place, with the new text, evidence, run and accepted_at, and keeps its id", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    const up = ok(
+      await auto(UPDATE, {
+        args: { id, text: "status is open, shipped or returned" },
+      }),
+    );
+    expect(up.result).toBe(id);
+    expect(up.notes).toEqual([id]);
+    expect(readNotes(dir).notes).toHaveLength(1);
+    expect(readNote(id)).toMatchObject({
+      id,
+      subject: { schema: "public", table: "orders", column: "status" },
+      text: "status is open, shipped or returned",
+      evidence: ["q1"],
+      run: up.run.id,
+      status: "accepted",
+      accepted_by: `auto:${up.run.id}`,
+    });
+    // Proposing the new text confirms the updated note; proposing the old text writes a new note beside it.
+    const same = await auto(NOTE, {
+      args: { text: "status is open, shipped or returned" },
+    });
+    expect(ok(same).result).toBe(id);
+    const old = ok(await auto(NOTE)).result as string;
+    expect(old).not.toBe(id);
+    expect(readNote(old).text).toBe("status is open or shipped");
+    expect(readNote(id).text).toBe("status is open, shipped or returned");
+  });
+
+  it("deletes a note's file when the run returns, and the next run no longer sees it", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    const del = ok(await auto(DELETE, { args: { id } }));
+    expect(del.result).toBe(id);
+    expect(del.notes).toBeUndefined();
+    expect(existsSync(fileOf(id))).toBe(false);
+    expect(ok(await auto(READ)).result).toEqual([]);
+  });
+
+  it("changes nothing when the run fails, deletes included", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    const before = readFileSync(fileOf(id), "utf8");
+    const out = await auto(
+      `export default async () => {
+  const rows = await sql\`SELECT status FROM orders\`;
+  await notes.update(args.id, { text: "changed", evidence: [rows.ref] });
+  await notes.delete(args.id);
+  throw new Error("boom");
+}`,
+      { args: { id } },
+    );
+    expect(out.exit).toBe(EXIT.script);
+    expect(readFileSync(fileOf(id), "utf8")).toBe(before);
+  });
+
+  it("applies a run's changes in order: a note proposed and deleted in one run is never written", async () => {
+    const out = ok(
+      await auto(`export default async () => {
+  const rows = await sql\`SELECT status FROM orders\`;
+  const { id } = await notes.propose({ table: "orders", text: "first", evidence: [rows.ref] });
+  await notes.update(id, { text: "second", evidence: [rows.ref] });
+  const gone = await notes.propose({ table: "orders", text: "gone", evidence: [rows.ref] });
+  await notes.delete(gone.id);
+  return id;
+}`),
+    );
+    expect(out.notes).toEqual([out.result]);
+    expect(readNotes(dir).notes.map((f) => f.note.text)).toEqual(["second"]);
+  });
+
+  it("refuses to update or delete a note a person accepted, with REFUSED, and leaves it as it is", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    await acceptNote(dir, id, "Ada", ["db"], connect);
+    const before = readFileSync(fileOf(id), "utf8");
+    for (const [script, args] of [
+      [UPDATE, { id, text: "changed" }],
+      [DELETE, { id }],
+    ] as const) {
+      const out = await auto(script, { args });
+      expect(out.exit).toBe(EXIT.refused);
+      expect(out.envelope.error).toMatchObject({
+        code: "REFUSED",
+        message: expect.stringMatching(
+          /Ada accepted note .*because a person decided about it/,
+        ),
+        next: expect.stringMatching(/Leave this note as it is/),
+      });
+    }
+    // Proposing the same text again keeps the person's note, with a warning.
+    const again = ok(await auto(NOTE));
+    expect(again.notes).toEqual([id]);
+    expect(again.warnings).toContainEqual(
+      expect.stringContaining(`${id} already exists with status accepted`),
+    );
+    expect(readFileSync(fileOf(id), "utf8")).toBe(before);
+  });
+
+  it("never writes again a note a person rejected, even after its columns change, and refuses to update or delete it", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    rejectNote(dir, id);
+    for (const [script, args] of [
+      [UPDATE, { id, text: "changed" }],
+      [DELETE, { id }],
+    ] as const) {
+      const out = await auto(script, { args });
+      expect(out.envelope.error).toMatchObject({
+        code: "REFUSED",
+        message: expect.stringMatching(/a person rejected note/),
+      });
+    }
+    table.columns.push(col("total", 3));
+    const again = ok(await auto(NOTE));
+    expect(again.warnings).toContainEqual(
+      expect.stringContaining(`${id} already exists with status rejected`),
+    );
+    expect(readNotes(dir).notes.map((f) => [f.note.id, f.note.status])).toEqual(
+      [[id, "rejected"]],
+    );
+    // An update cannot write a rejected note's text into another note either.
+    const other = ok(await auto(NOTE, { args: { text: "something else" } }))
+      .result as string;
+    const up = ok(
+      await auto(UPDATE, {
+        args: { id: other, text: "status is open or shipped" },
+      }),
+    );
+    expect(up.warnings).toContainEqual(
+      `field note ${other} was left as it is: a person rejected note ${id}, which says the same, so no run writes it again`,
+    );
+    expect(readNote(other).text).toBe("something else");
+  });
+
+  it("checks a person's decision again when the run returns: a change to a note accepted meanwhile is not written", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    const note = readNote(id);
+    await acceptNote(dir, id, "Ada", ["db"], connect);
+    const changed: Note = {
+      ...note,
+      text: "changed",
+      status: "proposed",
+      accepted_by: null,
+      accepted_at: null,
+    };
+    const out = writeNotes(dir, [
+      { op: "update", note: changed, accept: "auto" },
+      { op: "delete", source: "db", id },
+    ]);
+    expect(out.written).toEqual([]);
+    expect(out.deleted).toEqual([]);
+    expect(out.skipped.map((s) => s.reason)).toEqual([
+      `Ada accepted note ${id}, so no run changes or deletes it`,
+      `Ada accepted note ${id}, so no run changes or deletes it`,
+    ]);
+    expect(readNote(id)).toMatchObject({ text: note.text, accepted_by: "Ada" });
+  });
+
+  it("lets a note go stale when its columns change, and an update confirms it on the current columns", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    table.columns[1] = col("status", 2, {
+      type: "text",
+      nativeType: "varchar",
+    });
+    expect(ok(await auto(READ)).result).toEqual([]);
+    expect(readNote(id).status).toBe("stale");
+    const up = ok(
+      await auto(UPDATE, { args: { id, text: "status is a varchar now" } }),
+    );
+    expect(readNote(id)).toMatchObject({
+      status: "accepted",
+      accepted_by: `auto:${up.run.id}`,
+      columns_digest: columnsDigest(table.columns, "status"),
+    });
+    expect(ok(await auto(READ)).result).toHaveLength(1);
+  });
+
+  /** Make the status column a varchar, so that a note about it goes stale; returns a function that changes it back. */
+  const changeStatus = () => {
+    const status = table.columns[1]!;
+    table.columns[1] = col("status", 2, {
+      type: "text",
+      nativeType: "varchar",
+    });
+    return () => {
+      table.columns[1] = status;
+    };
+  };
+
+  for (const back of [false, true])
+    it(`never rewrites, accepts or deletes a stale note a person accepted, when the columns ${back ? "change back" : "stay changed"}: a proposal of the same text is a note of its own`, async () => {
+      const id = ok(await auto(NOTE)).result as string;
+      await acceptNote(dir, id, "Ada", ["db"], connect);
+      const restore = changeStatus();
+      ok(await auto(READ));
+      expect(readNote(id)).toMatchObject({
+        status: "stale",
+        accepted_by: "Ada",
+      });
+      if (back) restore();
+      const ada = readFileSync(fileOf(id), "utf8");
+      const first = ok(await auto(NOTE));
+      const mine = first.result as string;
+      expect(mine).not.toBe(id);
+      expect(first.notes).toEqual([mine]);
+      expect(readNote(mine)).toMatchObject({
+        status: "accepted",
+        accepted_by: `auto:${first.run.id}`,
+      });
+      // A later run confirms the run's own note, and still cannot reach the person's.
+      const again = ok(await auto(NOTE));
+      expect(again.result).toBe(mine);
+      const del = await auto(DELETE, { args: { id } });
+      expect(del.envelope.error).toMatchObject({
+        code: "REFUSED",
+        message: expect.stringMatching(/Ada accepted note/),
+      });
+      expect(readFileSync(fileOf(id), "utf8")).toBe(ada);
+      expect(readNotes(dir).notes).toHaveLength(2);
+    });
+
+  it("refuses to update or delete a person's note in a run that proposed the same text first", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    await acceptNote(dir, id, "Bob", ["db"], connect);
+    const before = readFileSync(fileOf(id), "utf8");
+    for (const call of [
+      `notes.update(id, { text: "changed", evidence: [rows.ref] })`,
+      `notes.delete(id)`,
+    ]) {
+      const out = await auto(`export default async () => {
+  const rows = await sql\`SELECT status FROM orders GROUP BY status\`;
+  const { id } = await notes.propose({ table: "orders", column: "status", text: "status is open or shipped", evidence: [rows.ref] });
+  return (await ${call}).id;
+}`);
+      expect(out.exit, call).toBe(EXIT.refused);
+      expect(out.envelope.error).toMatchObject({
+        code: "REFUSED",
+        message: expect.stringMatching(/Bob accepted note/),
+      });
+    }
+    expect(readFileSync(fileOf(id), "utf8")).toBe(before);
+  });
+
+  it("writes a run's update of a note on file whatever order it updates and proposes the note in", async () => {
+    const SCRIPT = (calls: string) => `export default async () => {
+  const rows = await sql\`SELECT status FROM orders GROUP BY status\`;
+  const ev = [rows.ref];
+  ${calls}
+  return args.id;
+}`;
+    const P = (text: string) =>
+      `await notes.propose({ table: "orders", column: "status", text: ${JSON.stringify(text)}, evidence: ev });`;
+    const U = (text: string) =>
+      `await notes.update(args.id, { text: ${JSON.stringify(text)}, evidence: ev });`;
+    const A = "status is open or shipped";
+    for (const [calls, texts] of [
+      // An update, then a proposal of the new text.
+      [U("B") + P("B"), ["B"]],
+      // A proposal that confirms the note, then an update.
+      [P(A) + U("B"), ["B"]],
+      // An update, then a proposal of the old text, which is a note of its own beside the updated one.
+      [U("B") + P(A), ["B", A]],
+    ] as const) {
+      rmSync(dir, { recursive: true, force: true });
+      const id = ok(await auto(NOTE)).result as string;
+      const out = ok(await auto(SCRIPT(calls), { args: { id } }));
+      expect(out.warnings ?? [], calls).toEqual([]);
+      expect(readNote(id).text, calls).toBe("B");
+      expect(readNote(id).run).toBe(out.run.id);
+      expect(
+        readNotes(dir)
+          .notes.map((f) => f.note.text)
+          .sort(),
+        calls,
+      ).toEqual([...texts].sort());
+      expect([...(out.notes ?? [])].sort()).toEqual(
+        readNotes(dir)
+          .notes.map((f) => f.note.id)
+          .sort(),
+      );
+    }
+  });
+
+  it("gives a manual proposal its own id when an update left a note with that id saying something else", async () => {
+    const manual = (script: string, extra: Partial<RunOptions> = {}) =>
+      go(script, extra);
+    const first = await manual(NOTE);
+    const id = first.envelope.result as string;
+    ok(await manual(UPDATE, { args: { id, text: "B" } }));
+    expect(readNote(id)).toMatchObject({ text: "B", status: "proposed" });
+    const again = ok(await manual(NOTE));
+    const other = again.result as string;
+    expect(other).not.toBe(id);
+    expect(again.notes).toEqual([other]);
+    expect(again.warnings ?? []).toEqual([]);
+    expect(readNote(other)).toMatchObject({
+      text: "status is open or shipped",
+      status: "proposed",
+    });
+    // Proposing it once more finds that note instead of adding a copy.
+    const third = ok(await manual(NOTE));
+    expect(third.result).toBe(other);
+    expect(readNotes(dir).notes).toHaveLength(2);
+  });
+
+  it("under manual, a proposal of a rejected note's text after its columns change waits as proposed for a person, as before", async () => {
+    const id = (await go(NOTE)).envelope.result as string;
+    rejectNote(dir, id);
+    changeStatus();
+    const again = ok(await go(NOTE));
+    const other = again.result as string;
+    expect(other).not.toBe(id);
+    expect(readNote(id).status).toBe("rejected");
+    expect(readNote(other)).toMatchObject({
+      status: "proposed",
+      accepted_by: null,
+    });
+    expect(ok(await go(READ)).result).toEqual([]);
+  });
+
+  it("refuses an id that is malformed, unknown or of another source, with BAD_ARGS", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    for (const bad of ["../../nf", "note_123", 7, "note_0123456789abcdef"]) {
+      const out = await auto(DELETE, { args: { id: bad } });
+      expect(out.envelope.error?.code, String(bad)).toBe("BAD_ARGS");
+    }
+    const other = await auto(
+      `export const meta = { name: "t", description: "t", sources: "many" };
+export default async () => (await source("other").notes.delete(args.id)).id;`,
+      { args: { id } },
+      [source("db", table), source("other", table)],
+    );
+    expect(other.envelope.error).toMatchObject({
+      code: "BAD_ARGS",
+      message: expect.stringMatching(/source other has no note/),
+    });
+    expect(existsSync(fileOf(id))).toBe(true);
+  });
+
+  it("checks an update's text and evidence as a proposal's, and counts one statement for it", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    const bad = await auto(
+      `export default async () => notes.update(args.id, { text: "x", evidence: ["q9"] });`,
+      { args: { id } },
+    );
+    expect(bad.envelope.error).toMatchObject({
+      code: "BAD_ARGS",
+      message: "notes.update: q9 is not an evidence entry of this run",
+    });
+    const up = ok(await auto(UPDATE, { args: { id, text: "y" } }));
+    expect(up.budget.statements.spent).toBe(2);
+  });
+
+  it("writes an update on a source with accept: manual as proposed, for a person to accept", async () => {
+    const ids = (await go(PROPOSE)).envelope.result as string[];
+    const up = await go(UPDATE, { args: { id: ids[1], text: "changed" } });
+    expect(up.exit, JSON.stringify(up.envelope.error)).toBe(EXIT.ok);
+    expect(readNote(ids[1]!)).toMatchObject({
+      text: "changed",
+      status: "proposed",
+      accepted_by: null,
+      run: up.envelope.run.id,
+    });
+  });
+
+  it("answers updates and deletes from the journal in a replay, which changes nothing", async () => {
+    const runsDir = join(tmp, `runs${n}`);
+    const id = ok(await auto(NOTE)).result as string;
+    const script = `export default async () => {
+  const rows = await sql\`SELECT status FROM orders\`;
+  await notes.update(args.id, { text: "changed", evidence: [rows.ref] });
+  return (await notes.delete(args.id)).id;
+}`;
+    const first = ok(await auto(script, { runsDir, args: { id } }));
+    expect(existsSync(fileOf(id))).toBe(false);
+    expect(ok(await auto(NOTE)).result).toBe(id);
+    const before = readFileSync(fileOf(id), "utf8");
+    const replayed = await run({
+      script: opts(script, []).script,
+      args: { id },
+      sources: { db: { connect: () => Promise.reject(new Error("no")) } },
+      runsDir,
+      replay: first.run.id,
+      notesDir: dir,
+      progress: () => {},
+    });
+    expect(replayed.exit, JSON.stringify(replayed.envelope.error)).toBe(
+      EXIT.ok,
+    );
+    expect(replayed.envelope.result).toBe(id);
+    expect(replayed.envelope.notes).toEqual(first.notes);
+    expect(readFileSync(fileOf(id), "utf8")).toBe(before);
+  });
+
+  it("refuses --by auto:... in nf notes accept, because that prefix marks a note a run may change", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    await expect(
+      acceptNote(dir, id, "auto:run_x", ["db"], connect),
+    ).rejects.toThrow(/kept for the runs/);
+  });
+});
+
+describe("notes.accept in nf.yaml", () => {
+  const write = (body: string) => {
+    const file = join(tmp, `nf${++n}.yaml`);
+    writeFileSync(
+      file,
+      `sources:\n  db:\n    type: postgres\n    host: h\n    database: d\n    user: u\n    password: p\n${body}`,
+    );
+    return file;
+  };
+
+  it("is absent by default, which means auto, and manual or auto as written, used without filling variables", () => {
+    expect(resolveSource(loadConfig(write("")), "db").notes).toBeUndefined();
+    expect(
+      resolveSource(
+        loadConfig(write("    notes:\n      accept: manual\n")),
+        "db",
+      ).notes,
+    ).toEqual({ accept: "manual" });
+    expect(
+      resolveSource(loadConfig(write("    notes: { accept: auto }\n")), "db")
+        .notes,
+    ).toEqual({ accept: "auto" });
+  });
+
+  it("refuses any other shape with BAD_CONFIG", () => {
+    for (const body of [
+      "    notes: manual\n",
+      "    notes:\n      accept: sometimes\n",
+      "    notes:\n      accept: manual\n      by: me\n",
+      "    notes:\n      accept: ${MODE:-manual}\n",
+    ])
+      expect(() => loadConfig(write(body)), body).toThrow(
+        /notes takes one field, accept: auto or manual/,
+      );
   });
 });

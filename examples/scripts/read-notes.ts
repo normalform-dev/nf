@@ -1,4 +1,4 @@
-// Question: What have people accepted as true about the orders table, and where does "returned" appear?
+// Question: What have earlier runs and people written down about the orders table, and where does "returned" appear?
 // Uses: catalog.notes, catalog.search
 export const meta = {
   name: "read-notes",

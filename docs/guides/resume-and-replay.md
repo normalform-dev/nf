@@ -100,7 +100,7 @@ Each entry gives the run's id, when it started, its mode, its exit code and the 
 
 ## Resume after a fix
 
-When a run fails partway, fix the script and run it again with `--resume <run id>`. `nf` answers every `sql`, named tool, `describe`, `explain` and catalog call that succeeded in the earlier run from its journal, and sends only the rest, so a long script does not repeat its expensive statements. `propose` and `apply` always run again, and so do `catalog.notes` and `catalog.search`, because a note may have been accepted or rejected since.
+When a run fails partway, fix the script and run it again with `--resume <run id>`. `nf` answers every `sql`, named tool, `describe`, `explain` and catalog call that succeeded in the earlier run from its journal, and sends only the rest, so a long script does not repeat its expensive statements. `propose` and `apply` always run again, and so do `catalog.notes` and `catalog.search`, because a note may have been written, changed, accepted or rejected since.
 
 The recovery pair [SCRIPT_UNKNOWN_COLUMN/wrong-alias](../../examples/recover/SCRIPT_UNKNOWN_COLUMN/wrong-alias) sends the same revenue statement and then reads a column named `total`, which the statement does not return. Run the broken version:
 

@@ -71,7 +71,7 @@ export const CODE_DOCS = {
   },
   REFUSED: {
     meaning:
-      "The run mode does not allow the call, or the run cannot do it: the source has no writer, the workspace was given a write, save() ran without a journal, notes.propose ran without a notes folder, or the script made a call after it had returned.",
+      "The run mode does not allow the call, or the run cannot do it: the source has no writer, the workspace was given a write, save() ran without a journal, a notes call ran without a notes folder, notes.update or notes.delete named a note a person accepted or rejected, or the script made a call after it had returned.",
     owner: "script",
     next: "Read the message for the cause, and do not send the call again in another form: a write goes through propose() in a run started with --mode propose.",
   },

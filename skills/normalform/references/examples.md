@@ -24,7 +24,7 @@ Each example is a tested script on the seeded shop. `nf guide example <name>` pr
 | `plan-first` | What columns would an export of every order line hold, and how many rows, before running it? | sql, query.describe, query.explain, budget.rows |
 | `propose-change` | Can one customer's open 2024 orders be marked shipped, once a person approves the change? | propose, apply, meta.args |
 | `propose-note` | What values does orders.status hold, written down as a field note for the next agent? | catalog.profile, notes, notes.propose |
-| `read-notes` | What have people accepted as true about the orders table, and where does "returned" appear? | catalog.notes, catalog.search |
+| `read-notes` | What have earlier runs and people written down about the orders table, and where does "returned" appear? | catalog.notes, catalog.search |
 | `relations` | How does an order line lead to its customer's region, column by column? | catalog.columns, catalog.keys |
 | `restricted-tokens` | Which customers placed the most orders, on a source where customer names are restricted? | local.table, local.sql, sql.limit |
 | `revenue` | What was the revenue of each region and month in one year, and who were the five largest customers? | sql, sql.id, sql.bucket, sql.decimal, sql.limit, parallel, phase, meta.phases, meta.args, query.opts, rows.ref |
@@ -34,3 +34,4 @@ Each example is a tested script on the seeded shop. `nf guide example <name>` pr
 | `tables` | Which schemas and tables does the shop have, and about how many rows does each table hold? | catalog, catalog.schemas, catalog.tables, parallel |
 | `top-per-group` | Who was the largest customer of each region in one year, and what did they spend? | sql, sql.decimal, sql.id, meta.args |
 | `two-sources` | Which 2025 orders does the shop have that the archive lacks, and what do they come to? | source, source.sql, local.table, local.sql, meta.sources, sql.decimal |
+| `update-note` | Do the field notes about orders.status still describe the data, and which ones does this run fix or delete? | catalog.notes, catalog.profile, notes.update, notes.delete |

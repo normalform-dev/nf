@@ -298,6 +298,9 @@ function memberProblems(file: string, md: string): string[] {
       /(?<![\w.])(sql|catalog|notes|local|budget)\.([A-Za-z]\w*)\b/g,
     )) {
       const members = globalsWithMembers.get(m[1]!);
+      // notes.accept is a field of a source in nf.yaml, not a member of the notes global.
+      if (m[0] === "notes.accept" && span[m.index! + m[0].length] !== "(")
+        continue;
       if (members && !members.has(`${m[1]}.${m[2]}`))
         problems.push(`${file}: ${m[0]}`);
     }

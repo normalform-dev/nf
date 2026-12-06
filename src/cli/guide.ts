@@ -312,9 +312,9 @@ function allowsSection(input: GuideInput): string {
   ];
   if (input.notesDir)
     out.push(
-      `- Field notes: ${input.notesDir} ${existsSync(input.notesDir) ? "exists" : "does not exist yet"}. \`notes.propose\` writes a proposed note there, and a person accepts it with \`nf notes accept\`.`,
+      `- Field notes: ${input.notesDir} ${existsSync(input.notesDir) ? "exists" : "does not exist yet"}; see \`nf guide notes\`.`,
     );
-  else out.push("- Field notes: none, so `notes.propose` is refused.");
+  else out.push("- Field notes: none, so the `notes` calls are refused.");
   if (input.runsDir)
     out.push(
       `- Runs folder: ${input.runsDir}${existsSync(input.runsDir) ? "" : " (created by the first run)"}. Each run keeps its journal there, so \`--resume <run id>\`, \`--replay <run id>\` and \`save()\` work.`,

@@ -258,7 +258,7 @@
         { "nf": ["notes", "accept", "$1.result.id", "--by", "examples"], "expect": { "note.status": "accepted" } },
         {
           "expect": {
-            "result.notes": [{ "column": "status", "text": "orders.status holds 3 values: shipped (11894), returned (4084), open (4022).", "acceptedBy": "examples" }],
+            "result.notes": [{ "column": "status", "text": "orders.status is one of open, returned, shipped.", "acceptedBy": "examples" }],
             "result.search": [{ "kind": "note", "table": "orders", "column": "status" }]
           }
         }
@@ -269,6 +269,22 @@
       "level": 5,
       "source": "shop,archive",
       "expect": { "result.lastDay": "2025-12-24", "result.id": { "$match": "^note_" }, "evidence.0.source": "archive" }
+    },
+    {
+      "script": "update-note.ts",
+      "level": 5,
+      "steps": [
+        { "script": "propose-note.ts", "source": "archive", "expect": { "result.id": { "$match": "^note_" } } },
+        {
+          "source": "archive",
+          "expect": {
+            "result.kept": [],
+            "result.updated": ["$1.result.id"],
+            "result.deleted": [],
+            "notes": ["$1.result.id"]
+          }
+        }
+      ]
     },
     {
       "script": "investigate-returns.ts",

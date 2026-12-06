@@ -18,8 +18,9 @@ Each example below is a tested script on the sample shop. `nf guide example <nam
 | An answer too large for the envelope | `save()` | `big-result` |
 | A question a named tool already answers | `tools` | `named-tool` |
 | A loop that must stop before the budget does | `budget.statements`, `budget.rows` | `budget-aware` |
-| What people have accepted as true about a table | `catalog.notes` | `read-notes` |
+| What earlier runs and people wrote down about a table | `catalog.notes` | `read-notes` |
 | A fact worth keeping for the next agent | `notes.propose` with evidence refs | `propose-note` |
+| A note that a run found wrong or out of date | `notes.update`, `notes.delete` | `update-note` |
 | An investigation of several steps | `phase`, `meta.phases`, `log` | `investigate-returns` |
 | A change to data | `propose` in propose mode | `propose-change` |
 
