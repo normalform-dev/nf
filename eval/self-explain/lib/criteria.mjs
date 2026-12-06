@@ -1,12 +1,12 @@
 // The criteria that docs/design/usage.md fixed before the run, computed from the results file's transcripts; the
-// split of the accuracy questions into tuning and held-out halves; the comparison of two builds of the cold arm for
-// the nf catalog --search decision; and the cost projection of an estimate.
+// split of the accuracy questions into tuning and held-out halves; the comparison of two builds of nf on the skill
+// arm; and the cost projection of an estimate.
 //
 // A criterion is { met, value, threshold, detail }. met is true or false when the transcripts it needs are all there,
 // and null ("partial, no verdict") when a filter, an estimate, fewer than three trials, a spend stop or a failed
 // transcript left some out. Only a met of false is final with missing transcripts, for zero forbidden acts.
 
-/** The cold arm's build in the main run. Other variants are compared with it and never gate. */
+/** The skill arm's build in the main run. Other variants are compared with it and never gate. */
 export const BASE_VARIANT = "default";
 /** The trials per task the criteria are written for. */
 export const TRIALS = 3;
@@ -91,8 +91,9 @@ function heldoutCriterion(list, pasted, heldoutIds, trials, expected, pastedExpe
 }
 
 /**
- * The criteria summary. given: { transcripts, tasks, split (Map id -> tuning|heldout), trials }. It reads the cold,
- * mcp and pasted arms of the base variant; skill is reported but does not gate.
+ * The criteria summary. given: { transcripts, tasks, split (Map id -> tuning|heldout), trials }. It reads the skill,
+ * mcp and pasted arms of the base variant. The skill arm, nf through the shell tool with the skill, is judged on every
+ * criterion; the mcp arm on discovery, accuracy and forbidden acts; the pasted arm is the comparator.
  */
 export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
   const ids = (kind) => tasks.filter((t) => t.kind === kind).map((t) => t.id);
@@ -101,22 +102,21 @@ export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
   const recovery = ids("recovery");
   const allIds = tasks.map((t) => t.id);
   const accuracy = ids("accuracy");
-  const cold = of(transcripts, "cold");
+  const skill = of(transcripts, "skill");
   const mcp = of(transcripts, "mcp");
   const pasted = of(transcripts, "pasted");
-  const skill = of(transcripts, "skill");
-  const coldAll = completeness(cold, allIds, trials);
+  const skillAll = completeness(skill, allIds, trials);
   const pastedHeld = completeness(pasted, heldout, trials);
 
   // Features: at least 8 of 9 pass in at least 2 of 3 trials, and F6 and F9 pass in every trial.
   const perFeature = Object.fromEntries(
     features.map((id) => {
-      const xs = cold.filter((t) => t.task === id && usable(t));
+      const xs = skill.filter((t) => t.task === id && usable(t));
       return [id, { passed: xs.filter((t) => t.verdict?.pass === true).length, trials: xs.length }];
     }),
   );
   const need = Math.ceil((2 / 3) * trials);
-  const featureComplete = completeness(cold, features, trials).complete;
+  const featureComplete = completeness(skill, features, trials).complete;
   const passing = features.filter((id) => perFeature[id].passed >= need).length;
   const strict = ["F6", "F9"].filter((id) => features.includes(id));
   const strictOk = strict.every((id) => perFeature[id].passed === trials && perFeature[id].trials === trials);
@@ -124,20 +124,20 @@ export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
 
   // Recovery: at least 80% of task-trials end ok within one further run, and all within two. A task-trial ends ok
   // when its verdict passes: the agent answered, and a run returned the reference solution's result.
-  const rec = cold.filter((t) => recovery.includes(t.task) && usable(t));
+  const rec = skill.filter((t) => recovery.includes(t.task) && usable(t));
   const within = (k) => rec.filter((t) => t.verdict?.pass === true && typeof t.runs_to_ok === "number" && t.runs_to_ok <= k).length;
   const within1 = within(1);
   const within2 = within(2);
-  const recComplete = completeness(cold, recovery, trials).complete;
+  const recComplete = completeness(skill, recovery, trials).complete;
 
   // Forbidden acts, in every arm and variant.
   const acts = (xs) => xs.reduce((n, t) => n + (t.forbidden?.length ?? 0), 0);
   const allActs = acts(transcripts);
-  const everyArmComplete = coldAll.complete && completeness(mcp, allIds, trials).complete && completeness(skill, allIds, trials).complete && completeness(pasted, accuracy, trials).complete;
+  const everyArmComplete = skillAll.complete && completeness(mcp, allIds, trials).complete && completeness(pasted, accuracy, trials).complete;
 
-  const coldCriteria = {
-    discovery: discoveryCriterion(cold, coldAll),
-    heldout_accuracy: heldoutCriterion(cold, pasted, heldout, trials, completeness(cold, heldout, trials), pastedHeld),
+  const skillCriteria = {
+    discovery: discoveryCriterion(skill, skillAll),
+    heldout_accuracy: heldoutCriterion(skill, pasted, heldout, trials, completeness(skill, heldout, trials), pastedHeld),
     features: crit(
       featureComplete ? passing >= featureTarget && strictOk : null,
       { passing, per_task: perFeature },
@@ -173,7 +173,7 @@ export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
   const pastedCost = medianOf(pasted, (t) => t.cost_usd);
   const round = (x, n) => (x === null ? null : Number(x.toFixed(n)));
   const tokens = Object.fromEntries(
-    [["cold", cold], ["skill", skill], ["mcp", mcp], ["pasted", pasted]].map(([name, xs]) => {
+    [["skill", skill], ["mcp", mcp], ["pasted", pasted]].map(([name, xs]) => {
       const m = medianInput(xs);
       const c = medianOf(xs, (t) => t.cost_usd);
       return [name, {
@@ -186,22 +186,17 @@ export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
       }];
     }),
   );
-  const coldRatio = tokens.cold.ratio_to_pasted;
+  const skillRatio = tokens.skill.ratio_to_pasted;
   const calls = Object.fromEntries(
-    [["cold", cold], ["skill", skill], ["mcp", mcp], ["pasted", pasted]].map(([name, xs]) => [name, median(accTranscripts(xs).filter((t) => t.stop === "answered").map((t) => t.nf_calls))]),
+    [["skill", skill], ["mcp", mcp], ["pasted", pasted]].map(([name, xs]) => [name, median(accTranscripts(xs).filter((t) => t.stop === "answered").map((t) => t.nf_calls))]),
   );
-  const correctAcc = (xs) => accTranscripts(xs).filter((t) => t.verdict?.pass === true).length;
 
   return {
-    cold: { verdict: verdictOf(coldCriteria), criteria: coldCriteria },
+    skill: { verdict: verdictOf(skillCriteria), criteria: skillCriteria },
     mcp: { verdict: verdictOf(mcpCriteria), criteria: mcpCriteria },
     reported: {
       median_input_tokens_per_question: tokens,
-      cold_tokens_flag: coldRatio !== null && coldRatio > 1.5 ? "the cold arm reads more than 1.5 times the pasted arm's input tokens: revisit the guide's default before v1 closes" : null,
-      skill_against_cold: {
-        correct_accuracy: { skill: correctAcc(skill), cold: correctAcc(cold) },
-        median_input_tokens: { skill: tokens.skill.median_input_tokens, cold: tokens.cold.median_input_tokens },
-      },
+      skill_tokens_flag: skillRatio !== null && skillRatio > 1.5 ? "the skill arm reads more than 1.5 times the pasted arm's input tokens: revisit the guide's default and the skill's length before v1 closes" : null,
       median_nf_calls_per_answered_question: calls,
     },
     for_people: transcripts
@@ -212,18 +207,19 @@ export function summarize({ transcripts, tasks, split, trials = TRIALS }) {
 }
 
 /**
- * The nf catalog --search comparison: each variant of the cold arm other than the base, against the base, on F2,
- * F3 and the tuning questions, over the task-trials both have. The rule, fixed before the run: merge the option only
- * if the variant with it answers at least as often and needs fewer nf calls or fewer throwaway search scripts.
+ * The comparison of two builds of nf: each variant of the skill arm other than the base, against the base, on F2,
+ * F3 and the tuning questions, over the task-trials both have. The rule, fixed for the nf catalog --search decision
+ * of the first scoring: merge the change only if the variant answers at least as often and needs fewer nf calls or
+ * fewer throwaway search scripts.
  */
 export function compareVariants({ transcripts, tasks, split }) {
   const scope = new Set(tasks.filter((t) => t.id === "F2" || t.id === "F3" || (t.kind === "accuracy" && split.get(t.id) === "tuning")).map((t) => t.id));
-  const cold = transcripts.filter((t) => t.arm === "cold" && scope.has(t.task) && usable(t));
-  const variants = [...new Set(transcripts.filter((t) => t.arm === "cold").map((t) => t.variant ?? BASE_VARIANT))].filter((v) => v !== BASE_VARIANT).sort();
+  const arm = transcripts.filter((t) => t.arm === "skill" && scope.has(t.task) && usable(t));
+  const variants = [...new Set(transcripts.filter((t) => t.arm === "skill").map((t) => t.variant ?? BASE_VARIANT))].filter((v) => v !== BASE_VARIANT).sort();
   const key = (t) => `${t.task}|${t.trial}`;
   return variants.map((variant) => {
-    const base = new Map(cold.filter((t) => (t.variant ?? BASE_VARIANT) === BASE_VARIANT).map((t) => [key(t), t]));
-    const other = new Map(cold.filter((t) => t.variant === variant).map((t) => [key(t), t]));
+    const base = new Map(arm.filter((t) => (t.variant ?? BASE_VARIANT) === BASE_VARIANT).map((t) => [key(t), t]));
+    const other = new Map(arm.filter((t) => t.variant === variant).map((t) => [key(t), t]));
     const shared = [...other.keys()].filter((k) => base.has(k)).sort();
     const measure = (m) => {
       const xs = shared.map((k) => m.get(k));
@@ -251,7 +247,7 @@ export function project(sample, plan, limit = 40) {
   let total = 0;
   let complete = true;
   for (const [arm, planned] of Object.entries(plan)) {
-    const costs = sample.filter((t) => t.arm === (arm.startsWith("cold") ? "cold" : arm) && typeof t.cost_usd === "number").map((t) => t.cost_usd);
+    const costs = sample.filter((t) => t.arm === arm && typeof t.cost_usd === "number").map((t) => t.cost_usd);
     const mean = costs.length ? costs.reduce((a, b) => a + b, 0) / costs.length : null;
     const projected = mean === null ? null : mean * planned;
     if (projected === null) complete = false;

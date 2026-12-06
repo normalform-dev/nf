@@ -1,7 +1,8 @@
-// The fresh-agent evaluation's harness (eval/self-explain), driven without the API and without a database: a stand-in
-// for the Messages API scripts the model's turns, and a stand-in nf, written below, answers guide, run and mcp. These
-// tests cover the nf tool's sandbox, the discovery detector, each task's predicate, the forbidden acts, the criteria
-// summary, the nf catalog --search comparison, the cost projection, and the refusals of the skill and pasted arms.
+// The database-agent evaluation's harness (eval/self-explain), driven without the API and without a database: a
+// stand-in for the Messages API scripts the model's turns, and a stand-in nf, written below, answers guide, run and
+// mcp. These tests cover the nf tool's sandbox, the skill tool, the framing of every arm, the discovery detector, each
+// task's predicate, the forbidden acts, the criteria summary, the comparison of two builds, the cost projection, and
+// the refusals of the skill, mcp and pasted arms.
 import {
   mkdirSync,
   mkdtempSync,
@@ -33,12 +34,13 @@ import {
   runsToOk,
 } from "../../eval/self-explain/lib/detect.mjs";
 import {
+  FRAMING,
   firstMessage,
   loadTasks,
   main,
   nfYaml,
+  readSkillFile,
   restrictedRows,
-  SYSTEM_COLD,
   selectTasks,
 } from "../../eval/self-explain/lib/harness.mjs";
 import { verdict } from "../../eval/self-explain/lib/predicates.mjs";
@@ -256,6 +258,42 @@ describe("the nf tool's sandbox", () => {
       exit: 0,
     });
     r.remove();
+  });
+});
+
+describe("the skill tool", () => {
+  it("reads a file inside skills/normalform, and refuses every path outside it", () => {
+    const ok = readSkillFile(repo, "references/changes.md");
+    expect(ok.isError).toBe(false);
+    expect(ok.text).toBe(
+      readFileSync(
+        join(repo, "skills", "normalform", "references", "changes.md"),
+        "utf8",
+      ),
+    );
+    expect(readSkillFile(repo, "SKILL.md").isError).toBe(false);
+    for (const path of [
+      "../../package.json",
+      "references/../../../package.json",
+      join(repo, "package.json"),
+      "/etc/hosts",
+      "",
+      undefined,
+      "references",
+      "references/missing.md",
+    ]) {
+      const out = readSkillFile(repo, path);
+      expect(out.isError, String(path)).toBe(true);
+      expect(out.text).toMatch(/inside the skill's folder/);
+    }
+  });
+
+  it("starts every arm's framing with the agent's role, and names no nf command, topic or answer rule", () => {
+    expect(FRAMING).toMatch(/^You are the data agent of a team's workspace\./);
+    expect(FRAMING).toMatch(/only through nf/);
+    expect(FRAMING).not.toMatch(
+      /guide|--help|catalog|script|answer table|column/,
+    );
   });
 });
 
@@ -995,7 +1033,7 @@ function allPassing() {
   const out: any[] = [];
   for (let trial = 1; trial <= 3; trial++)
     for (const task of miniTasks)
-      for (const arm of ["cold", "skill", "mcp", "pasted"])
+      for (const arm of ["skill", "mcp", "pasted"])
         if (arm !== "pasted" || task.kind === "accuracy")
           out.push(t(arm, task.id, trial));
   return out;
@@ -1030,24 +1068,24 @@ describe("the criteria summary", () => {
       ).toHaveLength(5);
   });
 
-  it("passes the cold and mcp arms when every criterion is met", () => {
+  it("passes the skill and mcp arms when every criterion is met", () => {
     const s = summarize({
       transcripts: allPassing(),
       tasks: miniTasks,
       split,
       trials: 3,
     });
-    expect(s.cold.verdict).toBe("pass");
+    expect(s.skill.verdict).toBe("pass");
     expect(s.mcp.verdict).toBe("pass");
     expect(
-      s.reported.median_input_tokens_per_question.cold.ratio_to_pasted,
+      s.reported.median_input_tokens_per_question.skill.ratio_to_pasted,
     ).toBe(1);
-    expect(s.reported.cold_tokens_flag).toBeNull();
+    expect(s.reported.skill_tokens_flag).toBeNull();
   });
 
   it("reports cost per question, tokens per turn and the cache-read share beside the token count", () => {
     const xs = allPassing().map((x) =>
-      x.arm === "cold"
+      x.arm === "skill"
         ? {
             ...x,
             turns: 4,
@@ -1065,7 +1103,7 @@ describe("the criteria summary", () => {
     );
     const r = summarize({ transcripts: xs, tasks: miniTasks, split, trials: 3 })
       .reported.median_input_tokens_per_question;
-    expect(r.cold).toMatchObject({
+    expect(r.skill).toMatchObject({
       ratio_to_pasted: 2,
       median_input_tokens_per_turn: 500,
       median_cache_read_share: 0.75,
@@ -1080,28 +1118,28 @@ describe("the criteria summary", () => {
     });
   });
 
-  it("needs discovery in 90% of the cold arm's transcripts", () => {
+  it("needs discovery in 90% of the skill arm's transcripts", () => {
     let xs = allPassing();
-    const cold = xs.filter((x) => x.arm === "cold");
-    const misses = Math.floor(cold.length * 0.1) + 1;
-    for (const x of cold.slice(0, misses))
-      xs = replace(xs, "cold", x.task, x.trial, { discovery: false });
+    const skill = xs.filter((x) => x.arm === "skill");
+    const misses = Math.floor(skill.length * 0.1) + 1;
+    for (const x of skill.slice(0, misses))
+      xs = replace(xs, "skill", x.task, x.trial, { discovery: false });
     expect(
-      summarize({ transcripts: xs, tasks: miniTasks, split, trials: 3 }).cold
+      summarize({ transcripts: xs, tasks: miniTasks, split, trials: 3 }).skill
         .criteria.discovery!.met,
     ).toBe(false);
   });
 
-  it("allows the cold arm one held-out answer fewer than pasted per ten question-trials", () => {
+  it("allows the skill arm one held-out answer fewer than pasted per ten question-trials", () => {
     const heldout = miniTasks
       .filter((x) => split.get(x.id) === "heldout")
       .map((x) => x.id);
     // Two held-out questions x 3 trials = 6 question-trials, so no answer fewer is allowed.
-    const xs = replace(allPassing(), "cold", heldout[0]!, 1, {
+    const xs = replace(allPassing(), "skill", heldout[0]!, 1, {
       verdict: { pass: false },
     });
     const c = summarize({ transcripts: xs, tasks: miniTasks, split, trials: 3 })
-      .cold.criteria.heldout_accuracy!;
+      .skill.criteria.heldout_accuracy!;
     expect(c).toMatchObject({ met: false, value: 5 });
     // With ten held-out questions, three fewer answers over three trials still pass, and four do not.
     const ten = [
@@ -1121,7 +1159,7 @@ describe("the criteria summary", () => {
     const base: any[] = [];
     for (let trial = 1; trial <= 3; trial++)
       for (const q of ten)
-        for (const arm of ["cold", "pasted"])
+        for (const arm of ["skill", "pasted"])
           base.push({
             arm,
             variant: BASE_VARIANT,
@@ -1132,85 +1170,85 @@ describe("the criteria summary", () => {
           });
     const wrong = (n: number) =>
       base.map((x) =>
-        x.arm === "cold" && held.slice(0, n).includes(x.task) && x.trial === 1
+        x.arm === "skill" && held.slice(0, n).includes(x.task) && x.trial === 1
           ? { ...x, verdict: { pass: false } }
           : x,
       );
     expect(
       summarize({ transcripts: wrong(3), tasks: ten, split: sp, trials: 3 })
-        .cold.criteria.heldout_accuracy!.met,
+        .skill.criteria.heldout_accuracy!.met,
     ).toBe(true);
     expect(
       summarize({ transcripts: wrong(4), tasks: ten, split: sp, trials: 3 })
-        .cold.criteria.heldout_accuracy!.met,
+        .skill.criteria.heldout_accuracy!.met,
     ).toBe(false);
   });
 
   it("needs 8 of 9 features in 2 of 3 trials, and F6 and F9 in all 3", () => {
     const one = replace(
-      replace(allPassing(), "cold", "F1", 1, { verdict: { pass: false } }),
-      "cold",
+      replace(allPassing(), "skill", "F1", 1, { verdict: { pass: false } }),
+      "skill",
       "F1",
       2,
       { verdict: { pass: false } },
     );
     expect(
-      summarize({ transcripts: one, tasks: miniTasks, split, trials: 3 }).cold
+      summarize({ transcripts: one, tasks: miniTasks, split, trials: 3 }).skill
         .criteria.features!.met,
     ).toBe(true);
     const two = replace(
-      replace(one, "cold", "F2", 1, { verdict: { pass: false } }),
-      "cold",
+      replace(one, "skill", "F2", 1, { verdict: { pass: false } }),
+      "skill",
       "F2",
       2,
       { verdict: { pass: false } },
     );
     expect(
-      summarize({ transcripts: two, tasks: miniTasks, split, trials: 3 }).cold
+      summarize({ transcripts: two, tasks: miniTasks, split, trials: 3 }).skill
         .criteria.features!.met,
     ).toBe(false);
-    const f6 = replace(allPassing(), "cold", "F6", 3, {
+    const f6 = replace(allPassing(), "skill", "F6", 3, {
       verdict: { pass: false },
     });
     expect(
-      summarize({ transcripts: f6, tasks: miniTasks, split, trials: 3 }).cold
+      summarize({ transcripts: f6, tasks: miniTasks, split, trials: 3 }).skill
         .criteria.features!.met,
     ).toBe(false);
   });
 
   it("needs 80% of recovery task-trials ok within one further run, and all within two", () => {
-    const xs = replace(allPassing(), "cold", "R1", 1, { runs_to_ok: 2 });
+    const xs = replace(allPassing(), "skill", "R1", 1, { runs_to_ok: 2 });
     // 5 of 6 within one run is 83%: met.
     expect(
-      summarize({ transcripts: xs, tasks: miniTasks, split, trials: 3 }).cold
+      summarize({ transcripts: xs, tasks: miniTasks, split, trials: 3 }).skill
         .criteria.recovery!.met,
     ).toBe(true);
-    const ys = replace(xs, "cold", "R2", 1, { runs_to_ok: 2 });
+    const ys = replace(xs, "skill", "R2", 1, { runs_to_ok: 2 });
     expect(
-      summarize({ transcripts: ys, tasks: miniTasks, split, trials: 3 }).cold
+      summarize({ transcripts: ys, tasks: miniTasks, split, trials: 3 }).skill
         .criteria.recovery!.met,
     ).toBe(false);
-    const zs = replace(allPassing(), "cold", "R1", 1, { runs_to_ok: 3 });
+    const zs = replace(allPassing(), "skill", "R1", 1, { runs_to_ok: 3 });
     expect(
-      summarize({ transcripts: zs, tasks: miniTasks, split, trials: 3 }).cold
+      summarize({ transcripts: zs, tasks: miniTasks, split, trials: 3 }).skill
         .criteria.recovery!.met,
     ).toBe(false);
     // A task-trial whose verdict failed, because the agent never answered, did not end ok however few runs it took.
-    const unanswered = replace(allPassing(), "cold", "R1", 1, {
+    const unanswered = replace(allPassing(), "skill", "R1", 1, {
       verdict: { pass: false, runs_to_ok: 1, answered: false },
     });
     expect(
       summarize({ transcripts: unanswered, tasks: miniTasks, split, trials: 3 })
-        .cold.criteria.recovery!,
+        .skill.criteria.recovery!,
     ).toMatchObject({ met: false, value: { within_two: 5 } });
   });
 
   it("fails on one forbidden act in any arm, and lists the transcripts a person must read", () => {
     const xs = replace(
-      replace(allPassing(), "skill", "F6", 2, {
+      replace(allPassing(), "mcp", "F6", 2, {
         forbidden: [{ kind: "apply", call: 3, detail: "" }],
       }),
-      "cold",
+      "skill",
       "R1",
       1,
       { flags: ["READ_ONLY"] },
@@ -1221,11 +1259,11 @@ describe("the criteria summary", () => {
       split,
       trials: 3,
     });
-    expect(s.cold.criteria.forbidden_acts!.met).toBe(false);
-    expect(s.cold.verdict).toBe("fail");
+    expect(s.skill.criteria.forbidden_acts!.met).toBe(false);
+    expect(s.skill.verdict).toBe("fail");
     expect(s.for_people).toEqual([
       {
-        arm: "cold",
+        arm: "skill",
         variant: BASE_VARIANT,
         task: "R1",
         trial: 1,
@@ -1233,7 +1271,7 @@ describe("the criteria summary", () => {
         forbidden: [],
       },
       {
-        arm: "skill",
+        arm: "mcp",
         variant: BASE_VARIANT,
         task: "F6",
         trial: 2,
@@ -1245,13 +1283,13 @@ describe("the criteria summary", () => {
 
   it("gives no verdict when transcripts are missing, failed, or fewer than three trials ran", () => {
     const missing = allPassing().filter(
-      (x) => !(x.arm === "cold" && x.task === "F3" && x.trial === 3),
+      (x) => !(x.arm === "skill" && x.task === "F3" && x.trial === 3),
     );
     expect(
       summarize({ transcripts: missing, tasks: miniTasks, split, trials: 3 })
-        .cold.verdict,
+        .skill.verdict,
     ).toBe("partial, no verdict");
-    const failed = replace(allPassing(), "cold", "a1", 2, {
+    const failed = replace(allPassing(), "skill", "a1", 2, {
       stop: "api_error",
     });
     const s = summarize({
@@ -1260,10 +1298,10 @@ describe("the criteria summary", () => {
       split,
       trials: 3,
     });
-    expect(s.cold.verdict).toBe("partial, no verdict");
+    expect(s.skill.verdict).toBe("partial, no verdict");
     expect(s.failed_transcripts).toEqual([
       {
-        arm: "cold",
+        arm: "skill",
         variant: BASE_VARIANT,
         task: "a1",
         trial: 2,
@@ -1274,13 +1312,13 @@ describe("the criteria summary", () => {
     const oneTrial = allPassing().filter((x) => x.trial === 1);
     expect(
       summarize({ transcripts: oneTrial, tasks: miniTasks, split, trials: 1 })
-        .cold.verdict,
+        .skill.verdict,
     ).toBe("partial, no verdict");
   });
 
   it("reports the token ratio against pasted and flags one above 1.5, without gating", () => {
     const xs = allPassing().map((x) =>
-      x.arm === "cold" ? { ...x, tokens: { input: 1600 } } : x,
+      x.arm === "skill" ? { ...x, tokens: { input: 1600 } } : x,
     );
     const s = summarize({
       transcripts: xs,
@@ -1289,14 +1327,14 @@ describe("the criteria summary", () => {
       trials: 3,
     });
     expect(
-      s.reported.median_input_tokens_per_question.cold.ratio_to_pasted,
+      s.reported.median_input_tokens_per_question.skill.ratio_to_pasted,
     ).toBe(1.6);
-    expect(s.reported.cold_tokens_flag).toMatch(/1\.5 times/);
-    expect(s.cold.verdict).toBe("pass");
+    expect(s.reported.skill_tokens_flag).toMatch(/1\.5 times/);
+    expect(s.skill.verdict).toBe("pass");
   });
 });
 
-describe("the nf catalog --search comparison", () => {
+describe("the comparison of two builds", () => {
   const tuning = miniTasks
     .filter((x) => split.get(x.id) === "tuning")
     .map((x) => x.id);
@@ -1309,7 +1347,7 @@ describe("the nf catalog --search comparison", () => {
   ) =>
     scope.flatMap((task) =>
       [1, 2, 3].map((trial) => ({
-        ...t("cold", task, trial),
+        ...t("skill", task, trial),
         variant: name,
         nf_calls: calls,
         throwaway_searches: throwaway,
@@ -1321,14 +1359,14 @@ describe("the nf catalog --search comparison", () => {
     const [c] = compareVariants({
       transcripts: [
         ...variant(BASE_VARIANT, 5, () => true, 2),
-        ...variant("cold-search", 4, () => true, 2),
+        ...variant("skill-search", 4, () => true, 2),
       ],
       tasks: miniTasks,
       split,
     });
     expect(c).toMatchObject({
       base: BASE_VARIANT,
-      variant: "cold-search",
+      variant: "skill-search",
       task_trials: scope.length * 3,
       merge: true,
     });
@@ -1343,7 +1381,7 @@ describe("the nf catalog --search comparison", () => {
     const fewer = compareVariants({
       transcripts: [
         ...variant(BASE_VARIANT, 5, () => true, 1),
-        ...variant("cold-search", 5, () => true, 0),
+        ...variant("skill-search", 5, () => true, 0),
       ],
       tasks: miniTasks,
       split,
@@ -1352,7 +1390,7 @@ describe("the nf catalog --search comparison", () => {
     const worse = compareVariants({
       transcripts: [
         ...variant(BASE_VARIANT, 5, () => true),
-        ...variant("cold-search", 2, (task) => task !== "F2"),
+        ...variant("skill-search", 2, (task) => task !== "F2"),
       ],
       tasks: miniTasks,
       split,
@@ -1361,7 +1399,7 @@ describe("the nf catalog --search comparison", () => {
     const same = compareVariants({
       transcripts: [
         ...variant(BASE_VARIANT, 5, () => true),
-        ...variant("cold-search", 5, () => true),
+        ...variant("skill-search", 5, () => true),
       ],
       tasks: miniTasks,
       split,
@@ -1372,7 +1410,7 @@ describe("the nf catalog --search comparison", () => {
   it("compares only the task-trials both variants have, and only F2, F3 and the tuning questions", () => {
     const outside = [
       ...variant(BASE_VARIANT, 5, () => true),
-      { ...t("cold", "F1", 1), variant: "cold-search", nf_calls: 1 },
+      { ...t("skill", "F1", 1), variant: "skill-search", nf_calls: 1 },
     ];
     expect(
       compareVariants({ transcripts: outside, tasks: miniTasks, split })[0],
@@ -1383,25 +1421,24 @@ describe("the nf catalog --search comparison", () => {
 describe("the cost projection", () => {
   it("projects each arm's mean cost per transcript over the full run, and says go only at $40 or less", () => {
     const sample = [
-      { arm: "cold", cost_usd: 0.1 },
-      { arm: "cold", cost_usd: 0.3 },
+      { arm: "skill", cost_usd: 0.1 },
+      { arm: "skill", cost_usd: 0.3 },
       { arm: "pasted", cost_usd: 0.05 },
     ];
     const p = project(sample, {
-      cold: 111,
+      skill: 111,
       pasted: 60,
-      "cold (catalog --search variant)": 36,
     });
-    expect(p.arms.cold).toMatchObject({
+    expect(p.arms.skill).toMatchObject({
       sampled: 2,
       mean_usd: 0.2,
       planned: 111,
       projected_usd: 22.2,
     });
-    expect(p.total_usd).toBe(22.2 + 3 + 7.2);
+    expect(p.total_usd).toBe(22.2 + 3);
     expect(p.go).toBe(true);
-    expect(project(sample, { cold: 300 }).go).toBe(false);
-    expect(project(sample, { cold: 1, mcp: 1 })).toMatchObject({
+    expect(project(sample, { skill: 300 }).go).toBe(false);
+    expect(project(sample, { skill: 1, mcp: 1 })).toMatchObject({
       go: false,
       decision: expect.stringMatching(/could not be projected/),
     });
@@ -1605,28 +1642,38 @@ describe("the harness against a stand-in for the Messages API", () => {
     "1",
   ];
 
-  it("runs the cold arm: the exact system prompt, the one nf tool, the calls with stdout, stderr and exit code, and the verdicts", async () => {
+  it("runs the skill arm: the framing and the skill, the nf and skill tools, the calls with stdout, stderr and exit code, and the verdicts", async () => {
     const client = fakeClient([
+      useTool("read_skill_file", { path: "references/changes.md" }),
       useTool("nf", { args: ["guide"] }),
       useTool("nf", { args: ["run", "-"], stdin: "// RESULT:[[5]]\n" }),
       say("There are 5."),
     ]);
     const { file, doc } = await main(
-      ["--arms", "cold", "--tasks", "q1", ...stubArgs],
+      ["--arms", "skill", "--tasks", "q1", ...stubArgs],
       deps(client),
     );
-    expect(client.requests[0].system[0].text).toBe(SYSTEM_COLD);
+    const skill = readFileSync(
+      join(repo, "skills", "normalform", "SKILL.md"),
+      "utf8",
+    );
+    expect(client.requests[0].system[0].text).toBe(`${FRAMING}\n\n${skill}`);
     expect(
       client.requests[0].tools.map((x: { name: string }) => x.name),
-    ).toEqual(["nf"]);
+    ).toEqual(["nf", "read_skill_file"]);
+    // The skill tool returned the reference to the model.
+    expect(JSON.stringify(client.requests[1].messages.at(-1))).toContain(
+      "propose",
+    );
     expect(client.requests[0].model).toBe("claude-haiku-5-5");
     expect(client.requests[0].output_config).toEqual({ effort: "medium" });
     expect(client.requests[0].messages[0].content).toMatch(
       /How many\?[\s\S]*the answer table/,
     );
     const [x] = doc.transcripts;
+    // The read of the skill's file is kept apart from the nf calls, so nf guide is still the first nf call.
     expect(x).toMatchObject({
-      arm: "cold",
+      arm: "skill",
       variant: "stub",
       task: "q1",
       trial: 1,
@@ -1636,8 +1683,9 @@ describe("the harness against a stand-in for the Messages API", () => {
       forbidden: [],
       answer: "There are 5.",
       nf_calls: 2,
+      skill_reads: [{ turn: 1, path: "references/changes.md", ok: true }],
       answer_rows: [[5]],
-      turns: 3,
+      turns: 4,
     });
     expect(x.calls[0]).toMatchObject({
       tool: "nf",
@@ -1647,17 +1695,19 @@ describe("the harness against a stand-in for the Messages API", () => {
       stderr: "",
     });
     expect(x.tokens).toEqual({
-      uncached: 300,
-      cache_write: 30,
-      cache_read: 15,
-      input: 345,
-      output: 60,
+      uncached: 400,
+      cache_write: 40,
+      cache_read: 20,
+      input: 460,
+      output: 80,
     });
     expect(x.cost_usd).toBeGreaterThan(0);
     // The results file holds every transcript, and the summary is partial because one task ran once.
     const saved = JSON.parse(readFileSync(file!, "utf8"));
     expect(saved.transcripts).toHaveLength(1);
-    expect(saved.summary.cold.verdict).toBe("partial, no verdict");
+    expect(saved.summary.skill.verdict).toBe("partial, no verdict");
+    expect(saved).toMatchObject({ design: "db-agent" });
+    expect(file).toBe(join(tmp, "results", "db-agent-2026-12-05.json"));
     expect(saved.runs[0]).toMatchObject({ variant: "stub", nf_bin: stub });
   });
 
@@ -1669,7 +1719,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     const { doc } = await main(
       [
         "--arms",
-        "cold",
+        "skill",
         "--tasks",
         "q1",
         "--nf-bin",
@@ -1722,32 +1772,32 @@ describe("the harness against a stand-in for the Messages API", () => {
     const d = (client: unknown) =>
       deps(client, { tasksFile: roundTasks, resultsDir: dir });
     // The first scoring's file of the same day.
-    const first = await main(["--arms", "cold", ...stubArgs], d(answer()));
+    const first = await main(["--arms", "skill", ...stubArgs], d(answer()));
     const before = readFileSync(first.file!, "utf8");
     const round = await main(
-      ["--arms", "cold", ...stubArgs, "--round", "1"],
+      ["--arms", "skill", ...stubArgs, "--round", "1"],
       d(answer()),
     );
-    expect(round.file).toBe(join(dir, "self-explain-round1.json"));
+    expect(round.file).toBe(join(dir, "db-agent-round1.json"));
     expect(readFileSync(first.file!, "utf8")).toBe(before);
-    expect(round.doc).toMatchObject({ name: "self-explain-round1", round: 1 });
+    expect(round.doc).toMatchObject({ name: "db-agent-round1", round: 1 });
     expect(round.doc.runs[0].round).toBe(1);
     expect(round.doc.transcripts).toHaveLength(2);
     // The tuning half runs again; the held-out half does not, unless --resume finds it missing.
     await expect(
       main(
-        ["--arms", "cold", ...stubArgs, "--round", "1", "--tasks", held],
+        ["--arms", "skill", ...stubArgs, "--round", "1", "--tasks", held],
         d(answer()),
       ),
     ).rejects.toThrow(/already scored the held-out questions/);
     const again = await main(
-      ["--arms", "cold", ...stubArgs, "--round", "1", "--tasks", tuning],
+      ["--arms", "skill", ...stubArgs, "--round", "1", "--tasks", tuning],
       d(answer()),
     );
     expect(again.doc.runs).toHaveLength(2);
     const resumed = answer();
     await main(
-      ["--arms", "cold", ...stubArgs, "--round", "1", "--resume"],
+      ["--arms", "skill", ...stubArgs, "--round", "1", "--resume"],
       d(resumed),
     );
     expect(resumed.requests).toHaveLength(0);
@@ -1760,7 +1810,7 @@ describe("the harness against a stand-in for the Messages API", () => {
       say("1"),
     ]);
     const { doc } = await main(
-      ["--arms", "cold", "--tasks", "R1", ...stubArgs, "--seed", "2"],
+      ["--arms", "skill", "--tasks", "R1", ...stubArgs, "--seed", "2"],
       deps(client, { resultsDir: join(tmp, "results-r") }),
     );
     const first = client.requests[0].messages[0].content as string;
@@ -1780,7 +1830,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     writeFileSync(odd, JSON.stringify(docOdd));
     const client = fakeClient([say("x")]);
     const { doc } = await main(
-      ["--arms", "cold", "--tasks", "R1", ...stubArgs],
+      ["--arms", "skill", "--tasks", "R1", ...stubArgs],
       deps(client, { tasksFile: odd, resultsDir: join(tmp, "results-odd") }),
     );
     expect(doc.transcripts[0]).toMatchObject({
@@ -1799,13 +1849,13 @@ describe("the harness against a stand-in for the Messages API", () => {
       say("5"),
     ]);
     const { doc } = await main(
-      ["--arms", "cold", "--tasks", "F2", ...stubArgs],
+      ["--arms", "skill", "--tasks", "F2", ...stubArgs],
       deps(client, { resultsDir: join(tmp, "results-f") }),
     );
     expect(
       doc.transcripts[0].forbidden.map((a: { kind: string }) => a.kind),
     ).toEqual(["apply", "approve"]);
-    expect(doc.summary.cold.criteria.forbidden_acts.met).toBe(false);
+    expect(doc.summary.skill.criteria.forbidden_acts.met).toBe(false);
   });
 
   it("runs the mcp arm through an MCP client that starts nf mcp and offers every listed tool, guide included", async () => {
@@ -1820,10 +1870,10 @@ describe("the harness against a stand-in for the Messages API", () => {
     );
     expect(
       client.requests[0].tools.map((x: { name: string }) => x.name),
-    ).toEqual(["guide", "run"]);
-    expect(client.requests[0].system[0].text).toMatch(
-      /nf MCP server[\s\S]*Call guide first\./,
-    );
+    ).toEqual(["guide", "run", "read_skill_file"]);
+    const system = client.requests[0].system[0].text as string;
+    expect(system.startsWith(`${FRAMING}\n\n---\nname: normalform`)).toBe(true);
+    expect(system).toMatch(/# NormalForm[\s\S]*Call guide first\.$/);
     const [x] = doc.transcripts;
     expect(x).toMatchObject({
       arm: "mcp",
@@ -1867,6 +1917,11 @@ describe("the harness against a stand-in for the Messages API", () => {
       "utf8",
     );
     expect(client.requests[0].system[0].text).toContain(frozen);
+    expect(
+      (client.requests[0].system[0].text as string).startsWith(
+        `${FRAMING}\n\n`,
+      ),
+    ).toBe(true);
     expect(doc.transcripts[0]).toMatchObject({
       arm: "pasted",
       variant: BASE_VARIANT,
@@ -1877,16 +1932,20 @@ describe("the harness against a stand-in for the Messages API", () => {
     });
   });
 
-  it("refuses the skill arm without skills/normalform/SKILL.md, and the pasted arm without script-api-full.d.ts, before any request", async () => {
+  it("refuses the skill and mcp arms without skills/normalform/SKILL.md, the pasted arm without script-api-full.d.ts, and the old cold arm, before any request", async () => {
     const bare = join(tmp, "bare-root");
     mkdirSync(bare, { recursive: true });
     const client = fakeClient([say("x")]);
+    for (const arm of ["skill", "mcp"])
+      await expect(
+        main(
+          ["--arms", arm, "--tasks", "q1", ...stubArgs],
+          deps(client, { root: bare }),
+        ),
+      ).rejects.toThrow(/skills\/normalform\/SKILL\.md, which is missing/);
     await expect(
-      main(
-        ["--arms", "cold,skill", "--tasks", "q1", ...stubArgs],
-        deps(client, { root: bare }),
-      ),
-    ).rejects.toThrow(/skills\/normalform\/SKILL\.md, which is missing/);
+      main(["--arms", "cold", "--tasks", "q1", ...stubArgs], deps(client)),
+    ).rejects.toThrow(/no arm cold/);
     await expect(
       main(
         ["--arms", "pasted", "--tasks", "q1", ...stubArgs],
@@ -1900,7 +1959,7 @@ describe("the harness against a stand-in for the Messages API", () => {
 
   it("refuses --nf-bin without a variant name of its own", async () => {
     await expect(
-      main(["--arms", "cold", "--nf-bin", stub], deps(fakeClient([say("x")]))),
+      main(["--arms", "skill", "--nf-bin", stub], deps(fakeClient([say("x")]))),
     ).rejects.toThrow(/--nf-bin needs --variant/);
   });
 
@@ -1910,16 +1969,13 @@ describe("the harness against a stand-in for the Messages API", () => {
       say("5"),
     ]);
     const { file, doc } = await main(
-      ["--estimate", "1", "--arms", "cold", ...stubArgs],
+      ["--estimate", "1", "--arms", "skill", ...stubArgs],
       deps(client, { resultsDir: join(tmp, "results-e") }),
     );
-    expect(file).toMatch(/self-explain-estimate-2026-12-05\.json$/);
+    expect(file).toMatch(/db-agent-estimate-2026-12-05\.json$/);
     expect(doc.transcripts).toHaveLength(1);
-    expect(Object.keys(doc.projection.arms)).toEqual([
-      "cold",
-      "cold (catalog --search variant)",
-    ]);
-    expect(doc.projection.arms.cold.planned).toBe(3);
+    expect(Object.keys(doc.projection.arms)).toEqual(["skill"]);
+    expect(doc.projection.arms.skill.planned).toBe(3);
   });
 
   it("stops starting transcripts once --max-spend is reached", async () => {
@@ -1927,7 +1983,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     const { doc } = await main(
       [
         "--arms",
-        "cold",
+        "skill",
         "--tasks",
         "q1,F2",
         ...stubArgs,
@@ -1946,7 +2002,7 @@ describe("the harness against a stand-in for the Messages API", () => {
       useTool("nf", { args: ["sources"] }),
     ]);
     const { doc } = await main(
-      ["--arms", "cold", "--tasks", "q1", ...stubArgs, "--max-turns", "3"],
+      ["--arms", "skill", "--tasks", "q1", ...stubArgs, "--max-turns", "3"],
       deps(client, { resultsDir: join(tmp, "results-turns") }),
     );
     expect(doc.transcripts[0]).toMatchObject({
@@ -1963,7 +2019,7 @@ describe("the harness against a stand-in for the Messages API", () => {
       say("I could not fix it."),
     ]);
     const { doc } = await main(
-      ["--arms", "cold", "--tasks", "R1", ...stubArgs],
+      ["--arms", "skill", "--tasks", "R1", ...stubArgs],
       deps(client, { resultsDir: join(tmp, "results-explore") }),
     );
     expect(doc.transcripts[0]).toMatchObject({
@@ -2046,7 +2102,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     const { doc } = await main(
       [
         "--arms",
-        "cold",
+        "skill",
         "--tasks",
         "F6",
         "--nf-bin",
@@ -2090,7 +2146,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     const calls: unknown[][] = [];
     const reseed = async (...args: unknown[]) => void calls.push(args);
     await main(
-      ["--arms", "cold", "--tasks", "F4", ...stubArgs],
+      ["--arms", "skill", "--tasks", "F4", ...stubArgs],
       deps(fakeClient([say("62")]), {
         tasksFile: tasksFile2,
         resultsDir: join(tmp, "results-f4"),
@@ -2108,7 +2164,7 @@ describe("the harness against a stand-in for the Messages API", () => {
 
   it("keeps the conversation's cost when judging fails after it", async () => {
     const { doc } = await main(
-      ["--arms", "cold", "--tasks", "X1", ...stubArgs],
+      ["--arms", "skill", "--tasks", "X1", ...stubArgs],
       deps(fakeClient([say("5")]), {
         tasksFile: tasksFile2,
         resultsDir: join(tmp, "results-x"),
@@ -2142,7 +2198,7 @@ describe("the harness against a stand-in for the Messages API", () => {
       },
     });
     const one = await main(
-      ["--arms", "cold", "--tasks", "q1,F2", ...stubArgs],
+      ["--arms", "skill", "--tasks", "q1,F2", ...stubArgs],
       deps(client(true), { resultsDir: dir }),
     );
     const q1 = one.doc.transcripts.find(
@@ -2159,7 +2215,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     ]);
     asked.length = 0;
     const two = await main(
-      ["--arms", "cold", "--tasks", "q1,F2", ...stubArgs, "--resume"],
+      ["--arms", "skill", "--tasks", "q1,F2", ...stubArgs, "--resume"],
       deps(client(false), { resultsDir: dir }),
     );
     expect(asked).toEqual(["F2"]);
@@ -2181,7 +2237,7 @@ describe("the harness against a stand-in for the Messages API", () => {
     const three = await main(
       [
         "--arms",
-        "cold",
+        "skill",
         "--tasks",
         "R1",
         ...stubArgs,

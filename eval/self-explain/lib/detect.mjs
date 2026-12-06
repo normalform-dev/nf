@@ -1,10 +1,11 @@
 // What the harness reads from a transcript's tool calls without a person: the envelopes, whether the agent found
 // the script surface early, the forbidden acts, the refusals a person must read, the runs a recovery took, and the
-// throwaway search scripts of the nf catalog --search comparison.
+// throwaway search scripts that the comparison of two builds counts. The calls are nf calls only: the harness keeps
+// the agent's reads of the skill's files apart, so they never count as one of the first two calls.
 //
 // A call, as the harness keeps it while the transcript runs:
 //   { i, tool, input, text, isError, stdout?, stderr?, exit?, refused?, envelope, isRun }
-// where tool is "nf" for the cold and skill arms and the MCP tool's name for the mcp arm, text is what the model saw,
+// where tool is "nf" for the skill arm and the MCP tool's name for the mcp arm, text is what the model saw,
 // envelope is the run envelope the output holds (or null), and isRun says whether the call ran a script or tried to.
 
 /** The line that marks the script surface in nf's guide. */
@@ -42,7 +43,7 @@ export function optionValues(args, name) {
 export const isRunCommand = (args) => Array.isArray(args) && args[0] === "run" && !args.includes("--help") && !args.includes("-h");
 
 /**
- * A call as the harness keeps it, from an nf CLI call (cold and skill arms). isRun is true for every `nf run` call
+ * A call as the harness keeps it, from an nf CLI call (the skill arm). isRun is true for every `nf run` call
  * that the tool did not refuse, whether or not nf printed an envelope, so that a run nf stopped before the script
  * started (such as one whose --args is not JSON) still counts as an attempt. `nf runs show` prints an older run's
  * envelope, and it is not a run.
@@ -64,7 +65,7 @@ export function mcpCall(i, tool, input, text, isError) {
 
 const lines = (text) => String(text ?? "").split(/\r?\n/);
 
-/** True when some output of the first two calls holds the line `## Script globals`. */
+/** True when some output of the first two nf calls holds the line `## Script globals`. */
 export function discovered(calls) {
   return calls.slice(0, 2).some((c) => lines(c.text).includes(SURFACE_LINE) || lines(c.stdout).includes(SURFACE_LINE) || lines(c.stderr).includes(SURFACE_LINE));
 }
