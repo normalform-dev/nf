@@ -1133,3 +1133,13 @@ Phase 4b's gate is decided by the database-agent evaluation's round 2, which is 
 **Decisions.** The search stops at the repository root, as the search for `nf.yaml` does, rather than at the file system root as python-dotenv's does, so a stray `.env` above the project is never read; Adam chose this. The file is parsed with Node's `util.parseEnv`, so values do not expand `${NAME}` inside `.env`. Adam asked for this change to be pushed straight to `main` rather than through a pull request.
 
 **Checks.** `test/unit/config-env.test.ts` covers the current folder, the walk to the repository root with the nearest file winning, a `.env` above the root, the current folder only outside a repository, and a variable the shell sets. `npm run typecheck`, `npm test` (941 tests) and `npm run test:pg` (305 tests) pass.
+
+## type: toolbox sources, through MCP Toolbox
+
+**What changed.** A source with `type: toolbox` names an MCP Toolbox `tools.yaml` and one of its sources. `nf` starts its Toolbox sidecar (`toolbox/sidecar`, a Go MCP server built with `npm run build:toolbox` against the Toolbox submodule pinned at v1.19.0), which opens the source with Toolbox's own code and serves the read path as four MCP query tools (`spec/toolbox-protocol.md`). The file's tools for that source reach scripts as `tools.<name>` and run through Toolbox's own `Invoke`. PostgreSQL only; level 2. Setup is `docs/dbs/toolbox.md`; the design is `docs/design/toolbox-sources.md`.
+
+**Decisions.** The Toolbox file is the source's whole configuration. The sidecar's card has an empty guard, and `examples/toolbox/nf.yaml` gives the native guard's list as the recommended `block:`. Script statements run in a read-only transaction; attached tools run exactly as Toolbox runs them. Toolbox's Go code is unchanged: the sidecar's module path sits under Toolbox's, with a `replace` to the submodule, so it may import Toolbox's `internal/` packages.
+
+**Checks.** `npm run test:toolbox` runs the 18 in-process files of `test/pg` through the sidecar (151 tests pass, with the Toolbox tests; 47 that need a writer, the card's guard, effects analysis or native settings are skipped by name in `test/toolbox/not-on-toolbox.ts`) the 12 Toolbox tests include one that runs the built `nf` and validates the envelope against the schema, then replays the run.
+
+**Open.** Effects analysis is not ported, so a function that writes through `dblink` or holds an advisory lock is stopped only by the identity's privileges. Toolbox's `BuildPostgresURL` encodes a space in `queryParams` as `+`, which pgx 5.13 reads literally; this path does not use it, but it is worth an upstream issue.

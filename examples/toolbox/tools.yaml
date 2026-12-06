@@ -1,0 +1,36 @@
+# An MCP Toolbox tools.yaml whose source nf opens through Toolbox itself: examples/toolbox/nf.yaml names it as a
+# type: toolbox source. Toolbox writes a default as ${NAME:default}, with one colon; nf.yaml writes ${NAME:-default}.
+kind: source
+name: shop-pg
+type: postgres
+host: ${NF_PGHOST:127.0.0.1}
+port: ${NF_PGPORT:54329}
+database: ${NF_PGDATABASE:shop}
+user: nf_reader
+password: ${NF_READER_PASSWORD:nf-reader-dev}
+---
+# A tool that Toolbox runs with its own code. A script calls it as tools["region-revenue"]({ region: "Central" }).
+kind: tool
+name: region-revenue
+type: postgres-sql
+source: shop-pg
+description: Revenue of one region, over every order.
+parameters:
+  - name: region
+    type: string
+    description: The region's name, such as Central.
+statement: |
+  SELECT r.name AS region, SUM(l.amount) AS revenue
+  FROM order_lines l
+  JOIN orders o ON o.id = l.order_id
+  JOIN customers c ON c.id = o.customer_id
+  JOIN regions r ON r.id = c.region_id
+  WHERE r.name = $1
+  GROUP BY r.name
+---
+# One of Toolbox's prebuilt PostgreSQL tools, which is not plain SQL in the file.
+kind: tool
+name: list-tables
+type: postgres-list-tables
+source: shop-pg
+description: The tables of the database, with their columns.

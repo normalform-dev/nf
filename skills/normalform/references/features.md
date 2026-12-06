@@ -24,6 +24,10 @@ Each example below is a tested script on the sample shop. `nf guide example <nam
 | An investigation of several steps | `phase`, `meta.phases`, `log` | `investigate-returns` |
 | A change to data | `propose` in propose mode | `propose-change` |
 
+## Tools on a Toolbox source
+
+A source whose `nf sources` entry shows `"type": "toolbox"` offers the tools of its MCP Toolbox file as `tools.<name>({ ... })`, which MCP Toolbox runs itself. Their rows come back like a `sql` call's, but each column's type is read off the values, so cast a number you compare or add up in a later `sql` call. A tool may return more rows than the call keeps: check `rows.truncated` as for `sql`. The source has no writer, so `propose` is refused on it.
+
 ## Counting things, not joined rows
 
 A join repeats a thing once for each row it matches. When the question counts things, such as customers, count their distinct key, such as `COUNT(DISTINCT c.customer_id)`, rather than `COUNT(*)` over the joined rows. When it adds up a value that belongs to each thing, such as the price of each product, take each thing once before the sum, for example from a subquery that selects each key and its value once, because a sum over the joined rows adds the value again for every match.

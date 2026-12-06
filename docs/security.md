@@ -107,6 +107,20 @@ The server takes the tokens of MCP Toolbox auth services from the variables `NF_
 
 The server writes nothing but protocol messages to stdout, and its progress lines and errors to stderr, which most clients keep in a log.
 
+## Toolbox sources
+
+A `type: toolbox` source reads through `nf`'s Toolbox sidecar, which opens the source with MCP Toolbox's own code. The sidecar keeps the reading identity's checks and runs each statement a script sends with `sql` alone in a read-only transaction that it rolls back, but some protections of a `postgres` source do not apply:
+
+| Protection | On a Toolbox source |
+|---|---|
+| The guard of observe mode | The sidecar's card lists no routines. Set `block:` on the source to the list in [examples/toolbox/nf.yaml](../examples/toolbox/nf.yaml), which is the guard's list |
+| Functions and views that act outside the transaction | Not looked for at sign-on, so a function that calls `dblink_exec` or takes a session lock is refused only by the identity's privileges. Revoke `EXECUTE` from `PUBLIC` on such functions |
+| The writer | None: `propose` and `apply` are refused |
+| Attached tools | Run as Toolbox runs them, outside the read-only transaction and without `block:`. The envelope's `read_only` does not cover them. A tool that runs SQL text it is given, such as `postgres-execute-sql`, can do whatever the reading identity may do, so attach such tools only to a source whose identity holds `SELECT` alone |
+| Restricted columns | Kept for `sql` and `catalog`. A source with `restricted:` cannot have attached tools, because a tool's result does not say which columns it read |
+
+The sidecar is a program that `nf` builds from the Toolbox source pinned in the repository and runs on your machine with `nf`'s environment, so the Toolbox file's `${NAME}` variables come from the same shell.
+
 ## Connectors
 
 A connector named in a `type: module` source runs inside the `nf` process, outside the sandbox, with the same access to files, network and environment variables as `nf` itself. Installing one is like installing a database driver, so install only connectors you trust, and pin their versions.

@@ -16,6 +16,7 @@ Each page below connects `nf` to one kind of database, follows the same steps fr
 | PostgreSQL | `postgres` | node-postgres, built in | 3 with a writer identity, 2 without | Supported | [PostgreSQL](dbs/postgres.md) |
 | Db2 for i | `mapepire`, `engine: db2i` | jt400, in a Mapepire server on your machine or on the IBM i | 2 | Supported | [Db2 for i](dbs/db2i.md) |
 | PostgreSQL through JDBC | `mapepire`, `engine: postgresql` | pgjdbc, in `nf`'s Mapepire server | 3 with a writer identity | For testing the JDBC path | [JDBC through Mapepire](dbs/jdbc.md) |
+| PostgreSQL through MCP Toolbox | `toolbox` | MCP Toolbox's own code, in `nf`'s Toolbox sidecar | 2 | Preview | [MCP Toolbox sources](dbs/toolbox.md) |
 
 Another database needs a [connector](connectors.md), a JavaScript module that you write.
 

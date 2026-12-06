@@ -5,7 +5,7 @@ Version 1. This is the contract between `nf` and a Toolbox sidecar, the MCP serv
 ## Start
 
 ```
-nf-toolbox-sidecar --tools-file <path> --source <name>
+nf-toolbox-sidecar --tools-file <path> [--source <name>]
 ```
 
 The file is a Toolbox `tools.yaml` in Toolbox's flat format, one document per resource with `kind` and `name`. The sidecar fills in `${NAME}` and `${NAME:default}` from its environment, as Toolbox does: a variable that is set but empty counts as unset. `--source` names the source and may be left out when the file has exactly one. The sidecar decodes the source and the tools whose `source` is that source with Toolbox's own decoders, and it opens the source with Toolbox's own code before it reads its first message.
@@ -37,7 +37,7 @@ The `initialize` result carries `_meta["nf/source"]`:
 
 ### execute
 
-Runs one statement on the read path. The sidecar runs it alone in the engine's read-only transaction and rolls the transaction back.
+Runs one statement on the read path. The sidecar runs it alone in the engine's read-only transaction, on a connection it takes from the source's pool for that statement, and rolls the transaction back. It refuses a statement whose data does not arrive as rows, such as PostgreSQL's `COPY` to STDOUT or from STDIN, with `OTHER`.
 
 | Argument | Meaning |
 |---|---|

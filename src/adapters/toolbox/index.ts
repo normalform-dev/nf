@@ -37,6 +37,8 @@ export interface ToolboxConfig {
 
 /** A Toolbox source's adapter, which also runs the Toolbox tools attached to the source. */
 export interface ToolboxAdapter extends Adapter {
+  /** The attached tools the sidecar left out, each with its reason, for the run's warnings. */
+  readonly warnings: string[];
   callTool(
     name: string,
     args: unknown,
@@ -185,7 +187,7 @@ export async function connectToolbox(
     throw new UsageError(
       `sources.${cfg.name}: the Toolbox sidecar is not built (${bin} does not exist)`,
       "BAD_CONFIG",
-      "build it once from nf's folder with npm run build:toolbox, which needs Go 1.27.4 or newer",
+      "Build it once from nf's folder with npm run build:toolbox, which needs Go 1.27.4 or newer.",
     );
   const transport = new SidecarTransport(bin, [
     "--tools-file",
@@ -194,7 +196,11 @@ export async function connectToolbox(
   ]);
   const client = new Client({ name: "nf", version: "1" });
   const why = () =>
-    transport.tail.at(-1)?.replace(/^nf-toolbox-sidecar: /, "") ?? "it exited";
+    transport.tail
+      .at(-1)
+      ?.replace(/^nf-toolbox-sidecar: /, "")
+      .replace(/\s+/g, " ")
+      .trim() ?? "it exited";
   try {
     await Promise.race([
       client.connect(transport),
@@ -214,7 +220,11 @@ export async function connectToolbox(
         `the Toolbox source ${cfg.source ?? cfg.name} could not sign on: ${why()}`,
       );
     if (transport.exitCode === 2)
-      throw new UsageError(`${cfg.file}: ${why()}`, "BAD_CONFIG");
+      // The sidecar's message names the file when the file is the problem.
+      throw new UsageError(
+        why().startsWith(cfg.file) ? why() : `${cfg.file}: ${why()}`,
+        "BAD_CONFIG",
+      );
     await transport.close().catch(() => {});
     throw new SignOnError(
       cfg.name,
@@ -302,6 +312,7 @@ export async function connectToolbox(
 
   return {
     name: cfg.name,
+    warnings: meta.warnings ?? [],
     card: meta.card,
     identity: meta.identity,
     fragments: {

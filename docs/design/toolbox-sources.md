@@ -39,18 +39,18 @@ sources:
     file: tools.yaml        # a Toolbox file, relative to nf.yaml
     source: shop-pg         # the source in it; optional when the file has exactly one source
     block:                  # optional, checked by nf before a call reaches the sidecar
-      statements: [COPY]
+      statements: [DO]
     restricted:             # optional, as on any source
       - public.customers.email
 ```
 
-The file is in Toolbox's flat format, which v1.19 writes. `nf` reads it with the loader it already has for Toolbox files, so that `nf sources` can list the source and report a missing variable without starting anything. That loader refuses the older `sources:` map with a pointer to Toolbox's `migrate` command. The sidecar reads the same file itself and decodes the source and its tools with Toolbox's own decoders, so fields that `nf`'s loader does not model, such as `connectTimeout`, TLS `queryParams` or `queryExecMode`, reach Toolbox unchanged.
+The file is in Toolbox's flat format, which v1.19 writes. As built, `nf` reads only the names of the file's tools whose `source` is the configured source, without filling in variables, so that a script's `meta` can be checked before anything starts; a missing variable is reported by the sidecar when the source connects. The sidecar refuses a document without `kind`, such as the older `sources:` map. The sidecar reads the same file itself and decodes the source and its tools with Toolbox's own decoders, so fields that `nf`'s loader does not model, such as `connectTimeout`, TLS `queryParams` or `queryExecMode`, reach Toolbox unchanged.
 
 The existing Toolbox import does not change. A file listed under `toolbox:` in `nf.yaml`, or passed with `--tools-file`, still turns its Postgres sources into native `postgres` sources, whose tools `nf` runs itself. `type: toolbox` is the new path, in which Toolbox runs everything.
 
 ## The protocol
 
-`nf` starts the sidecar as `nf-toolbox-sidecar --tools-file <path> --source <name>`, the same arguments Toolbox's own server takes, so the sidecar can also be run by hand when debugging. It fills in the file's `${NAME}` and `${NAME:default}` references from its environment, using Toolbox's syntax, so passwords never appear in its arguments. It serves MCP over standard input and output. One sidecar process serves one source and holds one database connection, and it keeps reading messages while a statement runs, so that a cancel can reach it.
+`nf` starts the sidecar as `nf-toolbox-sidecar --tools-file <path> --source <name>`, the same arguments Toolbox's own server takes, so the sidecar can also be run by hand when debugging. It fills in the file's `${NAME}` and `${NAME:default}` references from its environment, using Toolbox's syntax, so passwords never appear in its arguments. It serves MCP over standard input and output. One sidecar process serves one source. Each statement takes its own connection from the pool Toolbox opened and returns it when it ends, so a run's parallel statements run at once, and the sidecar keeps reading messages while a statement runs, so that a cancel can reach it. `--source` may be left out when the file has one source.
 
 What `nf` needs maps onto MCP as follows:
 
@@ -72,6 +72,8 @@ The four query tools carry an `outputSchema`, and their names are fixed by the p
 The dialect card still exists, but the sidecar supplies it. It holds facts the agent needs in order to write correct SQL, such as the parameter style, identifier quoting and the limit syntax, and it is not policy. The identity is reported in every envelope, together with Toolbox's read-only answer, so that a person can see what the run was allowed to do. `nf` does not refuse a source because its identity could write.
 
 ## What nf still checks
+
+As built, the runtime also keeps its usual identity checks on a Toolbox source: it refuses a reading identity that is unsafe or may write, and a Toolbox source cannot set `allowWritableReader`. The sidecar refuses `COPY` to STDOUT or from STDIN, as the native adapter does, because its data does not arrive as rows.
 
 Before a call goes to the sidecar, `nf` applies everything that belongs to the script or that the user configured in `nf.yaml`: one statement per call, the run's row, time and call budgets, the source's `block:` list, and its `restricted:` columns. Restricted columns need each result column's origin, which the Postgres sidecar reports from pgx's field descriptions. A future engine that cannot report origins would refuse a source with restricted columns, as the runtime already does for any adapter without `columnOrigin`.
 
@@ -100,7 +102,7 @@ It imports these Toolbox packages:
 - `internal/tools` and the 24 `internal/tools/postgres*` packages, which register the Postgres tool types
 - `internal/util/parameters`, to turn a script's arguments into a tool's parameter values
 
-It does not import `internal/server`, which holds Toolbox's own MCP server. The MCP side comes from the official Go SDK, `github.com/modelcontextprotocol/go-sdk`, at a release pinned in the sidecar's `go.mod`. Everything the query tools need from the source is public: `PostgresPool()` returns pgx's pool, from which the sidecar holds one connection, reads typed field descriptions with each column's table and attribute number, and cancels a statement with pgx's `CancelRequest`.
+It does not import `internal/server`, which holds Toolbox's own MCP server. The MCP side comes from the official Go SDK, `github.com/modelcontextprotocol/go-sdk`, at a release pinned in the sidecar's `go.mod`. Everything the query tools need from the source is public: `PostgresPool()` returns pgx's pool, from which the sidecar takes a connection per statement, reads typed field descriptions with each column's table and attribute number, and cancels a statement with pgx's `CancelRequest`.
 
 **No change to Toolbox's code is needed.** The first draft needed one patch, for a Toolbox bug in `BuildPostgresURL` that corrupts any `queryParams` value containing a space. That patch was only needed to pass `nf`'s startup options through Toolbox's URL, and in this design `nf` passes none, so the bug is no longer on `nf`'s path. It is still worth reporting upstream as a separate issue.
 
@@ -114,7 +116,7 @@ The submodule is `vendor/mcp-toolbox`, pinned to tag **v1.19.0** (commit `e396fc
 
 ## Tests
 
-- **Existing coverage.** `npm run test:toolbox` runs the in-process files of `test/pg` with a vitest setup file that, for those files only, replaces `connectPostgres` with a connection through a `type: toolbox` source and the real sidecar. Some tests cannot pass on this path by design: the change tests (no writer yet), the effects analysis (a native-adapter feature), and any test that expects the PostgreSQL default guard if you choose the empty one. Test files that start the built `nf` command against `examples/nf.yaml` need a toolbox variant of that configuration. The final report will name every `test/pg` file and say whether it ran, and why not where it did not.
+- **Existing coverage.** `npm run test:toolbox` runs the 18 files of `test/pg` that call `connectPostgres` in the test process, with a vitest setup file that replaces `connectPostgres` with a connection through the real sidecar. The 47 tests that cannot pass on this path by design are skipped by name in `test/toolbox/not-on-toolbox.ts`, grouped by reason: no writer (31), the empty guard (6), effects analysis (7), and native settings or level 3 claims (3). The 7 files that start the built `nf` command against `examples/nf.yaml` (examples, guide, kit, mcp, toolbox, bench, readiness) do not go through the sidecar.
 - **New tests** against `normalform-postgres-1`: the sidecar as an MCP server on its own (`initialize`, `tools/list`, each query tool, cancel), checked with the MCP SDK's client; configuration errors; a `block:` list and a `restricted:` column on a toolbox source; an attached tool called from a script; a tool that needs an `authService` left out with a warning; a deadline that cancels a statement; and a sidecar that exits mid-run, giving a clean error with its log tail.
 - `npm test` and `npm run typecheck` stay free of Go. The toolbox tests run only in `test:toolbox`, as the Mapepire tests run only in `test:mapepire`.
 
@@ -129,6 +131,11 @@ User-facing docs change with the feature: `docs/toolbox.md`, `docs/reference.md`
 - Prebuilt sidecar binaries shipped with `nf`, which would remove the one build step.
 - Toolbox's OpenTelemetry tracing; the sidecar passes Toolbox a no-op tracer.
 - Routing the existing `toolbox:` list and `--tools-file` imports through the sidecar.
+- The effects analysis of `src/adapters/postgres/effects.ts`, which finds functions and views that act outside the transaction.
+- `nf mcp` does not list a source's attached tools as MCP tools of their own; scripts reach them.
+- An attached tool's rows are fetched whole and cut at the call's limit afterwards.
+- A source with `restricted:` columns and attached tools fails every run, even one that calls no tool.
+- Nothing checks that one file is listed both under the `toolbox:` import and as a `type: toolbox` source.
 
 ## For approval
 

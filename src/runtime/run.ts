@@ -1014,6 +1014,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         const adapter = await spec.connect();
         adapters.set(name, adapter);
         cards.set(name, adapter.card);
+        // A toolbox source names the attached tools its sidecar left out.
+        for (const w of (adapter as Partial<ToolboxAdapter>).warnings ?? [])
+          warnings.push(`source ${name}: ${w}`);
         checkContract(name, adapter.card?.contract);
         const id: Identity = adapter.identity;
         if (!id.safe && !spec.allowUnsafeIdentity)

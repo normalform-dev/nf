@@ -1,10 +1,11 @@
 // A type: toolbox source end to end: nf.yaml, the sidecar's start and its failures, the tools a Toolbox file attaches
 // to the source, and the checks nf makes before a call reaches the sidecar. It needs the sidecar built
 // (npm run build:toolbox) and the seeded shop that NF_PGDATABASE names.
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
 import { describe, expect, it } from "vitest";
 import { connectToolbox } from "../../src/adapters/toolbox/index.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
@@ -217,5 +218,84 @@ describe("the checks nf makes before a statement reaches the sidecar", () => {
     });
     expect(envelope.error?.code).toBe("TIME_EXCEEDED");
     expect(performance.now() - t).toBeLessThan(10_000);
+  });
+});
+
+describe("nf run on a type: toolbox source", () => {
+  const validate = new Ajv2020({ strict: false }).compile(
+    JSON.parse(
+      readFileSync(join(root, "spec", "envelope.schema.json"), "utf8"),
+    ),
+  );
+  const AUTH_TOOL = `---
+kind: tool
+name: secret-revenue
+type: postgres-sql
+source: shop-pg
+description: Revenue, for signed-in callers only.
+authRequired: [my-auth]
+statement: SELECT 1 AS one
+`;
+  const nf = (...args: string[]) => {
+    const r = spawnSync(
+      process.execPath,
+      [join(root, "dist", "src", "cli", "main.js"), ...args],
+      {
+        encoding: "utf8",
+      },
+    );
+    return { exit: r.status, envelope: JSON.parse(r.stdout) };
+  };
+
+  it("offers the attached tools, warns about one the sidecar left out, and replays a tool call", () => {
+    const cfg = config(
+      "type: toolbox\nfile: tools.yaml",
+      SOURCE() + TOOL + AUTH_TOOL,
+    );
+    const d = join(cfg.path, "..");
+    writeFileSync(
+      join(d, "nf.yaml"),
+      `${readFileSync(cfg.path, "utf8")}runsDir: runs\n`,
+    );
+    writeFileSync(
+      join(d, "q.ts"),
+      `${META}export default async () => (await tools["region-revenue"]({ region: "Central" }))[0];`,
+    );
+    const first = nf(
+      "run",
+      join(d, "q.ts"),
+      "--config",
+      join(d, "nf.yaml"),
+      "--quiet",
+    );
+    expect(first.exit, JSON.stringify(first.envelope.error)).toBe(EXIT.ok);
+    expect(validate(first.envelope), JSON.stringify(validate.errors)).toBe(
+      true,
+    );
+    expect(first.envelope.result).toEqual({
+      region: "Central",
+      revenue: 2912040.92,
+    });
+    expect(first.envelope.warnings).toContainEqual(
+      expect.stringMatching(/tool secret-revenue is left out/),
+    );
+    const again = nf(
+      "run",
+      join(d, "q.ts"),
+      "--config",
+      join(d, "nf.yaml"),
+      "--quiet",
+      "--replay",
+      first.envelope.run.id,
+    );
+    expect(again.exit, JSON.stringify(again.envelope.error)).toBe(EXIT.ok);
+    expect(validate(again.envelope), JSON.stringify(validate.errors)).toBe(
+      true,
+    );
+    expect(again.envelope.result).toEqual(first.envelope.result);
+    expect(again.envelope.evidence[0]).toMatchObject({
+      kind: "tool",
+      cached: true,
+    });
   });
 });
