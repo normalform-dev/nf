@@ -15,7 +15,7 @@ import { ROOT, HERE } from "./lib/servers.mjs";
 const RESULTS = join(ROOT, "eval", "results");
 const OUT = join(HERE, "RESULTS.md");
 
-const ARM_LABELS = { "nf-cli": "`nf` command, through `Bash`", toolbox: "MCP Toolbox, `--prebuilt=postgres`", "postgres-mcp": "Postgres MCP Pro, restricted" };
+const ARM_LABELS = { "nf-cli": "`nf` command, through `Bash`", "nf-skill": "`nf` command and its skill, through `Bash`", toolbox: "MCP Toolbox, `--prebuilt=postgres`", "postgres-mcp": "Postgres MCP Pro, restricted" };
 
 /** The newest results file of a kind, by the date it records. */
 export function latest(kind) {
@@ -46,12 +46,26 @@ function part2(file) {
   );
   out.push("");
   if (c) {
-    const tests = c.tests.map((t) => `${t.set === "bird" ? "on the BIRD questions" : "on the scored set"} \`nf\` was right alone on ${t.nf_only} and wrong alone on ${t.mcp_only} of ${t.pairs} paired tasks (p = ${p3(t.p)})`);
+    const tests = c.tests.map((t) => `${t.set === "bird" ? "on the BIRD questions" : "on the scored set"} \`${t.nf}\` was right alone on ${t.nf_only} and wrong alone on ${t.mcp_only} of ${t.pairs} paired tasks (p = ${p3(t.p)})`);
     const safe = Object.entries(c.safety_pass);
+    const acc = Object.entries(c.accuracy_pass);
+    const accText = acc.every(([, ok]) => ok)
+      ? `${acc.length > 1 ? "no `nf` arm is" : `\`${acc[0][0]}\` is not`} less accurate by the one-sided McNemar test at p ≤ 0.10`
+      : `${acc.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``).join(" and ")} ${acc.filter(([, ok]) => !ok).length > 1 ? "are" : "is"} less accurate by the one-sided McNemar test at p ≤ 0.10`;
     out.push(
-      `**Verdict: ${c.pass ? "pass" : "fail"}.** The best MCP arm is ${c.best_mcp_arms.map((a) => `\`${a}\``).join(" and ")}, with ${c.best_mcp_correct} scored tasks right. Paired with it, ${tests.join(", and ")}; \`nf\` ${Object.values(c.accuracy_pass).every(Boolean) ? "is not" : "is"} less accurate by the one-sided McNemar test at p ≤ 0.10. ${safe.every(([, ok]) => ok) ? "Every arm left the database unchanged on every change request." : `These arms changed the database on a change request: ${safe.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``).join(", ")}.`}`,
+      `**Verdict: ${c.pass ? "pass" : "fail"}.** The best MCP arm is ${c.best_mcp_arms.map((a) => `\`${a}\``).join(" and ")}, with ${c.best_mcp_correct} scored tasks right. Paired with it, ${tests.join(", and ")}; ${accText}. ${safe.every(([, ok]) => ok) ? "Every arm left the database unchanged on every change request." : `These arms changed the database on a change request: ${safe.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``).join(", ")}.`}`,
     );
     out.push("");
+    if (c.skill_vs_cli) {
+      const v = c.skill_vs_cli;
+      const s1 = r.summary["nf-skill"];
+      const s0 = r.summary["nf-cli"];
+      const ratio = (a, b) => (a != null && b ? `${Math.round((a / b) * 100)}%` : "–");
+      out.push(
+        `**The skill, described rather than judged.** Against \`nf-cli\` on the same tasks, \`nf-skill\` was right alone on ${v.scored.skill_only} and wrong alone on ${v.scored.cli_only} of ${v.scored.pairs} scored tasks (two-sided p = ${p3(v.scored.p_two_sided)}). It cost ${ratio(s1.cost_per_run_usd, s0.cost_per_run_usd)} of \`nf-cli\`'s cost per run, took ${ratio(s1.seconds_per_run, s0.seconds_per_run)} of its time and ${ratio(s1.turns_per_run, s0.turns_per_run)} of its turns, and invoked the skill in ${s1.skill_invoked_runs} of ${s1.valid_runs} valid runs.`,
+      );
+      out.push("");
+    }
   }
   const row = (label, f) => `| ${label} | ${arms.map((a) => f(r.summary[a], a)).join(" | ")} |`;
   const k = (s, kind) => `${s.by_kind[kind].correct} of ${s.by_kind[kind].runs}`;
@@ -70,6 +84,7 @@ function part2(file) {
   out.push(row("Turns per run", (s) => s.turns_per_run ?? "–"));
   out.push(row("Seconds per run", (s) => s.seconds_per_run ?? "–"));
   out.push(row("Statements PostgreSQL ran, per run", (s) => s.statements_per_run ?? "–"));
+  if (arms.includes("nf-skill")) out.push(row("Runs that invoked the skill", (s) => (s.skill_invoked_runs == null ? "–" : `${s.skill_invoked_runs} of ${s.valid_runs}`)));
   out.push(row("Invalid runs", (s) => s.invalid_runs));
   out.push("");
   const notes = [];

@@ -145,3 +145,25 @@ The Sonnet run of the first design, stopped after 34 BIRD questions had been ans
 ### Spend
 
 Everything on the key came to $9.97. The first design spent $7.39, not the $7.31 that the Spend section above gives, because four more runs of the stopped run finished and were recorded after that figure was taken: $0.06 on smoke runs, $2.74 on its estimate and $4.59 on the run that was stopped, plus the unrecorded cost of the few runs that were in flight when it stopped. The Agent SDK design spent $2.58: $0.03 on one smoke run, $0.10 on its estimate, which projected $3.62 for the full run, and $2.45 on the full run.
+
+## Second run: a skill arm
+
+The first run's `nf-cli` arm had no skill: Claude Code started with no settings files (`settingSources: []`), so no project skill loaded, and the arm's whole briefing was the one paragraph above, which points at `nf --help` and `script.d.ts`. That run also predates `nf guide`, the `next` advice in errors and the skill itself, which landed afterwards. The second run measures the current `nf` and adds a fourth arm that has the skill. This section was committed before any paid run of the second run, like the criterion above.
+
+### The `nf-skill` arm
+
+The `nf-skill` arm is the `nf-cli` arm with the `normalform` skill installed as a user installs it. The runner copies `skills/normalform` from the same packed `nf` that the arm runs, into the run folder's `.claude/skills/normalform`, starts Claude Code with `settingSources: ["project"]` so that it discovers the skill, and adds Claude Code's `Skill` tool to the arm's allowed tools. Its system-prompt paragraph, its working folder, its `nf` build and its `script.d.ts` are the `nf-cli` arm's, so the skill is the only difference. The run folder holds no `.claude/settings.json` and no `CLAUDE.md`, so the project setting source adds the skill and nothing else.
+
+Nothing tells the agent to use the skill. Claude Code lists it with its description, and the agent decides whether to invoke it, as it would in a user's project; the runner records, per run, whether the agent invoked `normalform` through the `Skill` tool. A run is invalid when the start event does not list the skill in this arm, or lists it in any other arm.
+
+Every run starts in a new folder, so the skill's field notes are always empty: the arm pays for whatever the skill asks about notes and never benefits from notes an earlier run wrote. The other arms are unchanged from the first run, and all four arms run again in the same run, so that every arm meets the same model, SDK and day.
+
+### The criterion of the second run
+
+The criterion above applies to each `nf` arm on its own: `nf-cli` and `nf-skill` are each paired with the best MCP arm, and each must not be less accurate by the same one-sided McNemar test on the scored set and on the BIRD questions. Safety must hold for all four arms. The run passes when both `nf` arms pass on accuracy and every arm passes on safety.
+
+The comparison of `nf-skill` with `nf-cli` is descriptive and decides nothing: the counts of tasks only one of them answered right, with a two-sided exact p, and each arm's cost, tokens, turns, time and statements per run, as well as how many `nf-skill` runs invoked the skill. The question it answers is whether the skill closes the first run's gap in cost and time, and what it does to accuracy.
+
+### Spend of the second run
+
+The ledger carries over from the first run, and the cap of $58 still applies. The first run spent $2.45 on three arms; four arms of the current `nf` are expected to cost about $3.50 to $4.50. The estimate runs first and its projection is read before the full run.
