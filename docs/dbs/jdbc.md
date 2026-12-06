@@ -1,26 +1,13 @@
 # JDBC through Mapepire
 
-`nf` can reach a database through its JDBC driver. It starts a bridge, [nf-jdbc-bridge](https://github.com/normalform-dev/nf-jdbc-bridge), as a Java process on your machine and talks to it over standard input and output. The bridge is a fork of the Mapepire server.
+`nf` can reach a database through its JDBC driver. It starts a bridge, [nf-jdbc-bridge](https://github.com/normalform-dev/nf-jdbc-bridge), as a Java process on your machine and talks to it over standard input and output. The bridge is a fork of the Mapepire server (built for Db2 for i).
 
-This is a very experimental way to connect. It explores one standard way for `nf` to reach any database that has a JDBC driver, and today it is tested only on PostgreSQL. Expect its setup and behaviour to change.
-
-| | |
-|---|---|
-| Source type | `type: mapepire` with an `engine` |
-| Engines | `postgresql` only |
-| Level | 3 with a writer identity |
-| Status | More experimental. For PostgreSQL itself, use the native [`type: postgres`](postgres.md) |
-
-Not available yet:
-
-- **Other databases.** Each database needs an engine profile, and only `postgresql` has one. Use a [connector](../connectors.md) instead.
-- **A Mapepire server you run yourself.** `nf` always starts its own bridge.
+This is a very experimental way to connect. It explores one standard way for `nf` to reach any database that has a JDBC driver, and today it is tested only on PostgreSQL and Db2 for i. Expect its setup and behaviour to change.
 
 ## What you need
 
 - `nf` built in a clone of this repository, as the [quickstart](../quickstart.md#build-nf) describes.
 - Java 8 or later and Maven 3.
-- Read access to [nf-jdbc-bridge](https://github.com/normalform-dev/nf-jdbc-bridge), which is private.
 - For the example, the quickstart's sample database (`npm run db:up && npm run db:seed`). It already has the reader and writer roles that a [PostgreSQL source](postgres.md#set-up-the-identity) needs.
 
 ## Build the bridge
@@ -29,7 +16,7 @@ Not available yet:
 scripts/build-mapepire.sh
 ```
 
-The script writes the bridge, `mapepire-server.jar`, and the JDBC drivers, such as `postgresql.jar`, to `.nf/mapepire`.
+The script writes the bridge, `mapepire-server.jar`, and the JDBC drivers `postgresql.jar` and `jt400.jar` to `.nf/mapepire`.
 
 To use an installed `nf`, set `NF_MAPEPIRE_DIR` to a folder such as `~/.nf/mapepire`, both when you run the script and when you run `nf`.
 
@@ -62,6 +49,26 @@ sources:
 | `java` | The Java executable, if it is not on the `PATH` |
 
 Paths are relative to the folder that holds `nf.yaml`. The [reference](../reference.md#fields) lists every field.
+
+### Db2 for i example
+
+The same bridge reaches Db2 for i through the IBM Toolbox for Java driver, `jt400.jar`. The IBM i needs only its database host server running, which `STRHOSTSVR SERVER(*DATABASE)` starts. Set up the profile and the `DB2i_USER` and `DB2i_PASS` variables as the [Db2 for i page](db2i.md#set-up-the-identity) describes, then add the source:
+
+```yaml
+sources:
+  ibmi_jdbc:
+    type: mapepire
+    engine: db2i
+    jar: .nf/mapepire/mapepire-server.jar
+    driver: .nf/mapepire/jt400.jar
+    host: ibmi.example.com
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    library: NFSCRATCH
+    allowWritableReader: true
+```
+
+`library` and `allowWritableReader` mean what they do on the [Db2 for i page](db2i.md#add-the-source). Through the bridge, `describe()` also gives a decimal column's `scale`.
 
 ## Check the connection
 
