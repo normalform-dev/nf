@@ -12,6 +12,8 @@ const about = await catalog.notes("orders");
 
 Each row has the note's `id`, `table`, `column` (`null` for a note about the whole table), `text`, `accepted_by` and `accepted_at`. A note whose `accepted_by` starts with `auto:` was written by a run; any other value names a person who accepted it. `catalog.notes` never returns a note that is proposed, rejected or stale.
 
+When you repair a script that failed, there is no exploration to start, so read the notes with `nf notes list` on the command line, or with the `search` or `describe` tool through MCP, rather than in a script of their own, because that script would be a run before the fix.
+
 ## Write a note
 
 Write a note when a run learned something that the next run would otherwise have to find again. Cite the refs of this run's calls that showed it, on the same source:
