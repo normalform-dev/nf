@@ -24,173 +24,6 @@ const LIBRARY = /^[A-Za-z$#@][A-Za-z0-9_$#@]{0,9}$/;
 const UNSAFE = ["*ALLOBJ", "*SECADM", "*SERVICE"];
 
 /**
- * The routines the bridge refuses in observe mode, because their effect outlives the statement: they run CL
- * commands, send messages, write the IFS, change data queues, user indexes or user spaces, reach another server,
- * end jobs or statements, change profiles, the plan cache, query options or the system's configuration. Each name
- * was checked against QSYS2.SYSROUTINES on IBM i 7.4, in the schemas QSYS2, SYSTOOLS, SYSPROC and QSYS, and the
- * list was chosen by effect, not by SQL_DATA_ACCESS, which says NO SQL for IFS_WRITE and HTTP_POST and READS for
- * SEND_MESSAGE and RECEIVE_DATA_QUEUE. The names are unqualified, so a call matches in any schema. Db2 Mirror,
- * migration and replication administration procedures are left out; CALL is refused as a whole (see below).
- */
-const SIDE_EFFECT_ROUTINES = [
-  // Run a CL command.
-  "qcmdexc",
-  // Messages, data queues, user indexes, user spaces and MQ.
-  "send_message",
-  "send_data_queue",
-  "send_data_queue_binary",
-  "send_data_queue_utf8",
-  "receive_data_queue",
-  "clear_data_queue",
-  "add_user_index_entry",
-  "add_user_index_entry_binary",
-  "remove_user_index_entry",
-  "remove_user_index_entry_binary",
-  "create_user_index",
-  "create_user_space",
-  "change_user_space",
-  "change_user_space_binary",
-  "change_user_space_attributes",
-  "mqsend",
-  "mqreceive",
-  "mqreceiveclob",
-  "mqreceiveall",
-  "mqreceiveallclob",
-  // Write, rename or remove files in the IFS.
-  "ifs_write",
-  "ifs_write_binary",
-  "ifs_write_utf8",
-  "ifs_rename",
-  "ifs_unlink",
-  "qtemp_to_ifs",
-  "generate_pdf",
-  "generate_spreadsheet",
-  // Reach another server.
-  "http_get",
-  "http_get_blob",
-  "http_get_verbose",
-  "http_get_blob_verbose",
-  "http_post",
-  "http_post_blob",
-  "http_post_verbose",
-  "http_post_blob_verbose",
-  "http_put",
-  "http_put_blob",
-  "http_put_verbose",
-  "http_put_blob_verbose",
-  "http_patch",
-  "http_patch_blob",
-  "http_patch_verbose",
-  "http_patch_blob_verbose",
-  "http_delete",
-  "http_delete_blob",
-  "http_delete_verbose",
-  "http_delete_blob_verbose",
-  "httpgetclob",
-  "httpgetblob",
-  "httpgetclobverbose",
-  "httpgetblobverbose",
-  "httppostclob",
-  "httppostblob",
-  "httppostclobverbose",
-  "httppostblobverbose",
-  "httpputclob",
-  "httpputblob",
-  "httpputclobverbose",
-  "httpputblobverbose",
-  "httpdeleteclob",
-  "httpdeleteblob",
-  "httpdeleteclobverbose",
-  "httpdeleteblobverbose",
-  "httpclob",
-  "httpblob",
-  "httpclobverbose",
-  "httpblobverbose",
-  "httphead",
-  "send_email",
-  // End jobs, threads or statements.
-  "cancel_sql",
-  "find_and_cancel_qsqsrvr_sql",
-  "end_idle_sqe_threads",
-  "end_jobs",
-  // Change profiles, validation lists, environment variables or reply to messages.
-  "change_user_profile",
-  "change_usrprf",
-  "add_validation_list_entry",
-  "change_validation_list_entry",
-  "remove_validation_list_entry",
-  "putenv",
-  "reply_inquiry_messages",
-  "inquiry_responder",
-  "swap_dynusrprf",
-  "wlm_set_client_info",
-  // The plan cache, database monitors and query options.
-  "change_plan_cache_size",
-  "clear_plan_cache",
-  "dump_plan_cache",
-  "dump_plan_cache_properties",
-  "dump_plan_cache_topn",
-  "dump_snap_shot_properties",
-  "dump_sql_cursors",
-  "start_plan_cache_event_monitor",
-  "end_plan_cache_event_monitor",
-  "end_all_plan_cache_event_monitors",
-  "modify_plan_cache",
-  "modify_plan_cache_properties",
-  "import_pc_event_monitor",
-  "import_pc_snapshot",
-  "remove_pc_event_monitor",
-  "remove_pc_snapshot",
-  "remove_performance_monitor",
-  "override_qaqqini",
-  "override_table",
-  "add_query_threshold",
-  "remove_query_threshold",
-  // Create, change or remove database objects, statistics, journal receivers or spooled files.
-  "generate_sql",
-  "generate_sql_objects",
-  "extract_statements",
-  "create_sql_sample",
-  "create_xml_sample",
-  "create_sample_db",
-  "harvest_index_advice",
-  "act_on_index_advice",
-  "remove_indexes",
-  "reset_table_index_statistics",
-  "restart_identity",
-  "reset_environmental_limits",
-  "set_column_attribute",
-  "delete_old_journal_receivers",
-  "delete_old_spooled_files",
-  "cleanup_receivers",
-  "add_tracked_job_queue",
-  "remove_tracked_job_queue",
-  "clear_tracked_job_info",
-  // The system's configuration, devices and auditing.
-  "set_server_sbs_routing",
-  "set_pase_shell_info",
-  "set_jvm",
-  "change_service_tools_server",
-  "add_time_server",
-  "remove_time_server",
-  "unlock_device",
-  "factory_reset_device",
-  "change_iop",
-  "change_disk_paths",
-  "add_iscsi_target",
-  "change_iscsi_target",
-  "remove_iscsi_target",
-  "create_locking_policy",
-  "delete_locking_policy",
-  "add_device_locking_policy",
-  "change_device_locking_policy",
-  "remove_device_locking_policy",
-  "sysaudit_start",
-  "sysaudit_start_batch",
-  "sysaudit_end",
-];
-
-/**
  * The words a Db2 for i SQL statement can start with. On the read path jt400 refuses, with SQLSTATE 42505, every
  * statement that does not start as a query or a CALL, before Db2 parses it; a statement that starts with none of
  * these words is a syntax error, such as SELEC, and not a write.
@@ -277,8 +110,8 @@ export const db2i: EngineProfile = {
   readerProps(cfg) {
     return {
       ...this.writerProps(cfg),
-      // jt400 refuses INSERT, UPDATE, DELETE, DDL and SET on this connection, and still allows a CALL; refuse()
-      // refuses CALL in every mode. "read only" would make the Mapepire server allow only basic queries, which
+      // jt400 refuses INSERT, UPDATE, DELETE, DDL and SET on this connection, and still allows a CALL, which runs
+      // with the profile's authority. "read only" would make the Mapepire server allow only basic queries, which
       // refuses QSYS2 functions such as the identity check's.
       access: "read call",
       // Commitment control on the read path, at the level that takes no row locks for reads (*CHG). A change to
@@ -360,11 +193,13 @@ export const db2i: EngineProfile = {
         readOnly: "transaction",
         concurrentStatements: false,
       },
-      // SET changes a special register, such as CURRENT SCHEMA or CURRENT PATH, for the rest of the job. CALL can
-      // run any program object on the system, registered as a procedure or not, so no list of routines covers it.
+      // The user profile is the command surface: a CALL, QSYS2.QCMDEXC and every other system routine run when the
+      // profile's authority allows them, and a source's block list in nf.yaml refuses those its operator names.
+      // SET stays refused, because it changes a special register, such as CURRENT SCHEMA or CURRENT PATH, for the
+      // rest of the job, which the rollback after each statement does not undo.
       guard: {
-        sideEffectRoutines: SIDE_EFFECT_ROUTINES,
-        sessionStatements: ["SET", "CALL"],
+        sideEffectRoutines: [],
+        sessionStatements: ["SET"],
       },
       notes: [
         "Unquoted names fold to upper case. A result column whose name has no lower-case letter, which is what an unquoted alias folds to, arrives in lower case: SELECT name AS region gives the key region. A quoted alias with a lower-case letter keeps its case.",
@@ -374,7 +209,7 @@ export const db2i: EngineProfile = {
         "DATE arrives as YYYY-MM-DD and TIMESTAMP as ISO 8601 with no zone; TIME arrives as text.",
         "There is no INSERT, UPDATE or DELETE ... RETURNING (FINAL TABLE takes only INSERT), so propose and apply are not available: the level is 2.",
         "explain gives no row estimate.",
-        "SET, CALL, a call of a routine on guard.sideEffectRoutines, such as QSYS2.QCMDEXC or QSYS2.IFS_WRITE, and a JDBC escape clause such as {call ...} are refused in every mode. A routine called inside a view, a trigger or a user function is not checked; the profile's authority guards those.",
+        "The user profile's authority decides what a statement may do. The connection refuses INSERT, UPDATE, DELETE and DDL; CALL and system routines such as QSYS2.QCMDEXC run when the profile may run them. SET and a JDBC escape clause such as {call ...} are refused in every mode, and so is whatever the source's block list in nf.yaml names.",
       ],
     };
   },
@@ -401,8 +236,8 @@ export const db2i: EngineProfile = {
           "a Db2 for i statement starts with a keyword such as SELECT, VALUES or WITH; a form such as ? = CALL cannot be used",
       };
     // The bridge applies the card's guard in observe mode only. On PostgreSQL a read in propose or apply mode still
-    // runs in a read-only transaction, but on Db2 for i neither the connection nor commitment control stops a CALL
-    // or a routine that acts outside the database, so the profile applies the same lists to every read.
+    // runs in a read-only transaction, but on Db2 for i commitment control does not undo a SET, so the profile
+    // applies the card's lists to every read.
     const card = db2i.card("", 2);
     const word = first?.kind === "word" ? first.text.toUpperCase() : "";
     const r =
@@ -416,7 +251,7 @@ export const db2i: EngineProfile = {
       message:
         r.kind === "routine"
           ? `${r.entry} acts outside the statement, so a Db2 for i source refuses it in every mode`
-          : `a ${r.entry} statement outlives the statement or runs a program, so a Db2 for i source refuses it in every mode`,
+          : `a ${r.entry} statement outlives the statement, so a Db2 for i source refuses it in every mode`,
     };
   },
   fragments: {

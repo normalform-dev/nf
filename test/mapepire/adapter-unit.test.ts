@@ -24,7 +24,7 @@ import {
 } from "../../src/adapters/mapepire/profiles/profile.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { tablesDts } from "../../src/cli/typesgen.js";
-import { guardRefusal } from "../../src/runtime/guard.js";
+import { blockRefusal, guardRefusal } from "../../src/runtime/guard.js";
 
 const root = new URL("../../", import.meta.url).pathname;
 const validateCard = new Ajv2020({ strict: false }).compile(
@@ -55,21 +55,13 @@ describe("engine profiles", () => {
     });
   });
 
-  it("refuse, on Db2 for i, each listed routine in any schema, SET and CALL, and let a plain query through", () => {
+  it("refuse, on Db2 for i, SET by default and let CALL, QCMDEXC and a plain query through", () => {
     const card = db2i.card("7.4", 2);
-    for (const r of card.guard.sideEffectRoutines) {
-      expect(
-        guardRefusal(
-          card,
-          `SELECT QSYS2.${r.toUpperCase()}('x') FROM SYSIBM.SYSDUMMY1`,
-        ),
-        r,
-      ).toMatchObject({ kind: "routine", entry: r });
-      expect(
-        guardRefusal(card, `SELECT ${r}('x') FROM SYSIBM.SYSDUMMY1`),
-        r,
-      ).toMatchObject({ kind: "routine", entry: r });
-    }
+    // The user profile is the command surface: the card lists no routine, and only SET as a session statement.
+    expect(card.guard).toEqual({
+      sideEffectRoutines: [],
+      sessionStatements: ["SET"],
+    });
     expect(guardRefusal(card, "SET SCHEMA QGPL")).toMatchObject({
       kind: "statement",
       entry: "SET",
@@ -78,20 +70,49 @@ describe("engine profiles", () => {
       kind: "statement",
       entry: "SET",
     });
-    expect(guardRefusal(card, "CALL MYLIB.MYPGM('x')")).toMatchObject({
-      kind: "statement",
-      entry: "CALL",
-    });
-    expect(guardRefusal(card, "call qsys.qcmdexc('DLTLIB X')")).not.toBeNull();
-    expect(
-      guardRefusal(card, "SELECT name FROM regions WHERE name <> 'QCMDEXC(x)'"),
-    ).toBeNull();
+    expect(guardRefusal(card, "CALL MYLIB.MYPGM('x')")).toBeNull();
+    expect(guardRefusal(card, "call qsys2.qcmdexc('DSPLIB X')")).toBeNull();
     expect(
       guardRefusal(
         card,
         `SELECT r.name, VARCHAR_FORMAT("O"."ORDER_DATE", 'YYYY-MM') FROM orders o JOIN regions r ON 1 = 1`,
       ),
     ).toBeNull();
+  });
+
+  it("match a block list on Db2 for i by the routine's own name, in any schema, and a CALL's target without parentheses", () => {
+    const card = db2i.card("7.4", 2);
+    const routines = {
+      statements: [],
+      routines: ["qsys2.qcmdexc", "mylib.cleanup"],
+    };
+    for (const t of [
+      "CALL QSYS2.QCMDEXC('DLTLIB X')",
+      "CALL QCMDEXC('DLTLIB X')",
+      "call qsys.qcmdexc('x')",
+      "SELECT QSYS2.QCMDEXC('x') FROM SYSIBM.SYSDUMMY1",
+      "CALL \"QCMDEXC\"('x')",
+      "CALL MYLIB.CLEANUP",
+      "CALL CLEANUP",
+      "/* c */ call cleanup",
+    ])
+      expect(blockRefusal(card, routines, t), t).toMatchObject({
+        kind: "routine",
+      });
+    for (const t of [
+      "SELECT name FROM regions WHERE name <> 'QCMDEXC(x)'",
+      "CALL MYLIB.OTHER",
+      "CALL \"qcmdexc\"('x')",
+      "SELECT cleanup_date FROM t",
+    ])
+      expect(blockRefusal(card, routines, t), t).toBeNull();
+    expect(
+      blockRefusal(
+        card,
+        { statements: ["CALL"], routines: [] },
+        "CALL MYLIB.ANY",
+      ),
+    ).toMatchObject({ kind: "statement", entry: "CALL" });
   });
 
   it("map java.sql.Types codes and driver type names to the portable types", () => {
@@ -288,29 +309,22 @@ describe("engine profiles", () => {
     ).toBeNull();
   });
 
-  it("refuse, on Db2 for i, SET, CALL and the listed routines in every mode, not only where the bridge's guard applies", () => {
-    expect(db2i.refuse?.("CALL MYLIB.ANYPGM('x')")).toMatchObject({
-      code: "READ_ONLY",
-      message: expect.stringMatching(/CALL statement/),
-    });
+  it("refuse, on Db2 for i, SET in every mode, and let CALL and system routines through to the profile's authority", () => {
     expect(db2i.refuse?.("SET SCHEMA QGPL")).toMatchObject({
       code: "READ_ONLY",
+      message: expect.stringMatching(/SET statement/),
     });
-    expect(
-      db2i.refuse?.("SELECT QSYS2.QCMDEXC('DLTLIB X') FROM SYSIBM.SYSDUMMY1"),
-    ).toMatchObject({
-      code: "READ_ONLY",
-      message: expect.stringMatching(/^qcmdexc /),
-    });
+    expect(db2i.refuse?.("CALL MYLIB.ANYPGM('x')")).toBeNull();
+    expect(db2i.refuse?.("CALL QSYS2.QCMDEXC('DSPLIB QGPL')")).toBeNull();
     expect(
       db2i.refuse?.("VALUES SYSTOOLS.HTTP_POST('http://x', 'y', '')"),
-    ).toMatchObject({ code: "READ_ONLY" });
+    ).toBeNull();
     // The guard's leading keywords stop at a ? or a parenthesis; the profile reads the first word itself.
     expect(db2i.refuse?.("? = CALL QGPL.F1()")).toMatchObject({
       code: "SYNTAX",
     });
     expect(db2i.refuse?.("?=call QGPL.P1")).toMatchObject({ code: "SYNTAX" });
-    expect(db2i.refuse?.("/* c */ ((CALL QGPL.P1))")).toMatchObject({
+    expect(db2i.refuse?.("/* c */ ((SET SCHEMA QGPL))")).toMatchObject({
       code: "READ_ONLY",
     });
     expect(db2i.refuse?.(`"SELECT" 1`)).toMatchObject({ code: "SYNTAX" });
@@ -536,7 +550,7 @@ describe("deadline, restart and cancel, against a stand-in server", () => {
     });
   });
 
-  it("refuses, on Db2 for i, an escaped or plain CALL before it reaches the server, in execute, describe and explain", async () => {
+  it("refuses, on Db2 for i, an escaped CALL and SET before they reach the server, in execute, describe and explain, and sends a plain CALL", async () => {
     const profile: EngineProfile = { ...db2i, signOn: fakeProfile.signOn };
     const a = await openMapepire(
       {
@@ -553,17 +567,16 @@ describe("deadline, restart and cancel, against a stand-in server", () => {
     expect(
       await failure(a.execute("{call QGPL.P1}", [], opts(2000))),
     ).toMatchObject({ code: "SYNTAX" });
-    expect(
-      await failure(a.execute("CALL QGPL.P1", [], opts(2000))),
-    ).toMatchObject({ code: "READ_ONLY" });
+    // A plain CALL reaches the stand-in, which answers with the statement's text.
+    expect((await a.execute("CALL QGPL.P1", [], opts(2000))).rows).toEqual([
+      { v: "CALL QGPL.P1" },
+    ]);
     expect(await failure(a.describe("{? = call QGPL.F1()}"))).toMatchObject({
       code: "SYNTAX",
     });
-    expect(
-      await failure(
-        a.explain("SELECT QSYS2.QCMDEXC('x') FROM SYSIBM.SYSDUMMY1", []),
-      ),
-    ).toMatchObject({ code: "READ_ONLY" });
+    expect(await failure(a.explain("SET SCHEMA QGPL", []))).toMatchObject({
+      code: "READ_ONLY",
+    });
     // A plain query reaches the stand-in, which answers with the statement's text.
     expect(
       (await a.execute("SELECT 1 AS n FROM SYSIBM.SYSDUMMY1", [], opts(2000)))

@@ -245,3 +245,102 @@ describe("cancel by call", () => {
     expect(a.cancelledCalls).toEqual([]);
   });
 });
+
+describe("a source's block list", () => {
+  const BLOCK = {
+    statements: ["CALL", "UPDATE"],
+    routines: ["qcmdexc", "dblink"],
+  };
+  const blocked = (
+    script: string,
+    extra: Parameters<typeof opts>[2] = {},
+    a = fakeAdapter("db", [ORDERS, { match: /./, rows: [{ x: 1 }] }], {
+      writer: true,
+    }),
+  ) => {
+    const o = opts(script, a, extra);
+    o.sources.db = { ...o.sources.db!, block: BLOCK };
+    return { a, out: run(o) };
+  };
+
+  it("refuses a listed statement in observe mode with READ_ONLY, names the source, and sends nothing", async () => {
+    const { a, out } = blocked(
+      "export default async () => sql`CALL mylib.mypgm(${1})`",
+    );
+    const { exit, envelope } = await out;
+    expect(exit).toBe(EXIT.refused);
+    expect(envelope.error).toMatchObject({
+      code: "READ_ONLY",
+      ref: "q1",
+      message:
+        "the statement CALL is on the block list of source db, which refuses it in every mode",
+    });
+    expect(envelope.error?.next).toMatch(/^Stop and tell the person/);
+    expect(a.sent).toEqual([]);
+  });
+
+  it("refuses a listed routine in any schema and in any case", async () => {
+    const { a, out } = blocked(
+      "export default async () => sql`SELECT QSYS2.QCMDEXC('DLTLIB X')`",
+    );
+    const { envelope } = await out;
+    expect(envelope.error?.message).toBe(
+      "the routine qcmdexc is on the block list of source db, which refuses it in every mode",
+    );
+    expect(a.sent).toEqual([]);
+  });
+
+  it("refuses in propose mode too, both a read and a proposed write", async () => {
+    const read = blocked(
+      "export default async () => sql`SELECT dblink('x', 'y')`",
+      {
+        mode: "propose",
+      },
+    );
+    expect((await read.out).envelope.error?.code).toBe("READ_ONLY");
+    expect(read.a.sent).toEqual([]);
+    const write = blocked(
+      "export default async () => propose(sql`UPDATE orders SET status = 'x' WHERE id = ${1}`)",
+      { mode: "propose" },
+    );
+    const { envelope } = await write.out;
+    expect(envelope.error).toMatchObject({
+      code: "READ_ONLY",
+      message: expect.stringMatching(
+        /^the statement UPDATE is on the block list/,
+      ),
+    });
+    expect(write.a.sent).toEqual([]);
+  });
+
+  it("refuses in describe() and explain() too, and a qualified entry matches an unqualified call", async () => {
+    for (const call of ["describe", "explain"]) {
+      const { a, out } = blocked(
+        `export default async () => sql\`CALL mylib.p(1)\`.${call}()`,
+      );
+      expect((await out).envelope.error?.code, call).toBe("READ_ONLY");
+      expect(a.sent, call).toEqual([]);
+    }
+    const o = opts(
+      "export default async () => sql`SELECT dblink_exec('x')`",
+      fakeAdapter("db", [{ match: /./, rows: [{ x: 1 }] }]),
+    );
+    o.sources.db = {
+      ...o.sources.db!,
+      block: { statements: [], routines: ["public.dblink_exec"] },
+    };
+    const { envelope } = await run(o);
+    expect(envelope.error?.message).toBe(
+      "the routine public.dblink_exec is on the block list of source db, which refuses it in every mode",
+    );
+  });
+
+  it("lets a statement that is not listed through, and a listed name inside a string", async () => {
+    const { a, out } = blocked(
+      "export default async () => sql`SELECT id FROM orders WHERE note <> 'qcmdexc(1)'`",
+    );
+    const { exit } = await out;
+    expect(exit).toBe(EXIT.ok);
+    expect(a.sent).toHaveLength(1);
+  });
+});

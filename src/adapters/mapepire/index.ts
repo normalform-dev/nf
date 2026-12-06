@@ -11,7 +11,7 @@
 // The adapter keeps its own deadline for each call. When a call passes it, the adapter cancels the request on the
 // server; if no reply comes within two seconds after that, it stops the server and starts a new one before the
 // next call, because under memory pressure the server can stop answering without an error.
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -34,12 +34,13 @@ import { lex } from "../../runtime/lexer.js";
 import {
   type MapepireCatalogKind,
   type MapepireCatalogOptions,
-  type MapepireClient,
   type MapepireColumn,
   type MapepireConnectOptions,
   MapepireError,
+  type MapepireSession,
   startMapepire,
 } from "./client.js";
+import { openDaemon, startDaemon } from "./daemon.js";
 import { db2i } from "./profiles/db2i.js";
 import { postgresql } from "./profiles/postgresql.js";
 import {
@@ -64,6 +65,11 @@ export interface MapepireConfig extends ProfileConfig {
   driver?: string;
   /** The java executable. Default: java from the PATH. */
   java?: string;
+  /**
+   * A Mapepire server already running on IBM i, at host and this port, which nf reaches over a WebSocket with
+   * mapepire-js instead of starting its own server. `ca` is the path of a PEM certificate to trust. Db2 for i only.
+   */
+  server?: { port?: number; ca?: string };
   /** The longest any one statement may run. Default 30 s. The run's own time budget can shorten it. */
   statementTimeoutMs?: number;
 }
@@ -81,7 +87,7 @@ export type MapepireAdapter = Adapter & {
 export type StartClient = (
   role: "reader" | "writer",
   connect: MapepireConnectOptions,
-) => Promise<MapepireClient>;
+) => Promise<MapepireSession>;
 
 const GRACE_MS = 2000;
 const BLOCK = 10_000;
@@ -107,6 +113,7 @@ export async function connectMapepire(
       `sources.${cfg.name}.engine ${JSON.stringify(cfg.engine)}: use db2i or postgresql`,
       "BAD_CONFIG",
     );
+  if (cfg.server) return connectDaemon(cfg, profile);
   const dir = mapepireDir();
   const jar = cfg.jar || join(dir, "mapepire-server.jar");
   const driver = cfg.driver || join(dir, profile.driverJar);
@@ -132,6 +139,44 @@ export async function connectMapepire(
       connect,
     );
   return openMapepire(cfg, profile, start);
+}
+
+/** The adapter over a Mapepire server already running on IBM i. */
+async function connectDaemon(
+  cfg: MapepireConfig,
+  profile: EngineProfile,
+): Promise<MapepireAdapter> {
+  const bad = (why: string) =>
+    new UsageError(`sources.${cfg.name}.server: ${why}`, "BAD_CONFIG");
+  const server = cfg.server!;
+  if (cfg.engine !== "db2i")
+    throw bad("only a source with engine db2i reaches a Mapepire server");
+  for (const k of ["jar", "driver", "java", "url", "port"] as const)
+    if (cfg[k] !== undefined)
+      throw bad(
+        `remove ${k}: nf starts no server of its own, and the Mapepire server connects to the database on IBM i`,
+      );
+  if (!cfg.host)
+    throw bad("give host, the IBM i that runs the Mapepire server");
+  const port = server.port ?? 8076;
+  if (!Number.isInteger(port) || port < 1 || port > 65535)
+    throw bad(`port ${JSON.stringify(server.port)} is not a port number`);
+  let ca: string | undefined;
+  if (server.ca) {
+    try {
+      ca = readFileSync(server.ca, "utf8");
+    } catch (e) {
+      throw bad(`ca: ${server.ca} cannot be read: ${reasonOf(e)}`);
+    }
+  }
+  const open = openDaemon({
+    host: cfg.host,
+    port,
+    ...(ca ? { ca } : {}),
+  });
+  return openMapepire(cfg, profile, (_role, connect) =>
+    startDaemon(open, connect),
+  );
 }
 
 /** The adapter over a profile and a way to start clients. connectMapepire is the usual way in. */
@@ -608,17 +653,17 @@ interface Call {
  * is made; a call still waiting at its deadline fails without reaching the server.
  */
 class Lane {
-  private client: MapepireClient | undefined;
+  private client: MapepireSession | undefined;
   private tail: Promise<unknown> = Promise.resolve();
   private readonly calls = new Set<Call>();
   private closed = false;
-  private readonly start: () => Promise<MapepireClient>;
+  private readonly start: () => Promise<MapepireSession>;
   /** Runs after every call that reached the server, such as the read path's rollback. */
-  private readonly after: ((c: MapepireClient) => Promise<void>) | undefined;
+  private readonly after: ((c: MapepireSession) => Promise<void>) | undefined;
 
   constructor(
-    start: () => Promise<MapepireClient>,
-    after?: (c: MapepireClient) => Promise<void>,
+    start: () => Promise<MapepireSession>,
+    after?: (c: MapepireSession) => Promise<void>,
   ) {
     this.start = start;
     this.after = after;
@@ -629,7 +674,7 @@ class Lane {
     return this.client?.job ?? null;
   }
 
-  private async ensure(): Promise<MapepireClient> {
+  private async ensure(): Promise<MapepireSession> {
     if (this.closed)
       throw new MapepireError("the source is closed", { reason: "closed" });
     if (this.client) return this.client;
@@ -642,7 +687,7 @@ class Lane {
   }
 
   /** Stop a client's server; the next call starts a new one. */
-  discard(c: MapepireClient | undefined) {
+  discard(c: MapepireSession | undefined) {
     if (!c) return;
     if (this.client === c) this.client = undefined;
     void c.close();
@@ -663,12 +708,15 @@ class Lane {
   run<T>(
     callId: string | undefined,
     timeoutMs: number,
-    fn: (c: MapepireClient, track: (requestId: string) => string) => Promise<T>,
+    fn: (
+      c: MapepireSession,
+      track: (requestId: string) => string,
+    ) => Promise<T>,
   ): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       let state: "waiting" | "running" | "done" = "waiting";
       let stopped: DbError | undefined;
-      let client: MapepireClient | undefined;
+      let client: MapepireSession | undefined;
       let requestId: string | undefined;
       let grace: NodeJS.Timeout | undefined;
       const call: Call = {

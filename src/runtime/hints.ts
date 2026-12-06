@@ -77,7 +77,7 @@ export const CODE_DOCS = {
   },
   READ_ONLY: {
     meaning:
-      "The engine refused a write on the read path, the guard of observe mode refused a routine with side effects or a session statement before sending it, the PostgreSQL adapter refused, in every mode, a statement that names a view or calls a function whose effect can outlive the transaction, or the workspace refused a statement that is not a single SELECT.",
+      "The engine refused a write on the read path, the guard of observe mode refused a routine with side effects or a session statement before sending it, a source's block list refused a statement in any mode, the PostgreSQL adapter refused, in every mode, a statement that names a view or calls a function whose effect can outlive the transaction, or the workspace refused a statement that is not a single SELECT.",
     owner: "script",
     next: "A write goes through propose() in a run started with --mode propose, which shows the change and writes nothing. Never rewrite the statement to get it past the guard.",
   },

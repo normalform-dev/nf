@@ -231,12 +231,13 @@ describe.skipIf(!enabled)(
       expect(
         await failure(a.execute("SET SCHEMA QGPL", [], opts())),
       ).toMatchObject({ code: "READ_ONLY" });
-      // A CALL, plain or as a JDBC escape, is refused before it is sent, in every mode. The procedure does not exist.
+      // A plain CALL reaches Db2, which runs it with the profile's authority; this procedure does not exist. A CALL
+      // as a JDBC escape is refused before it is sent, in every mode.
       expect(
         await failure(
           a.execute(`CALL ${library}.NF_NO_SUCH_PROC()`, [], opts()),
         ),
-      ).toMatchObject({ code: "READ_ONLY" });
+      ).not.toMatchObject({ code: "READ_ONLY" });
       expect(
         await failure(
           a.execute(`{call ${library}.NF_NO_SUCH_PROC()}`, [], opts()),

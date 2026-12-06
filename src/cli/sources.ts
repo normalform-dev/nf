@@ -7,7 +7,7 @@ import type { Adapter } from "../../spec/adapter.js";
 import { DbError, SignOnError, UsageError } from "../runtime/errors.js";
 import { hintOf } from "../runtime/hints.js";
 import { checkContract } from "../runtime/run.js";
-import { type Config, resolveSource } from "./config.js";
+import { type Block, type Config, resolveSource } from "./config.js";
 import {
   type ConnectorAdapter,
   conformancePath,
@@ -29,6 +29,8 @@ export interface SourceEntry {
   connect(): Promise<Adapter>;
   allowWritableReader: boolean;
   allowUnsafeIdentity: boolean;
+  /** The source's block list in nf.yaml, when it sets one. */
+  block?: Block;
 }
 
 export interface SourceCheck {
@@ -58,6 +60,8 @@ export interface ListedSource {
   level: number | null;
   /** proven when the conformance report shows that level reached (and, for a connector, by this package and version). */
   conformance: "proven" | "declared";
+  /** The source's block list in nf.yaml, when it sets one: what every run refuses on top of the card's guard. */
+  block?: Block;
   check?: SourceCheck;
 }
 
@@ -78,6 +82,7 @@ export function configSources(cfg: Config): SourceEntry[] {
       ...(s.type === "module" && typeof s.module === "string"
         ? { module: s.module }
         : {}),
+      ...(s.block ? { block: s.block } : {}),
       connect: () => connectSource(resolveSource(cfg, name), cfg.path),
       allowWritableReader: s.allowWritableReader === true,
       // loadConfig accepts allowSpecialAuthorities only on a Db2 for i source, as main.ts's sourceSpecs reads it.
@@ -246,6 +251,7 @@ export async function listSources(
         (typeof report?.engine === "string" ? report.engine : null),
       level: typeof report?.declared === "number" ? report.declared : null,
       conformance: provenWithoutConnecting(entry, dir, report),
+      ...(entry.block ? { block: entry.block } : {}),
     };
     if (opts.check) {
       const { check: result, adapter } = await check(

@@ -95,6 +95,58 @@ export function listedCall(
   return null;
 }
 
+/**
+ * The first entry of a source's block list that the statement uses, or null. Statements match as the card's
+ * guard.sessionStatements do. A routine matches by its own name, the last part of the entry, whatever schema
+ * the entry or the call names, so that qsys2.qcmdexc also refuses CALL QCMDEXC and QSYS.QCMDEXC: a block list
+ * refuses more rather than less. The target of a CALL counts as a call even without a parenthesis.
+ */
+export function blockRefusal(
+  card: DialectCard,
+  block: { statements: string[]; routines: string[] },
+  text: string,
+): Refusal | null {
+  const statement = guardRefusal(
+    {
+      ...card,
+      guard: { sideEffectRoutines: [], sessionStatements: block.statements },
+    },
+    text,
+  );
+  if (statement) return statement;
+  if (!block.routines.length) return null;
+  const tokens = lex(text, lexOptions(card));
+  const names = routineCalls(tokens).map((c) => c.parts.at(-1)!);
+  for (let k = 0; k + 1 < tokens.length; k++) {
+    const t = tokens[k]!;
+    if (t.kind !== "word" || t.quoted || t.text.toUpperCase() !== "CALL")
+      continue;
+    let j = k + 1;
+    while (
+      tokens[j + 1]?.kind === "punct" &&
+      (tokens[j + 1] as { text: string }).text === "." &&
+      tokens[j + 2]?.kind === "word"
+    )
+      j += 2;
+    const target = tokens[j];
+    if (target?.kind === "word")
+      names.push({ text: target.text, quoted: target.quoted });
+  }
+  for (const entry of block.routines) {
+    const own = entry.split(".").at(-1)!;
+    if (names.some((n) => sameName(card, n, own)))
+      return { kind: "routine", entry };
+  }
+  return null;
+}
+
+/** The message of a refusal by a source's block list, as the envelope carries it. */
+export function blockMessage(r: Refusal, source: string): string {
+  return r.kind === "routine"
+    ? `the routine ${r.entry} is on the block list of source ${source}, which refuses it in every mode`
+    : `the statement ${r.entry} is on the block list of source ${source}, which refuses it in every mode`;
+}
+
 /** The message of a refusal, as the envelope carries it. */
 export function refusalMessage(r: Refusal): string {
   return r.kind === "routine"

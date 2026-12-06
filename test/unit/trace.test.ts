@@ -265,7 +265,8 @@ describe("the mapepire adapter's statement checks, on a tagged statement", () =>
     expect(
       db2i.refuse?.(tag("SELECT 1 AS n FROM SYSIBM.SYSDUMMY1")),
     ).toBeNull();
-    expect(db2i.refuse?.(tag("CALL QGPL.P1"))).toMatchObject({
+    expect(db2i.refuse?.(tag("CALL QGPL.P1"))).toBeNull();
+    expect(db2i.refuse?.(tag("SET SCHEMA QGPL"))).toMatchObject({
       code: "READ_ONLY",
     });
   });
@@ -314,7 +315,7 @@ describe("the mapepire adapter's statement checks, on a tagged statement", () =>
       (await a.execute(text, [], { maxRows: 10, timeoutMs: 2000 })).rows,
     ).toEqual([{ v: text }]);
     await expect(
-      a.execute(tag("CALL QGPL.P1"), [], { maxRows: 10, timeoutMs: 2000 }),
+      a.execute(tag("SET SCHEMA QGPL"), [], { maxRows: 10, timeoutMs: 2000 }),
     ).rejects.toMatchObject({ code: "READ_ONLY" });
     await expect(
       a.execute(

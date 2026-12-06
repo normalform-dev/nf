@@ -35,7 +35,7 @@
     "lint": "biome check",
     "format": "biome check --write",
     "gen": "node scripts/gen-surface.ts",
-    "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts",
+    "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts test/mapepire/daemon.test.ts",
     "test:mapepire": "vitest run test/mapepire --no-file-parallelism",
     "test:pg": "vitest run test/pg --no-file-parallelism",
     "db:up": "podman compose up -d --wait || docker compose up -d --wait",
@@ -46,6 +46,7 @@
   },
   "dependencies": {
     "@duckdb/node-api": "^2.0.1-r.1",
+    "@ibm/mapepire-js": "^1.1.1",
     "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "ajv": "^8.20.0",

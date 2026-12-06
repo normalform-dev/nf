@@ -163,6 +163,7 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
         s.allowSpecialAuthorities === true,
       ...(s.restricted ? { restricted: s.restricted } : {}),
       notesAccept: s.notes?.accept ?? "auto",
+      ...(s.block ? { block: s.block } : {}),
     };
   }
   return specs;
@@ -887,23 +888,28 @@ const helpFor = (argv: string[]) =>
     ? `nf ${argv[0]} --help`
     : "nf --help";
 
+// process.exit drops what a pipe has not taken yet, and on macOS stdout to a pipe is asynchronous, so nf exits
+// only once every write to stdout has been handed on.
+const exit = (code: number) =>
+  process.stdout.write("", () => process.exit(code));
+
 main(process.argv.slice(2)).then(
-  (code) => process.exit(code),
+  (code) => exit(code),
   (e) => {
     // Only nf's own errors carry a documented code. Anything else, such as a Node system error with a code like
     // ENOENT, is a fault in nf and is reported as INTERNAL, so that every code a caller sees is in the reference.
     let code = "INTERNAL";
-    let exit: number = EXIT.script;
+    let status: number = EXIT.script;
     // The raise site's own next, which only nf's own errors carry; the code's entry in hints.ts is the default.
     let own: string | undefined;
     if (e instanceof UsageError)
-      [code, exit, own] = [e.code, exitOf(e.code), e.next];
+      [code, status, own] = [e.code, exitOf(e.code), e.next];
     else if (e instanceof SignOnError)
-      [code, exit, own] = [e.code, EXIT.signOn, e.next];
+      [code, status, own] = [e.code, EXIT.signOn, e.next];
     else if (e instanceof DbError)
-      [code, exit] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
+      [code, status] = [e.code, STOP_EXIT[e.code] ?? EXIT.query];
     else if (e instanceof StopError && process.argv[2] === "mcp")
-      [code, exit, own] = [e.code, STOP_EXIT[e.code] ?? EXIT.script, e.next];
+      [code, status, own] = [e.code, STOP_EXIT[e.code] ?? EXIT.script, e.next];
     let message = (e as Error).message;
     // Every USAGE message ends by naming the help that lists what the command takes.
     if (code === "USAGE")
@@ -914,6 +920,6 @@ main(process.argv.slice(2)).then(
       err(`nf mcp: ${code}: ${message}`);
       err(`nf mcp: next: ${next}`);
     } else out({ ok: false, error: { code, message, next, see } });
-    process.exit(exit);
+    exit(status);
   },
 );
