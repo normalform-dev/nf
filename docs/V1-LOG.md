@@ -1125,3 +1125,11 @@ Phase 4b's gate is decided by the database-agent evaluation's round 2, which is 
 ## The database setup pages moved to docs/dbs/
 
 **What changed.** `docs/db2i.md` moved to `docs/dbs/db2i.md`, and `docs/dbs/postgres.md` and `docs/dbs/jdbc.md` are new. All three pages follow one outline: an at-a-glance table, what you need, the identity, the source, the connection check, a first query, how reads stay safe, limits, troubleshooting and next steps. `docs/README.md` has a "Supported databases" table that links to each, and every link to the old path now points to the new one. The JDBC page says plainly that the `postgresql` engine exists to test the JDBC path and that no other JDBC database has an engine profile yet.
+
+## nf loads the nearest .env
+
+**What changed.** Before it reads `nf.yaml`, `nf` loads the nearest `.env`, as python-dotenv's `load_dotenv()` does: it looks in the current folder and each parent, within the bounds of the search for `nf.yaml` (up to the repository root, skipping the home folder, and only the current folder for `nf mcp`), and sets only the variables the environment does not already set, even to an empty value. Adam asked for it on 6 December 2026, so that the global `nf` works in his Db2 for i sandbox, whose credentials are in `.env`, without a wrapper script or a Claude Code hook. The reference, the security page and the PostgreSQL and Db2 for i pages say so.
+
+**Decisions.** The search stops at the repository root, as the search for `nf.yaml` does, rather than at the file system root as python-dotenv's does, so a stray `.env` above the project is never read; Adam chose this. The file is parsed with Node's `util.parseEnv`, so values do not expand `${NAME}` inside `.env`. Adam asked for this change to be pushed straight to `main` rather than through a pull request.
+
+**Checks.** `test/unit/config-env.test.ts` covers the current folder, the walk to the repository root with the nearest file winning, a `.env` above the root, the current folder only outside a repository, and a variable the shell sets. `npm run typecheck`, `npm test` (941 tests) and `npm run test:pg` (305 tests) pass.

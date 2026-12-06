@@ -74,7 +74,7 @@ Use two roles: one that can only read, and one for changes. Never use the role t
 2. Grant the reader `SELECT` on the tables agents may read, and nothing else.
 3. Grant the writer only the `INSERT`, `UPDATE` and `DELETE` privileges that changes need. Leave the writer out of `nf.yaml` if agents should never change data.
 4. Revoke `CREATE` on the schema and the database from `PUBLIC`, so that neither role can create objects.
-5. Put the passwords in environment variables and refer to them in `nf.yaml` as `${NAME}`. If you use `url`, its user and password belong to the reader only; give the writer its own `writer.user` and `writer.password`.
+5. Put the passwords in environment variables, or in a `.env` file in the project that is not committed, and refer to them in `nf.yaml` as `${NAME}`. If you use `url`, its user and password belong to the reader only; give the writer its own `writer.user` and `writer.password`.
 
 To check the reader, run `nf catalog`. The output's `identity` should show `"safe": true` and `"canWrite": false`. For a source served by a connector, this shows what the connector reports, which it may not have checked against the engine (see [Connectors](#connectors)).
 

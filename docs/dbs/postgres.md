@@ -55,7 +55,7 @@ sources:
       password: ${NF_WRITER_PASSWORD}
 ```
 
-Each `${NAME}` takes its value from an environment variable, so put the passwords there before you run `nf`. `nf` looks for `nf.yaml` in the current folder and each parent up to the top of the git repository, so commands run inside the project need no `--config`. The [reference](../reference.md#fields) lists the other fields, such as `url`, `poolSize` and `statementTimeoutMs`.
+Each `${NAME}` takes its value from an environment variable, so put the passwords there before you run `nf`, or in a `.env` file in the project, which `nf` reads for the variables the shell does not set. `nf` looks for `nf.yaml` in the current folder and each parent up to the top of the git repository, so commands run inside the project need no `--config`. The [reference](../reference.md#fields) lists the other fields, such as `url`, `poolSize` and `statementTimeoutMs`.
 
 ## Check the connection
 

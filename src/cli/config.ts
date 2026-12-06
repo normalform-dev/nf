@@ -1,8 +1,10 @@
 // nf.yaml: the sources a run may use. Values may name environment variables as ${NAME} or
-// ${NAME:-default}, so that a password never has to be written into the file.
+// ${NAME:-default}, so that a password never has to be written into the file. The nearest .env fills the
+// variables the environment does not already set.
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { parseEnv } from "node:util";
 import { parse } from "yaml";
 import type { PostgresConfig } from "../adapters/postgres/index.js";
 import { UsageError } from "../runtime/errors.js";
@@ -74,6 +76,25 @@ export interface Config {
   toolbox?: Toolbox;
 }
 
+/**
+ * Read the nearest .env into process.env, as python-dotenv's load_dotenv() does: the search starts in the current
+ * folder and goes up through its parents, with the same bounds as the search for nf.yaml (the repository root, the
+ * home folder skipped, the current folder only with walk false). A variable the environment already sets keeps its
+ * value, even an empty one, so the shell and the CI runner win over the file.
+ */
+function loadDotEnv(opts: { walk?: boolean }): void {
+  const file = nearest([".env"], opts);
+  if (!file) return;
+  let vars: Record<string, string>;
+  try {
+    vars = parseEnv(readFileSync(file, "utf8")) as Record<string, string>;
+  } catch (e) {
+    throw new UsageError(`${file}: ${(e as Error).message}`, "BAD_CONFIG");
+  }
+  for (const [k, v] of Object.entries(vars))
+    if (process.env[k] === undefined) process.env[k] = v;
+}
+
 const ENV = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
 function interpolate(v: unknown, path: string): unknown {
@@ -134,6 +155,14 @@ function realHome(): string | undefined {
 export function discoverConfig(
   opts: { walk?: boolean } = {},
 ): string | undefined {
+  return nearest(["nf.yaml", "nf.yml"], opts);
+}
+
+/** The nearest file of one of these names, found as discoverConfig finds nf.yaml. */
+function nearest(
+  names: string[],
+  opts: { walk?: boolean },
+): string | undefined {
   // process.cwd() throws when the current folder was removed or cannot be read; then there is nothing to find,
   // and nf runs still falls back to its default runs folder.
   let cwd: string;
@@ -155,7 +184,7 @@ export function discoverConfig(
   }
   for (let dir = start; ; dir = dirname(dir)) {
     if (dir === start || dir !== home)
-      for (const name of ["nf.yaml", "nf.yml"]) {
+      for (const name of names) {
         const file = join(dir, name);
         if (existsSync(file)) return file;
       }
@@ -324,6 +353,7 @@ export function loadConfig(
 ): Config {
   const toolsFiles = (opts.toolsFiles ?? []).map((f) => resolve(f));
   const walk = { walk: opts.walk };
+  loadDotEnv(walk);
   if (
     toolsFiles.length &&
     !explicit &&

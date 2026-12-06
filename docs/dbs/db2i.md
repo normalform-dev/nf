@@ -38,6 +38,8 @@ export DB2i_USER=NFREADER
 read -rs DB2i_PASS && export DB2i_PASS
 ```
 
+You can instead put `DB2i_USER` and `DB2i_PASS` in a `.env` file in the project, which `nf` finds as it finds `nf.yaml`. Keep `.env` out of the repository.
+
 Then follow one of the two examples below. Both add the same IBM i as the source `ibmi`, and they differ only in where the Mapepire server runs.
 
 ### Example 1: connect with the JDBC driver on your machine
