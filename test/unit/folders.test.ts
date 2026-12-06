@@ -240,6 +240,23 @@ describe("where nf keeps a project's data", () => {
     expect(missing.stderr).toContain(
       `both ${join(p, "scripts")} and ${join(p, ".nf", "scripts")} exist`,
     );
+    // A run that run() itself refuses still has an envelope, and the warnings are in it.
+    for (const extra of [[], ["--no-journal"]]) {
+      const resumed = nf(p, [
+        "run",
+        "--script",
+        "q",
+        "--resume",
+        "run_0123456789ab",
+        "--quiet",
+        ...extra,
+      ]);
+      expect(resumed.doc.ok, extra.join(" ")).toBe(false);
+      expect(
+        [...(resumed.doc.warnings ?? []), resumed.stderr].join("\n"),
+        extra.join(" "),
+      ).toContain("the default folder of field notes is now .nf/notes/");
+    }
     // A field that names the folder pins it, and the warning goes.
     writeFileSync(join(p, "nf.yaml"), `${SOURCE}scriptsDir: scripts\n`);
     const pinned = nf(p, ["scripts"]);

@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { earlierLedger, homeRuns, runsFolder } from "../../src/cli/folders.js";
 import { DbError, EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
 import { type Fake, fakeAdapter, opts, type Rule } from "./fake.js";
@@ -297,5 +298,52 @@ describe("the ledger of applied tokens", () => {
     expect(b.envelope.error?.message).toContain(
       `removes that line from ${other}`,
     );
+  });
+
+  it("refuses, after the upgrade, a token applied with the ledger in ~/.nf/runs (#66)", async () => {
+    const token = await tokenOf();
+    const home = join(tmp, `home${++n}`);
+    const project = join(tmp, `project${n}`);
+    mkdirSync(project);
+    const was = {
+      HOME: process.env.HOME,
+      NF_RUNS_DIR: process.env.NF_RUNS_DIR,
+    };
+    process.env.HOME = home;
+    delete process.env.NF_RUNS_DIR;
+    try {
+      // Before #66 a project with no runsDir kept its runs and ledger in ~/.nf/runs.
+      mkdirSync(homeRuns(), { recursive: true });
+      expect(
+        (await go(writer(), { approve: [token], runsDir: homeRuns() })).exit,
+      ).toBe(EXIT.ok);
+      const old = join(homeRuns(), "ledger.jsonl");
+      const kept = readFileSync(old, "utf8");
+      // After it, the same project resolves .nf/runs beside nf.yaml, and nf run passes the old ledger along.
+      const runs = runsFolder(undefined, {
+        path: join(project, "nf.yaml"),
+        toolboxOnly: false,
+      });
+      expect(runs.path).toBe(join(project, ".nf", "runs"));
+      mkdirSync(runs.path, { recursive: true });
+      const earlier = earlierLedger(runs);
+      expect(earlier).toBe(old);
+      const a = writer();
+      const { exit, envelope } = await go(a, {
+        approve: [token],
+        runsDir: runs.path,
+        earlierLedgers: [earlier!],
+      });
+      expect(exit).toBe(EXIT.approval);
+      expect(envelope.error?.message).toMatch(
+        new RegExp(`^change ${token} was already applied in run run_`),
+      );
+      expect(inserts(a)).toBe(1);
+      expect(readFileSync(old, "utf8")).toBe(kept);
+    } finally {
+      for (const [k, v] of Object.entries(was))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+    }
   });
 });
