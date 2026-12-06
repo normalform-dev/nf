@@ -153,7 +153,7 @@ describe.skipIf(!reachable)(
       });
     }, 300_000);
 
-    it("gives DATETIME no zone and TIMESTAMP a Z, with and without parameters", async () => {
+    it("gives DATETIME no zone, with and without parameters", async () => {
       const a = await connectToolbox({ name: "shop", file: reader.tools });
       try {
         const text =
@@ -174,6 +174,26 @@ describe.skipIf(!reachable)(
       } finally {
         await a.close();
       }
+    });
+
+    it("describes a statement with ? parameters and a trailing comment, and gives TIMESTAMP a Z and YEAR as an integer", async () => {
+      const { envelope } = await go(`export default async () => {
+        const a = await sql\`SELECT id, status FROM orders WHERE id = \${1}\`.describe();
+        const b = await sql\`SELECT id FROM orders -- the end\`.describe();
+        const r = await sql\`SELECT CREATE_TIME AS ct, CAST('2025' AS YEAR) AS y FROM information_schema.TABLES
+          WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = \${"orders"}\`;
+        return { a: a.map((c) => c.name), b: b.map((c) => c.name), types: r.columns.map((c) => c.type), row: r[0] };
+      }`);
+      expect(envelope.ok, JSON.stringify(envelope.error)).toBe(true);
+      expect(envelope.result).toMatchObject({
+        a: ["id", "status"],
+        b: ["id"],
+        types: ["timestamp", "integer"],
+        row: {
+          ct: expect.stringMatching(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/),
+          y: 2025,
+        },
+      });
     });
 
     it("leaves no session setting behind for a Toolbox tool, and runs the tool from a script", async () => {
@@ -238,21 +258,24 @@ describe.skipIf(!reachable)(
       expect(envelope.error?.code).toBe("BAD_CONFIG");
     });
 
-    it("refuses a source whose queryParams turn multiStatements on", async () => {
-      const f = files(
-        SOURCE(
-          "nf_reader",
-          "nf-reader-dev",
-          "queryParams:\n  multiStatements: 'true'\n",
-        ),
-      );
-      await expect(
-        connectToolbox({ name: "shop", file: f.tools }),
-      ).rejects.toMatchObject({
-        code: "BAD_CONFIG",
-        message: expect.stringMatching(/multiStatements/),
-      });
-    });
+    it.each(["'true'", "'1'"])(
+      "refuses a source whose queryParams set multiStatements to %s",
+      async (v) => {
+        const f = files(
+          SOURCE(
+            "nf_reader",
+            "nf-reader-dev",
+            `queryParams:\n  multiStatements: ${v}\n`,
+          ),
+        );
+        await expect(
+          connectToolbox({ name: "shop", file: f.tools }),
+        ).rejects.toMatchObject({
+          code: "BAD_CONFIG",
+          message: expect.stringMatching(/multiStatements/),
+        });
+      },
+    );
 
     it("runs the example through the built nf, with an envelope the schema accepts", () => {
       const validate = new Ajv2020({ strict: false }).compile(

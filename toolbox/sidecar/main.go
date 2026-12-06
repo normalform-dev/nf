@@ -19,6 +19,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/goccy/go-yaml"
@@ -81,7 +82,8 @@ func main() {
 	if err != nil {
 		fail(exitConfig, "source %s: %v", sourceName, err)
 	}
-	if ms, ok := cfg.(mysql.Config); ok && strings.EqualFold(ms.QueryParams["multiStatements"], "true") {
+	// The driver reads 1 and true as true; Toolbox drops an empty value.
+	if ms, ok := cfg.(mysql.Config); ok && !slices.Contains([]string{"", "0", "false", "FALSE", "False"}, ms.QueryParams["multiStatements"]) {
 		fail(exitConfig, "source %s: queryParams sets multiStatements, which would let one statement turn its session's read-only setting off: remove it", sourceName)
 	}
 	src, err := cfg.Initialize(ctx, noop.NewTracerProvider().Tracer("nf-toolbox-sidecar"))

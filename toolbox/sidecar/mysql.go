@@ -130,7 +130,7 @@ func mysqlCard(version string) map[string]any {
 			"One statement per call.",
 			"DECIMAL arrives as a string; BIGINT arrives as a string when it does not fit a JavaScript number.",
 			"TIMESTAMP arrives in UTC with a Z; DATETIME arrives with no zone. A fraction of a second loses its trailing zeros.",
-			"TIME, YEAR, ENUM and SET arrive as text. BIT, BINARY, VARBINARY and BLOB arrive as base64.",
+			"YEAR arrives as an integer; TIME, ENUM and SET arrive as text. BIT, BINARY, VARBINARY and BLOB arrive as base64.",
 			"describe answers at once without running the statement, unless the statement has a WITH clause or a derived table that MySQL materializes first; it then stops after 5 seconds.",
 		},
 	}
@@ -140,13 +140,13 @@ func mysqlCard(version string) map[string]any {
 // information_schema.COLUMNS.DATA_TYPE gives it.
 func portable(native string) string {
 	switch strings.TrimPrefix(strings.ToUpper(native), "UNSIGNED ") {
-	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT":
+	case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT", "YEAR":
 		return "integer"
 	case "DECIMAL", "NUMERIC":
 		return "decimal"
 	case "FLOAT", "DOUBLE", "REAL":
 		return "float"
-	case "CHAR", "VARCHAR", "TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT", "ENUM", "SET", "TIME", "YEAR":
+	case "CHAR", "VARCHAR", "TINYTEXT", "TEXT", "MEDIUMTEXT", "LONGTEXT", "ENUM", "SET", "TIME":
 		return "text"
 	case "DATE":
 		return "date"
@@ -392,9 +392,16 @@ func (m *mysqlDB) read(ctx context.Context, sqlText string, params []any, maxRow
 }
 
 // describe gives a query's columns from the same query with LIMIT 0, which MySQL answers without reading a row.
-// The query runs on a read-only session like every other, so a statement that is not a query fails to parse.
+// Preparing the statement first, which runs nothing, gives the number of its ? parameters, and each is bound to
+// NULL. The query then runs on a read-only session like every other, so a statement that is not a query fails to
+// parse. The closing parenthesis is on a line of its own, so that a trailing -- comment cannot hide it.
 func (m *mysqlDB) describe(ctx context.Context, sqlText string) ([]column, error) {
-	r, err := m.read(ctx, "("+strings.TrimRight(strings.TrimSpace(sqlText), ";")+") LIMIT 0", nil, 0, describeMs, false)
+	text := strings.TrimRight(strings.TrimSpace(sqlText), ";")
+	n, err := m.parameterCount(ctx, text)
+	if err != nil {
+		return nil, m.mapError(err)
+	}
+	r, err := m.read(ctx, "("+text+"\n) LIMIT 0", make([]any, n), 0, describeMs, false)
 	if err != nil {
 		if de, ok := err.(*dbError); ok && de.Code == "TIMEOUT" {
 			return nil, &dbError{Code: "OTHER", Message: fmt.Sprintf("MySQL had to run part of the statement to describe it, such as a WITH clause it materializes, and it was stopped after %d ms", describeMs)}
@@ -402,6 +409,30 @@ func (m *mysqlDB) describe(ctx context.Context, sqlText string) ([]column, error
 		return nil, err
 	}
 	return r.Columns, nil
+}
+
+// parameterCount prepares a statement on the server, which parses it and runs nothing, and gives its number of ?
+// parameters.
+func (m *mysqlDB) parameterCount(ctx context.Context, text string) (int, error) {
+	conn, err := m.pool.Conn(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close()
+	n := 0
+	err = conn.Raw(func(dc any) error {
+		pc, ok := dc.(driver.ConnPrepareContext)
+		if !ok {
+			return errors.New("the MySQL driver cannot prepare a statement")
+		}
+		st, err := pc.PrepareContext(ctx, text)
+		if err != nil {
+			return err
+		}
+		n = st.NumInput()
+		return st.Close()
+	})
+	return n, err
 }
 
 var treeRows = regexp.MustCompile(`rows=([0-9.e+]+)`)
