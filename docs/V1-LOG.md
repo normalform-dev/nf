@@ -758,7 +758,7 @@ The fresh-agent evaluation of phase 4b ran in full for the first time, at commit
 
 **Next.** RESULTS.md lists the improvements for the first revision round: tell the agent in `nf guide` and the MCP instructions that the script's return value is the answer and should hold only what the question asks for; make the "source is not configured for this run" error and the guide's `source` section name `--source a,b`; point that section to `local.table` for joins across sources; and explain a `source()` call used as a tag. Four harness questions need Adam's decision first: whether every arm should be told the answer-table rule, whether discovery should count recovery transcripts, whether the F9 fixture's names should stop repeating the ids, and whether the recovery check should accept a fix that returns the reference's answer with an extra column. RESULTS.md also asks whether F2 should count `nf notes` on the command line, or the guide should say that scripts read notes.
 
-## Self-explanation revision round 1: harness corrections (PR #N)
+## Self-explanation revision round 1: harness corrections (PR #75)
 
 Before revision round 1 runs any transcript again, this change corrects two measurements of the self-explanation harness that PR #73's results showed to be wrong, lets a revision round write to a results file of its own, and re-scores the committed first-run transcripts with the corrected checks. Neither correction changes a criterion in the README or a prompt of the four arms, and no model was called.
 
