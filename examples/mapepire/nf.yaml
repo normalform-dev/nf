@@ -14,7 +14,7 @@ sources:
     library: ${NF_IBMI_LIBRARY:-NFSCRATCH}
     jar: ${NF_MAPEPIRE_DIR:-../../.nf/mapepire}/mapepire-server.jar
     driver: ${NF_MAPEPIRE_DIR:-../../.nf/mapepire}/jt400.jar
-    # A Db2 for i profile counts as one that may write (see docs/db2i.md), so the source must accept that.
+    # A Db2 for i profile counts as one that may write (see docs/dbs/db2i.md), so the source must accept that.
     allowWritableReader: true
   # PostgreSQL through pgjdbc: the compose container, as a test bed for the JDBC path. Use type: postgres
   # (examples/nf.yaml) to reach PostgreSQL.

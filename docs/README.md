@@ -7,6 +7,18 @@ These pages explain how to use NormalForm, whose command is `nf`. If you are new
 - [Overview](../README.md) explains what NormalForm is, how a run works, and when it fits.
 - [Quickstart](quickstart.md) builds `nf`, starts the sample shop database and runs the first script.
 
+## Supported databases
+
+Each page below connects `nf` to one kind of database, follows the same steps from the identity to a first query, and lists that database's limits.
+
+| Database | Source type | Driver | Level | Status | Guide |
+|---|---|---|---|---|---|
+| PostgreSQL | `postgres` | node-postgres, built in | 3 with a writer identity, 2 without | Supported | [PostgreSQL](dbs/postgres.md) |
+| Db2 for i | `mapepire`, `engine: db2i` | jt400, in a Mapepire server on your machine or on the IBM i | 2 | Supported | [Db2 for i](dbs/db2i.md) |
+| PostgreSQL through JDBC | `mapepire`, `engine: postgresql` | pgjdbc, in `nf`'s Mapepire server | 3 with a writer identity | For testing the JDBC path | [JDBC through Mapepire](dbs/jdbc.md) |
+
+Another database needs a [connector](connectors.md), a JavaScript module that you write.
+
 ## Guides
 
 - [Answer a question](guides/answer-a-question.md) explores the shop, writes a script, checks it and keeps it.
@@ -33,6 +45,5 @@ These pages explain how to use NormalForm, whose command is `nf`. If you are new
 
 - [Troubleshooting](troubleshooting.md) lists the errors that a person fixes, such as a failed sign-on, with the cause and the fix of each.
 - [Security](security.md) explains what keeps a run from changing data, what it does not protect against, and how to set up the identities.
-- [Db2 for i](db2i.md) connects `nf` to Db2 for i on an IBM i.
 - [Write a connector](connectors.md) runs `nf` against another database through a connector, and tests the connector's level.
 - [Contributing](../CONTRIBUTING.md) explains how to build and test `nf` itself.

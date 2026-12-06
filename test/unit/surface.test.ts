@@ -57,7 +57,6 @@ function userDocs(): string[] {
     "docs/mcp.md",
     "docs/toolbox.md",
     "docs/connectors.md",
-    "docs/db2i.md",
     "docs/quickstart.md",
     "docs/README.md",
     "docs/troubleshooting.md",
@@ -65,6 +64,7 @@ function userDocs(): string[] {
   return [
     ...single.filter((f) => existsSync(join(root, f))),
     ...walk("docs/guides"),
+    ...walk("docs/dbs"),
     ...walk("skills"),
   ];
 }
