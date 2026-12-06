@@ -805,6 +805,35 @@ describe("guide, the instructions and refusals", () => {
     expect(instructions.length).toBeLessThanOrEqual(2000);
     expect(instructions).toMatch(/Call guide first/);
     expect(instructions).toMatch(/Never apply a change/);
+    expect(instructions).toContain(
+      "The return value is the answer, so it holds only the columns and rows the question asks for, with no helper or diagnostic columns.",
+    );
+  });
+
+  it("advises meta.sources many when a script reads a source of the server that its run lacks", async () => {
+    const c = await connect(
+      base({
+        sources: {
+          shop: { connect: async () => fakeAdapter("shop", [], { shop }) },
+          archive: {
+            connect: async () => fakeAdapter("archive", [], { shop }),
+          },
+        },
+      }),
+    );
+    const script = (name: string) =>
+      `export const meta = { name: "s", description: "s" };\nexport default async function () { return await source("${name}").sql\`SELECT 1 AS x\`; }`;
+    const one = json(await call(c, "run", { script: script("archive") }));
+    expect(one.error).toMatchObject({
+      code: "SCRIPT_ERROR",
+      message:
+        "RangeError: source archive is not configured for this run. Configured: shop",
+      next: 'Set meta.sources to "many" in the script, so that the run tool gives it every source of this server: shop, archive. The run\'s source argument picks the default.',
+    });
+    const none = json(await call(c, "run", { script: script("nosuch") }));
+    expect(none.error.next).toBe(
+      "This server has no source nosuch. Its sources: shop, archive.",
+    );
   });
 
   it("describes run with the skeleton of a script, every global and the guide", async () => {

@@ -334,6 +334,34 @@ describe("the recovery pairs", () => {
   }
 });
 
+describe("a script that names a source its run lacks", () => {
+  it("gets --source advice from nf run for a source nf.yaml has, and the configured names for one it lacks", async () => {
+    const script = (name: string) => {
+      const path = join(tmp, `lacks-${name}.ts`);
+      writeFileSync(
+        path,
+        `export const meta = { name: "lacks", description: "lacks" };\nexport default async () => source("${name}").sql\`SELECT 1\`;\n`,
+      );
+      return path;
+    };
+    const archive = await nf([
+      "run",
+      script("archive"),
+      "--no-journal",
+      "--quiet",
+    ]);
+    expect(archive.doc.error).toMatchObject({ code: "SCRIPT_ERROR" });
+    expect((archive.doc.error as { next: string }).next).toMatch(
+      /such as --source shop,archive, and set meta\.sources to "many"\./,
+    );
+    const typo = await nf(["run", script("archve"), "--no-journal", "--quiet"]);
+    expect(typo.doc.error).toMatchObject({
+      code: "SCRIPT_ERROR",
+      next: "nf.yaml has no source archve. Its sources: shop, archive, shop-tools.",
+    });
+  }, 60_000);
+});
+
 describe("the row types of the archive", () => {
   it("carry its keys, its accepted notes and its restricted column, in nf types and in the MCP describe tool alike", async () => {
     const proposed = await nf([
