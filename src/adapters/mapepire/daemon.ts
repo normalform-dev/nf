@@ -134,7 +134,7 @@ export async function startDaemon(
 
 // A cancel that QSYS2.CANCEL_SQL accepted does not always stop the statement at once, so it is sent again while
 // the statement still runs, this many times in all, this far apart.
-const CANCEL_TRIES = 3;
+const CANCEL_TRIES = 5;
 const CANCEL_RETRY_MS = 2000;
 
 export class DaemonClient {
@@ -146,8 +146,14 @@ export class DaemonClient {
   >();
   private readonly cancelled = new Set<string>();
   private side: Promise<DaemonChannel> | undefined;
-  /** Cancels still being sent, which close waits for before it closes the second connection. */
-  private readonly cancelling = new Set<Promise<unknown>>();
+  /**
+   * Cancels still being sent, by request id, so a second cancel of the same request joins the first, and close
+   * waits for them before it closes the second connection.
+   */
+  private readonly cancelling = new Map<
+    string,
+    Promise<{ running: boolean; executing: boolean }>
+  >();
   /** For each open statement, the recodings of its columns, because its later blocks carry no column metadata. */
   private readonly recode = new Map<string, Recode[]>();
 
@@ -238,14 +244,14 @@ export class DaemonClient {
   async cancel(id: string): Promise<{ running: boolean; executing: boolean }> {
     if (!this.pending.has(id) || !this.jobName)
       return { running: false, executing: false };
+    const sending = this.cancelling.get(id);
+    if (sending) return sending;
     this.cancelled.add(id);
-    const attempt = this.cancelUntilDone(id, this.jobName);
-    this.cancelling.add(attempt);
-    try {
-      return await attempt;
-    } finally {
-      this.cancelling.delete(attempt);
-    }
+    const attempt = this.cancelUntilDone(id, this.jobName).finally(() =>
+      this.cancelling.delete(id),
+    );
+    this.cancelling.set(id, attempt);
+    return attempt;
   }
 
   private async cancelUntilDone(
@@ -365,7 +371,7 @@ export class DaemonClient {
     if (this.closed) return;
     this.closed = true;
     // A cancel in flight still needs the second connection, and the statement it is for still needs the first.
-    await Promise.allSettled([...this.cancelling]);
+    await Promise.allSettled([...this.cancelling.values()]);
     this.recode.clear();
     const all = [...this.pending];
     this.pending.clear();

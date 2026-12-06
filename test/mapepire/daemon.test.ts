@@ -176,26 +176,33 @@ describe("the client over a Mapepire server on IBM i", () => {
     const c = await startDaemon(open, connect);
     const running = c.query("SELECT slow", [], { id: "q1" });
     await new Promise((r) => setImmediate(r));
-    await expect(c.cancel("q1")).resolves.toEqual({
-      running: true,
-      executing: true,
-    });
+    const cancelling = c.cancel("q1");
+    // A second cancel of the same request joins the first instead of sending its own.
+    const again = c.cancel("q1");
+    while (side.sent.length === 0) await new Promise((r) => setImmediate(r));
     expect(side.sent[0]).toMatchObject({
       sql: "CALL QSYS2.CANCEL_SQL(?)",
       parameters: [JOB],
     });
     expect(connects).toHaveLength(2);
+    const ended = expect(running).rejects.toMatchObject({
+      reason: "request",
+      cancelled: true,
+      sqlstate: "57014",
+    });
     finish({
       success: false,
       error: "[SQL0952] Processing of the SQL statement ended.",
       sql_state: "57014",
       sql_rc: -952,
     });
-    await expect(running).rejects.toMatchObject({
-      reason: "request",
-      cancelled: true,
-      sqlstate: "57014",
+    await expect(cancelling).resolves.toEqual({
+      running: true,
+      executing: true,
     });
+    await expect(again).resolves.toEqual({ running: true, executing: true });
+    expect(side.sent).toHaveLength(1);
+    await ended;
     // A request that has finished needs no cancel.
     await expect(c.cancel("q1")).resolves.toEqual({
       running: false,
