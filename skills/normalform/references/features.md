@@ -24,6 +24,12 @@ Each example below is a tested script on the sample shop. `nf guide example <nam
 | An investigation of several steps | `phase`, `meta.phases`, `log` | `investigate-returns` |
 | A change to data | `propose` in propose mode | `propose-change` |
 
+## Counting things, not joined rows
+
+A join repeats a thing once for each row it matches. When the question counts things, such as customers, count their distinct key, such as `COUNT(DISTINCT c.customer_id)`, rather than `COUNT(*)` over the joined rows. When it adds up a value that belongs to each thing, such as the price of each product, take each thing once before the sum, for example from a subquery that selects each key and its value once, because a sum over the joined rows adds the value again for every match.
+
+A text column may hold several items in one value, such as a comma-separated list, or spell one thing several ways, such as with different case or spacing. Look at a sample of its values with `catalog.sample` or a small query, decide from the question what one thing is, and split or normalise the values in SQL so that each thing counts once.
+
 ## Resuming a run
 
 When a run fails after some of its calls succeeded and its run folder exists, `nf run --resume <run id>` answers those calls from the run's journal, the record of each call's rows, instead of sending them again. `nf guide run` lists the other options of a run.
