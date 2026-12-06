@@ -393,6 +393,52 @@ describe("a run with restricted columns", () => {
       tokenKeyFile: join(tmp, "run", "token.key"),
     });
 
+  it("lets a note that a run writes or updates hold only the token of a restricted value, never the value", async () => {
+    const notesDir = join(tmp, "notes");
+    const runsDir = join(tmp, "notes-runs");
+    const write = (script: string, args?: unknown) =>
+      run({
+        script: META + script,
+        args,
+        sources: {
+          shop: {
+            connect: async () => source(),
+            restricted: ["public.customers.email"],
+          },
+        },
+        runsDir,
+        notesDir,
+        tokenKeyFile: join(tmp, "run", "token.key"),
+      });
+    const proposed = await write(`export default async () => {
+  const rows = await sql\`SELECT email FROM customers\`;
+  return (await notes.propose({ table: "customers", column: "email", text: "one customer: " + rows[0].email, evidence: [rows.ref] })).id;
+}`);
+    expect(proposed.exit, JSON.stringify(proposed.envelope.error)).toBe(
+      EXIT.ok,
+    );
+    const id = proposed.envelope.result as string;
+    const updated = await write(
+      `export default async () => {
+  const rows = await sql\`SELECT email FROM customers\`;
+  return (await notes.update(args.id, { text: "still " + rows[0].email, evidence: [rows.ref] })).id;
+}`,
+      { id },
+    );
+    expect(updated.exit, JSON.stringify(updated.envelope.error)).toBe(EXIT.ok);
+    const file = readFileSync(join(notesDir, "shop", `${id}.json`), "utf8");
+    expect(JSON.parse(file).text).toMatch(/^still tok_[a-z2-7]{26}$/);
+    expect(file).not.toContain("a@example.com");
+    // Nor does the journal of either run, which holds the note as written.
+    for (const out of [proposed, updated])
+      expect(
+        readFileSync(
+          join(runsDir, out.envelope.run.id, "journal.jsonl"),
+          "utf8",
+        ),
+      ).not.toContain("a@example.com");
+  });
+
   it("returns tokens for a plain select and refuses a count with RESTRICTED, exit 4", async () => {
     const ok = await go(
       "export default async () => (await sql`SELECT email FROM customers`)[0].email",

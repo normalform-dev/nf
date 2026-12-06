@@ -361,8 +361,8 @@ declare const sql: SqlTag;
  */
 declare const catalog: Catalog;
 /**
- * The field notes of the run's default source: guidance to check, never the answer. Fix or delete a note at once
- * when a run contradicts it.
+ * The run's field notes: guidance to check, never the answer. Fix or delete a note at once when a run contradicts
+ * it.
  * Throws: BAD_ARGS for a bad argument; REFUSED for a person's note or no notes folder.
  * @example
  * const text = `orders.status holds ${status.distinct} values: ${values}.`;

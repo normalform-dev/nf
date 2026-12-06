@@ -143,8 +143,8 @@
       "signatures": [
         "notes: Notes"
       ],
-      "summary": "The field notes of the run's default source: guidance to check, never the answer.",
-      "doc": "The field notes of the run's default source: guidance to check, never the answer. Fix or delete a note at once\nwhen a run contradicts it.\nThrows: BAD_ARGS for a bad argument; REFUSED for a person's note or no notes folder.",
+      "summary": "The run's field notes: guidance to check, never the answer.",
+      "doc": "The run's field notes: guidance to check, never the answer. Fix or delete a note at once when a run contradicts\nit.\nThrows: BAD_ARGS for a bad argument; REFUSED for a person's note or no notes folder.",
       "examples": [
         "const text = `orders.status holds ${status.distinct} values: ${values}.`;\n// Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.\nconst { id } = await notes.propose({ table: \"orders\", column: \"status\", text, evidence: [status.ref] });"
       ],
@@ -452,7 +452,7 @@
       "code": "REFUSED",
       "exit": 4,
       "owner": "script",
-      "meaning": "The run mode does not allow the call, or the run cannot do it: the source has no writer, the workspace was given a write, save() ran without a journal, notes.propose ran without a notes folder, or the script made a call after it had returned.",
+      "meaning": "The run mode does not allow the call, or the run cannot do it: the source has no writer, the workspace was given a write, save() ran without a journal, a notes call ran without a notes folder, notes.update or notes.delete named a note a person accepted or rejected, or the script made a call after it had returned.",
       "next": "Read the message for the cause, and do not send the call again in another form: a write goes through propose() in a run started with --mode propose.",
       "endsRun": true
     },
@@ -1018,7 +1018,7 @@
   "globalsIndex": [
     "sql: SqlTag — The sql tag of the run's default source: write a statement as sql`SELECT ...`, and await it to run it.",
     "catalog: Catalog — The catalog of the run's default source: its schemas, tables, columns, keys and accepted field notes, and search, sample and profile to find and look at tables.",
-    "notes: Notes — The field notes of the run's default source: guidance to check, never the answer.",
+    "notes: Notes — The run's field notes: guidance to check, never the answer.",
     "source(name: string): Source — A configured source by its name in nf.yaml, with its own sql tag, catalog and notes.",
     "sources: readonly Source[] — Every source of the run, the default first.",
     "local: Workspace — The run's workspace, an in-memory SQL engine.",

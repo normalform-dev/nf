@@ -16,7 +16,7 @@ export default async function () {
   const updated: string[] = [];
   const deleted: string[] = [];
   for (const n of about) {
-    // A note that a person accepted is theirs to change: nf refuses to update or delete it.
+    // A note that a person accepted is theirs: a run that updates or deletes it ends with REFUSED.
     if (!n.accepted_by.startsWith("auto:") || n.text === text) kept.push(n.id);
     else if (!updated.length) {
       await notes.update(n.id, { text, evidence: [status.ref] });
