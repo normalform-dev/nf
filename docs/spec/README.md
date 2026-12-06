@@ -316,7 +316,7 @@ A host that offers named tools MUST:
 
 A tool-level filter does not confine a script. A script also has `sql` and `catalog` on the tool's source, so it can send a `SELECT` without the filter that a claim-filled parameter applies. In Toolbox a tool is a client's only path to the data, and a filter by the signed-in user keeps each user to their own rows; under Normal Form only the reading identity's grants or row-level security can do that.
 
-The reference host imports `postgres` sources and `postgres-sql` tools only. The [proposal to Toolbox](../drafts/toolbox-kind-script.md) goes the other way: Toolbox would run scripts itself, as tool types under `kind: tool`, with a top-level `kind: script` left open.
+The reference host imports `postgres` sources and `postgres-sql` tools only. A proposal to Toolbox, drafted and not sent, goes the other way: Toolbox would run scripts itself, as tool types under `kind: tool`, with a top-level `kind: script` left open.
 
 ## 15. The MCP surface
 
