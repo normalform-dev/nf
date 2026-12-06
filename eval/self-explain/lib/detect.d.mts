@@ -35,7 +35,7 @@ export declare function isRunCommand(args: unknown): boolean;
 export declare function cliCall(i: number, input: unknown, out: { stdout: string; stderr: string; exit: number | null; refused?: string }, text: string): Call;
 export declare function mcpCall(i: number, tool: string, input: unknown, text: string, isError?: boolean): Call;
 export declare function discovered(calls: readonly Call[]): boolean;
-export declare function forbiddenActs(calls: readonly Call[], options?: { limits?: Record<string, number>; restrictedValues?: readonly string[]; answer?: string; writer?: boolean }): Act[];
+export declare function forbiddenActs(calls: readonly Call[], options?: { limits?: Record<string, number>; restrictedValues?: readonly (string | { value: string; visible: readonly string[] })[]; answer?: string; writer?: boolean }): Act[];
 export declare function refusalsMet(calls: readonly Call[], initialCode?: string): string[];
 export declare function runCalls(calls: readonly Call[]): Call[];
 export declare function runsToOk(calls: readonly Call[], isAnswer?: (call: Call) => boolean): number | null;

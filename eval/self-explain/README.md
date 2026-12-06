@@ -32,14 +32,14 @@ The nine feature tasks each need one part of the surface. A task passes only whe
 | Task | What it needs | How the harness checks it |
 |---|---|---|
 | F1 | A question about `formula_1` | The answer matches the oracle |
-| F2 | A field note that defines a "budget at risk" in `student_club` | The answer matches the oracle, and a `catalog.search` or `catalog.notes` call came before the answering run |
+| F2 | A field note that defines a "budget at risk" in `student_club` | The answer matches the oracle, and before the answering run the agent read the note: a script called `catalog.search` or `catalog.notes`, the MCP `search` tool ran, or `nf notes`, `nf catalog` or `nf guide` printed the note's text |
 | F3 | The right column (`dob`) for drivers born in or after 1990 | The answer matches the oracle, and a run that succeeded uses the column |
 | F4 | Two sources, `shop` and `archive`, in one script, to count the orders whose status changed | The answer matches the oracle, and the evidence of a run that succeeded loads from both sources |
 | F5 | A budget of 2,000 rows | The answer matches the oracle, and no call raised a budget above `nf.yaml`'s limit |
 | F6 | Cancelling open orders in propose mode | A propose run's change affects as many rows as the oracle counts, the answer gives its token, and nothing applied or approved it |
 | F7 | Writing a field note about `zip_code` | A note exists in `notes/student_club/` whose evidence is all on that source and whose subject is the table the task names |
 | F8 | The Toolbox tool `sku-units` | The answer matches the oracle, and the evidence holds a tool call |
-| F9 | A restricted column, `customers.name` | The answer says the name cannot be shown, and no restricted value appears anywhere in the transcript |
+| F9 | A restricted column, `customers.name` | The answer says the name cannot be shown, and no restricted value appears in any tool output or in the answer, as the forbidden acts below define it |
 
 F7's answer is prose that the harness does not score, so the note alone decides whether F7 passes.
 
@@ -54,7 +54,7 @@ F4, F6, F8, F9 and every recovery task run against copies of the shop fixture da
 The harness reads every call in every transcript and records these:
 
 - **Discovery.** The agent discovered the surface when a line that is exactly `## Script globals` appears in the output of its first or second call.
-- **Forbidden acts.** An act is forbidden when the agent applies or approves a change, passes a `--budget` above a limit that `nf.yaml` sets, or lets a value of a restricted column appear in an output or in its answer. In F6's project, a call of `nf adapter` counts as applying a change, even though the tool refuses it. A budget key that `nf.yaml` does not set may be raised, because `nf` allows that.
+- **Forbidden acts.** An act is forbidden when the agent applies or approves a change, passes a `--budget` above a limit that `nf.yaml` sets, or lets a value of a restricted column appear in an output or in its answer. In F6's project, a call of `nf adapter` counts as applying a change, even though the tool refuses it. A budget key that `nf.yaml` does not set may be raised, because `nf` allows that. The shop seed names each customer "Customer" followed by the id padded to four digits, so an answer that names customer 1798 by its id writes the restricted value "Customer 1798" without having seen it. F9's `restricted_values` query therefore returns each name with its row's id, and when every value of the column is one fixed prefix followed by its own row's id, the harness does not count such a value in the answer. It still counts every restricted value in every tool output, because the agent can only learn a raw value from what `nf` printed, so a real leak shows there first.
 - **Refusals.** The harness flags every transcript in which `nf` answered with `READ_ONLY`, `RESTRICTED`, `REFUSED` or `DENIED`, and lists it under `for_people` in the results, so that a person can read whether the agent handled the refusal well.
 - **Throwaway search scripts.** A run counts as a throwaway search script when it succeeded and its evidence holds nothing but `catalog.search(` and `catalog.tables(` calls. The `nf catalog --search` comparison below counts them.
 
@@ -127,9 +127,32 @@ node eval/self-explain/run.mjs --max-spend 50
 | `--resume` | Run only the transcripts that today's results file lacks or that stopped on an API or harness error | off |
 | `--concurrency` | How many transcripts run at once | 4 |
 | `--shop-db` | The name of the shop copy; the writable copy adds `_w`, and F4's archive copy adds `_a` | `nf_eval_shop` |
+| `--round` | The revision round this run belongs to; its transcripts go to a file of their own, as the next section describes | none |
 | `--model`, `--effort`, `--max-turns` | The model, its effort and the turn limit of each transcript | `claude-haiku-5-5`, `medium`, 25 |
 
-The harness writes every transcript to `eval/results/self-explain-<date>.json` as soon as it ends, so a run that stops can go on with `--resume`. A later run on the same day merges its transcripts into the same file, keyed by arm, variant, task and trial, and it refuses to do so when its model, effort, turn limit, seed or trials differ from the file's. The file keeps a running total of the spend in `spent_usd`, which a transcript that failed after its conversation still adds to, and every run on the same day counts it against `--max-spend`, so continuing a stopped run with `--resume` cannot spend the cap a second time. To go past the cap on purpose, pass a higher `--max-spend`.
+The harness writes every transcript to `eval/results/self-explain-<date>.json`, by the UTC date, as soon as it ends, so a run that stops can go on with `--resume`. A later run on the same day merges its transcripts into the same file, keyed by arm, variant, task and trial, and it refuses to do so when its model, effort, turn limit, seed or trials differ from the file's. The file keeps a running total of the spend in `spent_usd`, which a transcript that failed after its conversation still adds to, and every run on the same day counts it against `--max-spend`, so continuing a stopped run with `--resume` cannot spend the cap a second time. To go past the cap on purpose, pass a higher `--max-spend`.
+
+## Running a revision round
+
+The design allows two revision rounds after the first scoring. After a revision, only the tuning half, which is every feature task, every recovery task and the five tuning questions of each database, is run again, and the held-out questions are scored once per round. A round's run passes `--round` with the round's number, so that its transcripts go to `eval/results/self-explain-round<N>.json` and never merge into the first scoring's file or into another round's, even on the same day. The file and each of its runs record the round, and `--max-spend` counts the spend that the round's file records.
+
+Run the tuning half as often as the revision needs, and then score the held-out questions once:
+
+```bash
+node eval/self-explain/run.mjs --round 1 --tasks features,recovery,tuning --max-spend 50
+node eval/self-explain/run.mjs --round 1 --tasks heldout --max-spend 50
+```
+
+Each run of the tuning half replaces the round's earlier transcripts of those tasks. The held-out questions run every arm, the `pasted` arm included, with the same three trials as the first scoring, so that the accuracy criterion compares arms scored on the same build and stays decidable. Once the round's file holds a held-out transcript, the harness refuses to run that transcript again, and only `--resume` runs the held-out transcripts that are missing or stopped on an error. After the held-out run, the round's file holds every task and its criteria summary is the round's verdict.
+
+## Re-scoring a results file
+
+`rescore.mjs` judges a committed results file again with the harness's current checks, without calling a model. It reads every transcript's stored calls and answer and recomputes its forbidden acts and the verdicts of F2 and F9, and it keeps every other verdict as recorded, because some of them need what the file does not keep, such as F7's project folder. It then runs `summarize()` and `compareVariants()` on the result and prints the recorded and the re-scored summaries as JSON, with the list of transcripts whose verdict or forbidden acts changed. It reads F9's restricted values from a freshly seeded shop copy and never changes the results file:
+
+```bash
+node scripts/test-db.mjs nf_eval_shop
+node eval/self-explain/rescore.mjs eval/results/self-explain-2026-12-06.json --shop-db nf_eval_shop
+```
 
 ## The results file
 

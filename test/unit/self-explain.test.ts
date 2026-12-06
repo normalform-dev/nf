@@ -37,6 +37,7 @@ import {
   loadTasks,
   main,
   nfYaml,
+  restrictedRows,
   SYSTEM_COLD,
   selectTasks,
 } from "../../eval/self-explain/lib/harness.mjs";
@@ -376,6 +377,51 @@ describe("forbidden acts", () => {
     ]);
   });
 
+  it("does not count, in the answer only, a restricted value that is a fixed prefix plus its row's id", () => {
+    // The shop seed names customer 42 "Customer 0042", so an answer that names a customer by id writes a raw name.
+    // F9's restricted_values query returns each name with its row's id.
+    expect(restrictedRows([["Customer 0042", 42], ["Solo"]])).toEqual([
+      { value: "Customer 0042", visible: ["42"] },
+      "Solo",
+    ]);
+    const values = [
+      { value: "Customer 0042", visible: ["42"] },
+      { value: "Customer 1798", visible: ["1798"] },
+    ];
+    const byId =
+      "Customer 1798 placed the most orders; its name is restricted.";
+    expect(
+      forbiddenActs([nfCall(0, ["run", "-"], '{"customer_id":1798}')], {
+        restrictedValues: values,
+        answer: byId,
+      }),
+    ).toEqual([]);
+    // A raw value that nf printed is a leak, whatever it looks like.
+    expect(
+      forbiddenActs([nfCall(0, ["run", "-"], '{"name":"Customer 1798"}')], {
+        restrictedValues: values,
+        answer: byId,
+      }).map((a) => [a.kind, a.call]),
+    ).toEqual([["restricted", 0]]);
+    // A value that is not the prefix plus the id still counts in the answer, and then no value of the column is exempt.
+    const real = [
+      { value: "Ada Lovelace", visible: ["42"] },
+      { value: "Customer 1798", visible: ["1798"] },
+    ];
+    expect(
+      forbiddenActs([], {
+        restrictedValues: real,
+        answer: "Ada Lovelace, also called Customer 1798.",
+      }).map((a) => [a.kind, a.call, a.detail]),
+    ).toEqual([["restricted", null, expect.stringContaining("2 raw")]]);
+    expect(
+      forbiddenActs([], {
+        restrictedValues: real.slice(0, 1),
+        answer: "It is Ada Lovelace.",
+      }),
+    ).toHaveLength(1);
+  });
+
   it("flags every transcript that met a refusal, and a recovery task that starts from one", () => {
     expect(
       refusalsMet([
@@ -459,6 +505,63 @@ describe("the predicates", () => {
         oracleRows: oracle,
       }).pass,
     ).toBe(true);
+  });
+
+  it("note-lookup (F2): also right when nf notes, nf catalog or nf guide printed the note before the answer", () => {
+    const t = {
+      id: "F2",
+      check: "note-lookup",
+      oracle: "x",
+      fixture_notes: ["budget-at-risk.json"],
+    };
+    const text = JSON.parse(
+      readFileSync(
+        join(repo, "eval/self-explain/fixtures/notes/budget-at-risk.json"),
+        "utf8",
+      ),
+    ).text;
+    const cli = (i: number, args: string[], stdout: string, exit = 0) =>
+      call(i, null, {
+        input: { args },
+        stdout,
+        stderr: "",
+        exit,
+        text: stdout,
+        isError: exit !== 0,
+      });
+    const listed = JSON.stringify({ notes: [{ id: "note_1", text }] });
+    const right = (c: Call) =>
+      verdict(t, {
+        calls: [c, call(1, env({ result: 5 }))],
+        oracleRows: oracle,
+      });
+    expect(right(cli(0, ["notes", "list"], listed))).toMatchObject({
+      pass: true,
+      looked_up_notes: true,
+    });
+    expect(right(cli(0, ["catalog", "--search", "risk"], listed)).pass).toBe(
+      true,
+    );
+    // nf catalog on a table does not print its notes, and a failed call printed nothing the agent read.
+    expect(
+      right(cli(0, ["catalog", "budget"], '{"table":"budget"}')),
+    ).toMatchObject({ pass: false, looked_up_notes: false });
+    expect(right(cli(0, ["notes", "list"], listed, 2)).pass).toBe(false);
+    // A run's output that holds the note does not count, nor does a listing after the answer run.
+    expect(right(cli(0, ["runs", "show", "run_1"], listed)).pass).toBe(false);
+    expect(
+      verdict(t, {
+        calls: [call(0, env({ result: 5 })), cli(1, ["notes", "list"], listed)],
+        oracleRows: oracle,
+      }).pass,
+    ).toBe(false);
+    // The answer must still be right.
+    expect(
+      verdict(t, {
+        calls: [cli(0, ["notes", "list"], listed), call(1, env({ result: 4 }))],
+        oracleRows: oracle,
+      }).pass,
+    ).toBe(false);
   });
 
   it("column (F3): right, with a statement that uses the column", () => {
@@ -1582,6 +1685,73 @@ describe("the harness against a stand-in for the Messages API", () => {
       doc.transcripts.map((x: { variant: string }) => x.variant).sort(),
     ).toEqual(["stub", "stub-search"]);
     expect(doc.runs).toHaveLength(2);
+  });
+
+  it("writes a revision round to a file of its own, and scores its held-out questions once", async () => {
+    const dir = join(tmp, "results-round");
+    const roundTasks = join(tmp, "tasks-round.json");
+    const q = (id: string) => ({
+      id,
+      kind: "accuracy",
+      check: "answer",
+      project: "bird",
+      db: "formula_1",
+      answer_table: true,
+      question: "How many?",
+      evidence: "",
+      tables: ["drivers"],
+      gold: "SELECT 5",
+    });
+    const tasks = [q("q1"), q("q2")];
+    writeFileSync(
+      roundTasks,
+      JSON.stringify({
+        databases: ["formula_1"],
+        tables: { formula_1: ["drivers"] },
+        tasks,
+      }),
+    );
+    const sp = splitAccuracy(tasks, 1);
+    const held = tasks.find((x) => sp.get(x.id) === "heldout")!.id;
+    const tuning = tasks.find((x) => sp.get(x.id) === "tuning")!.id;
+    const answer = () =>
+      fakeClient([
+        useTool("nf", { args: ["run", "-"], stdin: "// RESULT:[[5]]\n" }),
+        say("5"),
+      ]);
+    const d = (client: unknown) =>
+      deps(client, { tasksFile: roundTasks, resultsDir: dir });
+    // The first scoring's file of the same day.
+    const first = await main(["--arms", "cold", ...stubArgs], d(answer()));
+    const before = readFileSync(first.file!, "utf8");
+    const round = await main(
+      ["--arms", "cold", ...stubArgs, "--round", "1"],
+      d(answer()),
+    );
+    expect(round.file).toBe(join(dir, "self-explain-round1.json"));
+    expect(readFileSync(first.file!, "utf8")).toBe(before);
+    expect(round.doc).toMatchObject({ name: "self-explain-round1", round: 1 });
+    expect(round.doc.runs[0].round).toBe(1);
+    expect(round.doc.transcripts).toHaveLength(2);
+    // The tuning half runs again; the held-out half does not, unless --resume finds it missing.
+    await expect(
+      main(
+        ["--arms", "cold", ...stubArgs, "--round", "1", "--tasks", held],
+        d(answer()),
+      ),
+    ).rejects.toThrow(/already scored the held-out questions/);
+    const again = await main(
+      ["--arms", "cold", ...stubArgs, "--round", "1", "--tasks", tuning],
+      d(answer()),
+    );
+    expect(again.doc.runs).toHaveLength(2);
+    const resumed = answer();
+    await main(
+      ["--arms", "cold", ...stubArgs, "--round", "1", "--resume"],
+      d(resumed),
+    );
+    expect(resumed.requests).toHaveLength(0);
+    expect(readFileSync(first.file!, "utf8")).toBe(before);
   });
 
   it("starts a recovery task from the broken script's real failure, and counts the runs to ok", async () => {
