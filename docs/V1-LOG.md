@@ -726,7 +726,7 @@ Adam asked for issues #65 and #66 to be part of phase 5, and then set their scop
 
 #65 does not reopen phase 3's kill criterion. The criterion was met, so notes stay on by default, and the `auto` policy is the benchmark's own notes policy made a supported setting. Because arm C showed no measurable gain over the `nf` arm, the spec draft still keeps field notes an optional feature set of a host.
 
-### A warning for an approved token the run never proposed (PR #N)
+### A warning for an approved token the run never proposed (PR #72)
 
 The docs review found that `nf run --mode apply --approve <token>` exits 0 and says nothing when the run never proposes that token, so a person who mistyped a token believes the change was applied. A run in apply mode that returns now adds one warning to the envelope for each token that `--approve` gave and that no `propose()` of the run produced: `approved token <token> was not proposed in this run, so nothing was applied for it; the person who approved it should check it against the token that the propose run gave`. The exit code stays 0, because the reference promises nothing else and the guide's second apply, which re-proposes with a new token, already exits 0 by design.
 
