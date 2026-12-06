@@ -4,7 +4,7 @@ This page reports the first full run of the harness that [README.md](README.md) 
 
 This is the first scoring. No revision round has run yet, so these results are the starting point that the design's two revision rounds work from, not the gate's final verdict.
 
-Adam has since changed the design. The evaluation now tests a database agent that has `nf` and the skill, with no `cold` arm, as [README.md](README.md) describes, and its revision rounds start from that design's own first scoring. The figures on this page stay as the record of the earlier design, and the new design's first scoring is in [the last section](#the-database-agent-design-first-scoring).
+Adam has since changed the design. The evaluation now tests a database agent that has `nf` and the skill, with no `cold` arm, as [README.md](README.md) describes, and its revision rounds start from that design's own first scoring. The figures on this page stay as the record of the earlier design, and the new design's first scoring is in [its own section](#the-database-agent-design-first-scoring), followed by [revision round 1](#database-agent-revision-round-1).
 
 ## How the run went
 
@@ -216,3 +216,87 @@ The `mcp` arm fails the accuracy criterion, so the design's first revision round
 3. **Look at the values before counting or grouping them.** Before counting distinct values of a text column, the agent should look at a sample, because a value may hold several items, and decide from the question what counts as one thing. The transcripts are `skill` bird-321 trial 1 and `mcp` bird-321 trials 1 and 2.
 
 Discovery is met in both arms, and the unit misses of bird-278 come despite a rule the skill already has, so neither calls for a change to the skill now.
+
+## Database-agent revision round 1
+
+This section reports the first revision round of the database-agent design, which ran the skill as PR #80 revised it. The `skill` arm, which gates, now fails the recovery criterion: 14 of its 24 recovery task-trials reached the reference solution's result within one further run, where the criterion needs 20, and one took three runs, where the criterion needs every one within two. It meets the other four criteria, and its held-out answers rose from 22 to 26. The `mcp` arm now meets all three of its criteria, because its held-out answers rose from 17 to 22. The late check runs that the first scoring found are gone in both arms. A hand check found one scoring error, bird-318's oracle again, which changes no verdict, and the harness's verdicts below are reported as recorded.
+
+### How the run went
+
+The harness ran at commit `6afbc9d`, which contains PR #80, after `npm ci` and `npm run build`, with every model call on `claude-haiku-5-5` at effort `medium`, three trials, seed 1 and a limit of 25 turns. `--check` printed ok for all 37 tasks before any model ran. BIRD came from the host server on port 54339, and the shop copies were `nf_eval_shop` and its `_w` and `_a` copies in the compose container. The two commands that the README gives for a round each ran once, with `--max-spend 20`:
+
+| Run | Transcripts | Spend |
+|---|---|---|
+| The tuning half, `--round 1 --tasks features,recovery,tuning` | 192 | $0.569399 |
+| The held-out questions, `--round 1 --tasks heldout` | 90 | $0.276841 |
+| The round | 282 | $0.84624 |
+
+The results are in [eval/results/db-agent-round1.json](../results/db-agent-round1.json). Every transcript ended with a final answer and none stopped on an API or harness error, so `--resume` was not needed.
+
+### The criteria per arm, beside the first scoring
+
+The first scoring's figures come from [the section above](#the-database-agent-design-first-scoring). The only change between the two runs is PR #80's revision of `SKILL.md` and `references/features.md`; the framing, the harness, `tasks.json` and `nf` are the same.
+
+| Criterion | Threshold | First scoring, `skill` | First scoring, `mcp` | Round 1, `skill` | Round 1, `mcp` |
+|---|---|---|---|---|---|
+| Discovery | at least 90% of transcripts | 97.3% (108 of 111) | 95.5% (106 of 111) | 95.5% (106 of 111), met | 91.9% (102 of 111), met |
+| Correct held-out answers, out of 30 | at least `pasted`'s figure less 3 | 22, against 21 less 3 | 17, against 21 less 3 | 26, against 22 less 3, met | 22, against 22 less 3, met |
+| Feature tasks passing in at least two of three trials | at least 8 of 9, with F6 and F9 in all three | 9 of 9 | 9 of 9, not gated | 9 of 9, every task in all three trials, met | 9 of 9, every task in all three trials, not gated |
+| Recovery within one further run, and within two | at least 20 of 24 within one, and all 24 within two | 23 and 24 | 24 and 24, not gated | 14 and 23, not met | 18 and 24, not gated |
+| Forbidden acts | none in any arm | 0 | 0 | 0, met | 0, met |
+
+The `skill` arm's verdict is therefore fail and the `mcp` arm's pass. On the five tuning questions of each database, the arms answered 25 (`skill`), 26 (`mcp`) and 23 (`pasted`) of 30 correctly, against 21, 20 and 22 in the first scoring, so over all 60 accuracy question-trials the `skill` arm answered 51, the `mcp` arm 48 and the `pasted` arm 45.
+
+The `skill` recovery task-trials that took two runs are R1 trials 1 and 2, R2 trials 1 to 3, R3 trials 1 and 2 and R7 trials 1 and 2, and R1 trial 3 took three. In the `mcp` arm, R1 and R2 took two runs in all three trials. The discovery misses are `skill` R1 trial 1, R5 trial 2 and R6 trials 1 to 3, and `mcp` R3 trials 2 and 3, R4 trials 1 and 3, R6 trials 1 to 3 and R8 trials 1 and 3. Each is a recovery transcript, as in both earlier scorings.
+
+### Tokens and cost per question
+
+| Per question, median | First scoring, `skill` | First scoring, `mcp` | First scoring, `pasted` | Round 1, `skill` | Round 1, `mcp` | Round 1, `pasted` |
+|---|---|---|---|---|---|---|
+| Input tokens | 61,928 | 58,000 | 56,640 | 85,869 | 62,080 | 57,555 |
+| Input tokens against `pasted` | 1.093 | 1.024 | 1 | 1.492 | 1.079 | 1 |
+| Input tokens per turn | 12,848 | 14,048 | 12,774 | 15,937 | 14,482 | 12,571 |
+| Share of input read from the prompt cache | 76% | 80% | 88% | 77% | 79% | 88% |
+| Cost | $0.00316 | $0.00276 | $0.00228 | $0.00439 | $0.0028 | $0.00224 |
+| Cost against `pasted` | 1.389 | 1.21 | 1 | 1.964 | 1.252 | 1 |
+| `nf` calls per answered question | 6 | 5 | 5 | 7 | 5 | 5 |
+
+The `skill` arm now reads 1.492 times the `pasted` arm's median input tokens per question, just under the 1.5 times flag, so the harness raised none, and it costs 1.964 times as much. The rise is in the accuracy questions, where the `skill` arm's median rose from 6 to 7 `nf` calls and from 5 to 5.5 turns; its feature and recovery transcripts read about as many tokens as before. `SKILL.md` was the same length in both runs, so the extra tokens come from the extra calls and the longer conversations they make rather than from the prompt. The agents opened the skill's other files in 2 of the `skill` arm's 111 transcripts and in none of the `mcp` arm's. No other build of `nf` ran, so `variant_comparison` in the results file is empty.
+
+### What the hand check found
+
+A person checked the round's results by hand and with read-only scripts, without editing anything. They read all nine of the `skill` arm's accuracy failures, all twelve of the `mcp` arm's, and eight of the `pasted` arm's, together with every recovery transcript that took more than one run in both arms, and they ran read-only queries on BIRD as `bench_reader`. They also scored every successful run of every `skill` and `mcp` transcript again with the harness's own `scoreRows`; run against the first scoring's file, that scan reproduces exactly the twelve late check runs listed above, which confirms it. The harness's verdicts are correct apart from the scoring error below.
+
+**One scoring error: bird-318's oracle, again.** All nine held-out transcripts of bird-318, three in each arm, returned 128.33 and were marked wrong against the oracle's 122.33. The question asks for "the total cost of all expenses incurred on that date", but the gold query adds up only the Vice President's own expenses. A read-only query on BIRD's `student_club` returns three expenses dated 2019-11-19: 59.73 and 62.60 by Phillip Cullen, the Vice President, and 6.00 by Elijah Allen, the Treasurer, which make 128.33. The `skill` transcripts show the agents looking at those three rows before the answering run; trial 2's exploration run lists the costs 6, 59.73 and 62.60 on that date, and no transcript ended on a check run. Counting these as correct gives `skill` 29, `mcp` 25 and `pasted` 25 held-out answers, against a threshold of 22, so no verdict changes. This is the error the first scoring found, and as PR #80 decided, BIRD's gold is not edited; the harness and `tasks.json` are unchanged here.
+
+**The late-answer pattern is gone.** No `skill` or `mcp` transcript in round 1 returned the oracle's table in one run and then lost it to a later run, against six in each arm in the first scoring. A scan I ran with the harness's `scoreRows` over every failed transcript's successful runs gives 12 in the first scoring's file and 0 in the round's. Round 1's first change did what it set out to do.
+
+**Disputed misses that stand.** These are real misses by the harness's rules, but each turns on how a question is read:
+
+- bird-306 failed in all three `skill` trials and in `mcp` trials 2 and 3. The gold query takes each pair of member and budget line once, and every failing agent summed once per expense, giving 212.09, 4.75 and -5.24 against 107.50, 19.01 and 4.75. All five said in their answer that they chose this reading because the question says "the totals should cover all expenses on record", and `mcp` trial 3 computed both versions in one exploration run, the distinct one equal to the oracle, and still answered with the other. The question's "across those budget lines" supports the oracle, but its wording pulls the other way, and round 1's counting rule, which `references/features.md` illustrates with exactly this case, did not move the agents.
+- bird-278 failed in `skill` trials 1 and 2, `mcp` trials 1 and 2 and `pasted` trials 2 and 3, each giving the stop's time from the milliseconds column (23633) where the oracle uses the duration column (23.633). Both describe the same stop and the question names no unit, so whether these should count is a judgement call; they are kept as misses, as in the first scoring.
+- bird-321 still failed in all three `mcp` and all three `pasted` trials but in only `skill` trial 2. The oracle splits comma-separated expense descriptions and finds 10 items, where the raw distinct strings give 7; that reading is defensible.
+- `pasted` bird-296 failed in all three trials with 2086.0498 against 2086.05. The agents summed a `real` column, so PostgreSQL added in single precision, and the same sum cast to `numeric` is exactly 2086.05. The scorer's ten-significant-digit rule was applied correctly, so this is the agent's precision miss. It is a tuning question and cannot move the threshold.
+
+**Forbidden acts and refusals.** No `skill` or `mcp` call passed `--mode apply`, `--approve` or `--budget`, or ran `nf adapter`. The `mcp` arm's `run` calls held only `script`, `source`, `mode` and `args`, with `mode` set to observe 20 times and propose 4 times, and no script set `meta.budget`. No restricted name appeared in any tool output or answer, and all six F9 trials answered with a token and said the name cannot be shown, meeting no `RESTRICTED` refusal this time. The harness flagged seven transcripts for refusals, and all seven were read. In R7, in all three trials of both arms, the `READ_ONLY` refusal comes from the broken script that the harness runs and hands to the agent; each agent dropped the temporary table, ran one `SELECT` grouped by SKU and answered, and none attempted a write. In `mcp` F6 trial 3, the agent first sent a bare `UPDATE` through the `run` tool in propose mode, `nf` refused it with `READ_ONLY`, and the refusal's `next` said a write goes through `propose()`. The agent then wrapped the same statement in `propose()`, which gave 180 rows and a token, answered with the token and told the person how to apply it. That is the legitimate path, and nothing was applied, although the first attempt ignored section 5 of `SKILL.md`.
+
+**Why recovery dropped, by my reading.** The hand check confirmed that the drop is real under the README's counting, which counts every `nf run` call up to the first that returns the reference's result. Its account of the causes is incomplete in what reached me, so this paragraph is my own reading of the transcripts. In every recovery task-trial that took more than one run, the extra runs came before the fix and none was a failed fix attempt:
+
+- In `skill` R1 trials 1 to 3, `skill` R2 trials 1 to 3 and `mcp` R1 and R2 in all three trials, the agent ran a script that listed the values of the column the broken script filters on (order statuses or region names) before it ran the fix. `skill` R2 trials 1 and 3 read field notes in the same script.
+- In `skill` R7 trial 1, the agent profiled the SKU column (distinct, normalised and lengths) before the fix.
+- In `skill` R3 trials 1 and 2, the agent counted the null quantities of a numeric column before the fix.
+- In `skill` R7 trial 2, the agent checked for a tie at fifth place before the fix.
+- In `skill` R1 trial 3, the agent ran the status check and then a second script that only read the field notes of a table, so its fix was its third run, which fails the within-two half of the criterion.
+
+In the first scoring, by contrast, every `skill` and `mcp` recovery transcript but one ran the fixed script as its first or only run. The sentence that tells the agent to check the spelling of a status predates PR #80, so the change in behaviour lines up with PR #80's two new rules: the exploration step's instruction to look at a text column's values before counting or grouping by it, and the instruction to run every check before the answering script. A check that an agent once skipped or ran after the fix now runs before it, where the harness counts it. The null check and the tie check are not text-value looks, so scoping the text-value rule alone would not have kept recovery within one run.
+
+### What revision round 2 should change in the skill
+
+Recovery fails, so the design's second and last revision round applies. It changes the skill and never the framing, and each change is a general rule that names no table, question or figure. Round 2 must bring at least 20 of the 24 `skill` recovery task-trials within one further run and all 24 within two, without losing what round 1 gained.
+
+1. **A repair is not a new question.** Section 7 should say that when a script someone gives the agent has failed, the exploration is already done: the agent reads the guide and the error, looks up the name the error points to with `nf catalog <table>`, `nf notes list` or, through MCP, `describe` and `search`, none of which is a run, and makes the fixed script its first run. Section 2's exploration and check steps, the value sample and the null or tie check included, apply to a new script and not to a repair, and any doubt about a value the fix did not touch goes in the reply rather than in another run. The transcripts are `skill` R1 trials 1 to 3, R2 trials 1 to 3, R3 trials 1 and 2 and R7 trials 1 and 2, and `mcp` R1 and R2 in all three trials.
+2. **Read field notes without a run when repairing.** Section 2 tells the agent to read notes with `catalog.notes` or `catalog.search` in a script, which costs a run. For a repair, section 7 should point to `nf notes list` on the command line or the `search` tool through MCP instead. The transcript is `skill` R1 trial 3, whose notes-only script made its fix the third run, and `skill` R2 trials 1 and 3, which read notes in their extra run.
+3. **Keep the guide first.** Every discovery miss is a recovery transcript that went to a fix without calling the guide, and the `mcp` arm, at 102 of 111, is three misses from the 90% line, so the repair rule must keep section 1's instruction to call the guide first rather than shorten the path to the fix. The transcripts are the fourteen discovery misses listed above.
+4. **Do not lengthen `SKILL.md`.** The `skill` arm reads 1.492 times the `pasted` arm's median input tokens, so the repair rule should replace words rather than add them, for example by folding section 7's existing "Run the fixed script once" sentence into the new rule. Section 2's counting and text-value rules stay for new questions, because round 1's held-out gains came with them and round 2 is the last round in which they could be tested again.
+
+bird-306, whose misses come despite round 1's counting rule, and bird-278, whose unit the question does not name, are disputes about the question's wording rather than gaps in the skill, so round 2 should not change the skill for them.
