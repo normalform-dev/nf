@@ -13,19 +13,19 @@ Run `nf guide`, or call the `guide` tool through MCP, before you write a script.
 
 When `nf` stops with `NO_CONFIG`, it found no `nf.yaml`. Ask the person where the file is and pass it with `--config`; do not write one yourself.
 
-## 2. Answer in three runs
+## 2. Explore, answer, check
 
 **Read the question before you write the script.** List every condition it sets (the filters, the time range, the grouping, the ordering, any limit such as "the top three", what to do with ties, the unit of each value, and the unit of each count) and the columns it asks for, in the order it names them. Every condition must appear in the SQL, and those columns are what the script returns.
 
 **Count the unit the question counts.** "How many customers" counts distinct customers, and "how many orders" counts orders. A join repeats a thing once for each row it matches, so when the question counts things, count their distinct key, such as `COUNT(DISTINCT c.customer_id)`, rather than the joined rows, and when it adds up a value of each thing, take each thing once, such as from a subquery of distinct keys, before you sum.
 
-Then most questions take three steps, each one `nf` call:
+Then most questions take three steps, of which the first two are `nf` calls:
 
-1. **Explore.** Find the tables and columns the question needs. Read the field notes about them first, with `catalog.notes(table)` or `catalog.search`. `nf catalog` lists the tables, `nf catalog <table>` gives one table's columns and keys, and a small script with `catalog.search`, `catalog.sample` or `catalog.profile` finds a column by meaning. Through MCP, use `search` and `describe`. Run a small query to check a value you are unsure of, such as the spelling of a status. Before you count or group by a text column, look at a sample of its values, because one value may hold several items, such as a list separated by commas, or one thing may be spelled several ways. Decide from the question what one thing is, and split or normalise the values in SQL so that each thing counts once.
+1. **Explore.** Find the tables and columns the question needs. Read the field notes about them first, with `catalog.notes(table)` or `catalog.search`. `nf catalog` lists the tables, `nf catalog <table>` gives one table's columns and keys, and a small script with `catalog.search`, `catalog.sample` or `catalog.profile` finds a column by meaning. Through MCP, use `search` and `describe`. Run a small query to check a value you are unsure of, such as the spelling of a status. Before you count or group by a text column, look at a sample of its values, because one value may list several items, or one thing may be spelled several ways. Decide from the question what one thing is, and split or normalise the values in SQL so that each thing counts once.
 2. **Answer with one script.** Aggregate in SQL, run independent statements with `parallel`, and return the answer itself. Pipe the script to `nf run -` as the guide shows, or pass its text to the `run` tool.
-3. **Check the envelope.** Read `ok`, `result` and `warnings`: a call cut at its row limit means the answer may be incomplete, so fix the script rather than report it. Read `evidence` to confirm that each figure comes from the statement you meant.
+3. **Check the answering run's envelope.** Read `ok`, `result` and `warnings`: a call cut at its row limit means the answer may be incomplete, so fix the script rather than report it. Read `evidence` to confirm that each figure comes from the statement you meant.
 
-**The answering run comes last.** Whoever asked takes the result of your last run that succeeded as the answer, whether you ran it with `nf run` or the `run` tool. Run every other script, such as a check, an exploration or one that writes a field note, before the answering script. If you run anything after the answering run, run the answering script again as your last run, so that its result is the answer table.
+**The answering run comes last.** Whoever asked takes the result of your last run that succeeded, through `nf run` or the `run` tool, as the answer. Run every other script, such as a check, an exploration or a note, before the answering script, and if you run anything after it, run the answering script again last.
 
 ### The script's result is the answer
 
@@ -43,7 +43,7 @@ Whoever asked reads the script's result as the answer table, so it holds exactly
 
 ## 4. Keep the field notes as your working memory
 
-Field notes are what agents have learned about a database, kept for the next run. A note that a run wrote is accepted on its behalf by default, so it is guidance, not ground truth. [references/notes.md](references/notes.md) shows the calls.
+Field notes are what agents have learned about a database, kept for the next run. By default `nf` accepts each note a run writes on the run's behalf, so a note is guidance, not ground truth. [references/notes.md](references/notes.md) shows the calls.
 
 - **Read them before you explore,** and check what a note says against the data before you rely on it.
 - **Never report a note's content as the answer.** Every figure you report comes from a statement in this run's evidence, never from a note's text.
