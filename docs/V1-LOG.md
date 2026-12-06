@@ -901,9 +901,9 @@ This is revision round 1 of the database-agent evaluation, whose first scoring i
 - BIRD's gold for bird-318 is not edited, because the benchmark's gold is not ours to edit, and correcting it adds 3 to every arm and changes no verdict.
 - Discovery keeps counting recovery transcripts, because changing which transcripts discovery counts after seeing the results would move a criterion.
 
-## The spec draft brought up to date for outside review (PR #82)
+## The spec draft brought up to date with `main` (PR #82)
 
-The spec draft in `docs/spec/README.md` goes next to two outside reviewers, one of them an MCP Toolbox maintainer, so it now describes the contracts as they are on `main`. It is draft 0.2, and its new section 20 lists what changed since draft 0.1. No code and no contract shape changed, no model was called, and nothing was sent: the review request and the Toolbox proposal stay unsent drafts.
+The spec draft in `docs/spec/README.md` now describes the contracts as they are on `main`. It was written for two outside reviewers; after Adam took the outside reviews out of phase 5 (PR #85), it is kept accurate for whenever someone reviews it, and its status line says no review is scheduled. It is draft 0.2, and its new section 20 lists what changed since draft 0.1. No code and no contract shape changed, no model was called, and nothing was sent: the review request and the Toolbox proposal stay unsent drafts.
 
 **What changed in the spec draft.**
 

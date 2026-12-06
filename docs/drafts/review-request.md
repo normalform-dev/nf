@@ -14,7 +14,7 @@ The spec draft is attached, with the files it relies on: **[attachments or a lin
 
 I am asking you because of your work on **[one sentence for this reviewer, from the note below]**. A review of the part closest to that work would help most, which for you is **[the sections for this reviewer, from "Where to point each reviewer" below]**, and I would especially value your answer to **[the two or three questions for this reviewer, from the same place]**. A short list of problems is as useful as a long review.
 
-Whatever you raise will be either changed in the spec or answered in it, and I will send you the result. The project's roadmap counts two outside reviews as part of its standardization gate, so I would like to record your review there, with your name only if you agree. If you would rather not, or have no time, a one-line reply is fine.
+Whatever you raise will be either changed in the spec or answered in it, and I will send you the result. I would like to record your review in the project, with your name only if you agree. If you would rather not, or have no time, a one-line reply is fine.
 
 Thank you,
 Adam
@@ -47,7 +47,7 @@ Section numbers below are those of draft 0.2 of the [spec draft](../spec/README.
 
 ## Note for Adam: candidate reviewers
 
-The phase 5 gate in [ROADMAP.md](../ROADMAP.md#phase-5-standard) needs two outside reviewers, and one of them must be an MCP Toolbox maintainer. The candidates below were found from public sources on 5 December 2026. Nobody's availability, interest or conflicts were checked.
+Two outside reviews, one of them by an MCP Toolbox maintainer, are no longer part of any phase's gate: Adam took them out of phase 5 on 6 December 2026, and [ROADMAP.md](../ROADMAP.md#not-scheduled) lists them as not scheduled. This note stays for when he chooses to ask. The candidates below were found from public sources on 5 December 2026. Nobody's availability, interest or conflicts were checked.
 
 ### MCP Toolbox maintainers (one is required)
 
