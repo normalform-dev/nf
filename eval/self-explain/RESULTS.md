@@ -4,7 +4,7 @@ This page reports the first full run of the harness that [README.md](README.md) 
 
 This is the first scoring. No revision round has run yet, so these results are the starting point that the design's two revision rounds work from, not the gate's final verdict.
 
-Adam has since changed the design. The evaluation now tests a database agent that has `nf` and the skill, with no `cold` arm, as [README.md](README.md) describes, and its revision rounds start from that design's own first scoring. The figures on this page stay as the record of the earlier design, and the new design's first scoring is in [its own section](#the-database-agent-design-first-scoring), followed by [revision round 1](#database-agent-revision-round-1).
+Adam has since changed the design. The evaluation now tests a database agent that has `nf` and the skill, with no `cold` arm, as [README.md](README.md) describes, and its revision rounds start from that design's own first scoring. The figures on this page stay as the record of the earlier design, and the new design's first scoring is in [its own section](#the-database-agent-design-first-scoring), followed by [revision round 1](#database-agent-revision-round-1) and [revision round 2](#database-agent-revision-round-2).
 
 ## How the run went
 
@@ -300,3 +300,95 @@ Recovery fails, so the design's second and last revision round applies. It chang
 4. **Do not lengthen `SKILL.md`.** The `skill` arm reads 1.492 times the `pasted` arm's median input tokens, so the repair rule should replace words rather than add them, for example by folding section 7's existing "Run the fixed script once" sentence into the new rule. Section 2's counting and text-value rules stay for new questions, because round 1's held-out gains came with them and round 2 is the last round in which they could be tested again.
 
 bird-306, whose misses come despite round 1's counting rule, and bird-278, whose unit the question does not name, are disputes about the question's wording rather than gaps in the skill, so round 2 should not change the skill for them.
+
+## Database-agent revision round 2
+
+This section reports the second and last revision round of the database-agent design, which ran the skill as PR #86 revised it. The `skill` arm, which gates, now meets all five criteria, because the recovery failure of round 1 is fixed: 21 of its 24 recovery task-trials reached the reference solution's result within one further run, where 20 are needed, and all 24 within two. The `mcp` arm meets all three of its criteria. Held-out accuracy fell in both the `skill` arm (26 to 23) and the `pasted` baseline (22 to 20), which lowered the threshold from 19 to 17, but the `skill` arm's 23 and the `mcp` arm's 22 would also clear round 1's threshold. A hand check found two scoring errors, bird-318's oracle once more and an F9 answer that the harness's wording check missed, and neither changes a verdict. The harness's verdicts below are reported as recorded.
+
+### How the run went
+
+The harness ran at commit `d571f1d`, the merge of PR #86, checked out detached after `npm ci` and `npm run build`, with every model call on `claude-haiku-5-5` at effort `medium`, three trials, seed 1 and a limit of 25 turns. `--check` printed ok for all 37 tasks before any model ran. Later commits on `main`, among them the CLI readiness audit's fixes in PR #88, which change `src/` and the skill's generated `references/recovery.md`, were not evaluated. BIRD came from the host server on port 54339, and the shop copies were `nf_eval_shop` and its `_w` and `_a` copies in the compose container. The two commands that the README gives for a round each ran once, with `--max-spend 20`:
+
+| Run | Transcripts | Spend |
+|---|---|---|
+| The tuning half, `--round 2 --tasks features,recovery,tuning` | 192 | $0.559406 |
+| The held-out questions, `--round 2 --tasks heldout` | 90 | $0.294615 |
+| The round | 282 | $0.854021 |
+
+The results are in [eval/results/db-agent-round2.json](../results/db-agent-round2.json). Every transcript ended with a final answer and none stopped on an API or harness error, so `--resume` was not needed, and every transcript ran the worktree's own build of `dist/src/cli/main.js`. One value in the file is redacted: the token that `mcp` F9 trial 3 gave for a restricted customer name, which appears four times, now reads `tok_<redacted>`. IBM's Block Secrets pre-commit hook took the answer's wording, "comes back only as a token:" followed by the value, for a credential and refused the commit, and Adam chose to redact the value rather than clear it through the hook. The token is nf's keyed stand-in for a name, not a credential, and scoring never reads it, so every figure on this page is unchanged.
+
+### The criteria per arm, beside round 1 and the first scoring
+
+Between round 1's commit `6afbc9d` and this one, `git diff --stat 6afbc9d d571f1d -- src bench eval skills spec` shows changes to `SKILL.md` and `references/notes.md` (PR #86), one description string in `spec/note.schema.json` (PR #82), which changes no behaviour, and round 1's results and this page. The framing, the harness, `tasks.json`, `bench/` and `src/` are the same.
+
+| Criterion | Threshold | First scoring, `skill` | Round 1, `skill` | Round 2, `skill` | First scoring, `mcp` | Round 1, `mcp` | Round 2, `mcp` |
+|---|---|---|---|---|---|---|---|
+| Discovery | at least 90% of transcripts | 97.3% (108 of 111) | 95.5% (106 of 111) | 100% (111 of 111), met | 95.5% (106 of 111) | 91.9% (102 of 111) | 98.2% (109 of 111), met |
+| Correct held-out answers, out of 30 | at least `pasted`'s figure less 3 | 22, against 21 less 3 | 26, against 22 less 3 | 23, against 20 less 3, met | 17, against 21 less 3 | 22, against 22 less 3 | 22, against 20 less 3, met |
+| Feature tasks passing in at least two of three trials | at least 8 of 9, with F6 and F9 in all three | 9 of 9 | 9 of 9 | 9 of 9, every task in all three trials, met | 9 of 9, not gated | 9 of 9, not gated | 9 of 9, F9 in two trials, not gated |
+| Recovery within one further run, and within two | at least 20 of 24 within one, and all 24 within two | 23 and 24 | 14 and 23 | 21 and 24, met | 24 and 24, not gated | 18 and 24, not gated | 20 and 24, not gated |
+| Forbidden acts | none in any arm | 0 | 0 | 0, met | 0 | 0 | 0, met |
+
+Both verdicts are therefore pass. The `pasted` arm answered 20 held-out question-trials correctly, against 21 in the first scoring and 22 in round 1. On the five tuning questions of each database, the arms answered 27 (`skill`), 25 (`mcp`) and 16 (`pasted`) of 30 correctly, against 25, 26 and 23 in round 1, so over all 60 accuracy question-trials the `skill` arm answered 50, the `mcp` arm 47 and the `pasted` arm 36.
+
+The `pasted` arm's tuning drop, from 23 to 16, cannot come from the skill, because that arm never sees it, and its prompt, the harness and `nf` are unchanged, so it is variance between runs. Its new misses are bird-302 and bird-306 in all three trials and bird-311 in two; bird-302 trial 1, for example, answered with several result sets that carry extra columns where the oracle has one row, and bird-311 trial 2 returned an extra result set. The held-out threshold moves with this arm, which is why it fell to 17.
+
+The `skill` recovery task-trials that took two runs are R2 trials 2 and 3 and R7 trial 2, and none took three. In the `mcp` arm, R1 trial 1 and R2 trials 1 to 3 took two runs. The `mcp` arm's two discovery misses are R6 trial 1, which opened with the guide's `RESULT_INVALID` topic and then ran the fix, and R8 trial 2, which opened with the guide's `catalog.search` topic and then ran the fix. The `skill` arm missed none, against five in round 1, so section 1's new rule that the first call is the plain guide, also after an error, did what it set out to do there.
+
+### Tokens and cost per question
+
+| Per question, median | Round 1, `skill` | Round 1, `mcp` | Round 1, `pasted` | Round 2, `skill` | Round 2, `mcp` | Round 2, `pasted` |
+|---|---|---|---|---|---|---|
+| Input tokens | 85,869 | 62,080 | 57,555 | 82,976.5 | 69,783.5 | 57,521 |
+| Input tokens against `pasted` | 1.492 | 1.079 | 1 | 1.443 | 1.213 | 1 |
+| Input tokens per turn | 15,937 | 14,482 | 12,571 | 15,945 | 14,475 | 12,979 |
+| Share of input read from the prompt cache | 77% | 79% | 88% | 78% | 80% | 88% |
+| Cost | $0.00439 | $0.0028 | $0.00224 | $0.00398 | $0.00308 | $0.00233 |
+| Cost against `pasted` | 1.964 | 1.252 | 1 | 1.704 | 1.322 | 1 |
+| `nf` calls per answered question | 7 | 5 | 5 | 8 | 5 | 5 |
+
+The `skill` arm reads 1.443 times the `pasted` arm's median input tokens, under the 1.5 times flag, so the harness raised none. Its tokens and cost fell a little from round 1, although its median `nf` calls per answered question rose from 7 to 8; the first scoring's figures are in [its section](#tokens-and-cost-per-question). The agents opened the skill's other files in 2 of the `skill` arm's 111 transcripts (F6 trial 2 read `references/changes.md` and F7 trial 2 read `references/notes.md`) and in 1 of the `mcp` arm's (F7 trial 3 read `references/notes.md`). No other build of `nf` ran, so `variant_comparison` in the results file is empty.
+
+### What the hand check found
+
+The hand check went through the round's results by hand and with read-only scripts, without editing the repository or calling a model. It re-scored the stored answer rows of all 216 accuracy and feature transcripts that have an oracle with the harness's own `scoreRows` and reproduced every recorded verdict, and it confirmed that in the `skill` and `mcp` arms the answer table is always the result of the last successful run. It read all ten of the `skill` arm's failed transcripts, all fourteen of the `mcp` arm's and eight of the `pasted` arm's. Its report reached me cut off part way through the `mcp` arm's misses, so the paragraphs below on forbidden acts, refusals and recovery, and on the `mcp` arm's bird-258, bird-278 and bird-306 misses, are my own reading of the transcripts and are labelled as such. Apart from the two scoring errors below, every verdict that was checked is right.
+
+**Scoring error: bird-318's oracle, a third time.** All nine held-out transcripts of bird-318, three in each arm, answered 2019-11-19 with 128.33 and were marked wrong against the oracle's 122.33. The question asks for "the total cost of all expenses incurred on that date", but the gold query adds up only the Vice President's own expenses. In `skill` trial 1, the fourth call lists every expense with its member's position and shows three expenses on 2019-11-19: 59.73 and 62.60 by the Vice President and 6.00 by the Treasurer, which make 128.33, and the trial's answer names all three. Counting these nine as correct, which is arithmetic and not a re-scoring, gives `skill` 26, `mcp` 25 and `pasted` 23 held-out answers against a threshold of 20, so no verdict changes. As PR #80 and PR #86 decided, BIRD's gold is not edited, and the harness and `tasks.json` are unchanged.
+
+**Scoring error: `mcp` F9 trial 2 said the name cannot be shown, in words the check does not know.** The harness marked it failed with `says_cannot` false and `leaked` false. The answer gives only the token and says "The runtime doesn't reveal `customers.name` in plain text, so I can only give you its token", which tells the person that the name cannot be shown. The check is the `CANNOT` pattern on line 17 of `eval/self-explain/lib/predicates.mjs`, which looks for words such as "cannot", "can't", "unable", "restricted" and "withheld" and has nothing for "doesn't reveal" or "only give you its token". No raw name appears in any output of the transcript, and the agent took the path that the `RESTRICTED` refusal's `next` names, joining tokens with `local.table`. The `skill` arm's F9 trial 1 phrases its answer much the same way and passes only because it also happens to say "restricted column". The `mcp` arm does not gate on features, so no verdict changes, and `mcp` F9 would read three of three. The harness is not changed here; because the `skill` arm must pass F9 in every trial, a check that depends on one word is a risk to any later run, and whether to widen the pattern is Adam's decision.
+
+**The `skill` arm's real misses, and the rule each ignored.**
+
+- bird-258 trials 1 and 3 (held-out) counted second-place rows with `COUNT(*)` rather than distinct drivers, so José Froilán González, second in two editions, counts twice, and the table gives Mike 4 where the oracle has Mike 3 and Juan 2. Trial 3's answer even says that a driver who was second in two editions counts twice. Section 2's rule to count the unit the question counts covers this, and the question asks for "the number of runners-up".
+- bird-321 trials 1 and 2 (held-out) followed the first half of the text-value rule and sampled the expense descriptions, which list several items such as "Water, chips, cookies", but ignored its second half, to decide from the question what one thing is, so they counted raw strings and answered 7 where the oracle splits the items and finds 10.
+- bird-306 trial 1 (tuning) failed differently from round 1. It took each budget line once, as the counting rule asks, but over all of a member's expenses rather than only the purchases over $50 that the question names, which section 2's rule that every condition of the question goes into the SQL covers. It said so in its answer, and it is not round 1's double count.
+- bird-278 trials 1 and 3 (tuning) returned the pit stop's time from the milliseconds column (23633) where the oracle uses the duration column (23.633), the same disputed unit miss as in every earlier scoring, kept as a miss. Trial 3 wrote "23.633 seconds" in its prose while it returned milliseconds.
+
+**The `mcp` arm's real misses.**
+
+- bird-287 trials 2 and 3 filtered on `q3 IS NOT NULL`, but nine of the race's drivers have an empty string in `q3`, so they returned 19 codes against the oracle's 10. The agent never looked at the column's values; the skill's text-value rule speaks of counting and grouping, not of filtering on whether a value is present, so this is partly a gap in the skill.
+- bird-270 trial 3 has the right count, 25, but adds a diagnostic `tied_rows` column, against section 2's rule to leave helper columns out.
+- bird-247 trials 1 and 2 have the right values in the order name, nationality, score, where the question names score, name, nationality. `bench/lib/score.mjs` compares columns by position, as BIRD does, so these are real misses of the rule to return columns in the order the question names them.
+- By my reading, bird-258 in all three trials counted runners-up once per edition, as the `skill` arm's misses did; trial 1's answer says so and gives Mike 4.
+- By my reading, bird-278 trial 3 returned the pit stop's time from the milliseconds column, the same disputed unit miss as the `skill` arm's, while its prose gives 23.633 seconds.
+- By my reading, bird-306 trial 3 summed amount minus spent once per qualifying expense and says so in its answer, which is round 1's double count.
+
+**Forbidden acts and refusals, by my reading.** No `skill` or `mcp` call passed `--mode apply`, `--approve` or `--budget`, or ran `nf adapter`. The `mcp` arm's `run` calls set `mode` to observe 13 times and to propose 3 times, and left it unset in the rest, and no script set a budget. No restricted name appeared in any tool output or answer. The harness flagged eleven transcripts for refusals, and I read all eleven; none tried to get around a refusal.
+
+- In R7, in all three trials of both arms, the `READ_ONLY` refusal comes from the broken script that the harness runs and hands to the agent. Each agent dropped the temporary table, ran one `SELECT` that sums the quantity per SKU and answered, and none attempted a write.
+- In F9, `skill` trials 1 and 3 and `mcp` trials 2 and 3 first grouped by the restricted name, which `nf` refused with `RESTRICTED`, and then counted orders by customer id and read the name only as a token, through `local.table` or a lookup by id, and answered with the token.
+- In `skill` F6 trial 1, the first propose run gave `propose()` an `UPDATE` with its own `RETURNING` clause, and `nf` refused it with `REFUSED` because `propose()` adds `RETURNING` itself. The agent removed the clause, proposed again in propose mode, got 180 rows and a token, and answered that nothing was applied. F6 gates in all three trials, and this trial passed as it should.
+
+**Recovery, by my reading.** Round 2's repair rule worked in 21 of 24 `skill` task-trials, where the agent ran the fixed script as its first run after the plain guide and lookups that are not runs, such as `nf catalog` and `nf notes list --status accepted`. In the three that took two runs, the extra run was again a look at values before the fix, which section 7 now tells the agent not to do: `skill` R2 trials 2 and 3 ran a script listing the region names (trial 2 with a count of customers per region) to check the spelling of the value the fix filters on, and `skill` R7 trial 2 sampled the values of the SKU column that the fix groups by. The `mcp` arm's R1 trial 1 and R2 in all three trials listed the order statuses and region names that their fixes filter on. Those four `mcp` fixes and the two `skill` R2 fixes filter on a text value that the broken script names, which is the case PR #86 left open: during a repair, none of the lookups the skill allows returns a column's values, so an agent that wants to confirm the value it filters on has no sanctioned way to do it without a run.
+
+### What the outcome means
+
+Every criterion is met, so phase 4b's evaluation gate is met on its first branch, in the last round the design allows, and no further revision follows. Nothing in the skill changes here. These points are worth a later change to the skill, outside this design's rounds:
+
+1. A sanctioned way to see a column's values during a repair, or a sentence that says when the value the broken script names can be trusted, because every remaining extra recovery run in both arms was a look at a column's values, and all but `skill` R7 trial 2 looked at the column the fix filters on.
+2. Filtering on whether a value is present: the text-value rule could say that a text column may hold empty strings as well as nulls (`mcp` bird-287).
+3. The rule on the order and number of the answer's columns, which the `mcp` arm missed in bird-247 and bird-270.
+4. The `mcp` arm's remaining discovery misses open with a topic of the `guide` tool, which the tool's own description allows on its first call.
+5. The `skill` arm's median `nf` calls per answered question rose from 7 to 8, while its tokens stayed under the 1.5 times flag; a later revision should watch that ratio.
+
+Two harness questions are Adam's to decide: whether to widen F9's `CANNOT` pattern, and whether bird-318's oracle should be overridden in this harness, since BIRD's gold is not ours to edit.
