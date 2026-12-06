@@ -92,6 +92,7 @@ Clone the repository, build `nf`, and put the `nf` command on your PATH:
 ```bash
 git clone https://github.com/normalform-dev/nf.git
 cd nf && npm ci && npm run build && npm link
+nf --version
 ```
 
 Next, let Claude Code set up the rest and show you around. Start it in the `nf` folder you just cloned and paste this prompt:
@@ -102,7 +103,7 @@ Next, let Claude Code set up the rest and show you around. Start it in the `nf` 
 ```text
 Set up NormalForm (nf) in this folder and show me how it works. This folder is a clone of the NormalForm repository, and `nf` is already on my PATH.
 
-1. Install the NormalForm skill: link skills/normalform into ~/.claude/skills/normalform, as docs/guides/coding-agents.md shows. A newly linked skill may load only in the next session, so read skills/normalform/SKILL.md now and follow it for the rest of this session.
+1. Install the NormalForm skill with `npx skills add normalform-dev/nf --skill normalform -g -a claude-code -y`. A newly linked skill may load only in the next session, so read skills/normalform/SKILL.md now and follow it for the rest of this session.
 2. Work through docs/quickstart.md step by step, running each command. Its first steps start the PostgreSQL test server with the sample shop database (`npm run db:up && npm run db:seed`, which needs Podman or Docker). Tell me if any output differs from what the page shows.
 3. Give me a tour of the nf CLI and its capabilities, running each step against the sample shop with `--config examples/nf.yaml`: `nf guide`, `nf catalog`, a question you answer with one script of your own, the envelope and its evidence, the budgets, `nf runs`, a field note that your script writes and `nf notes list`, and a proposed change that you stop at with its token (never apply it). Finish by explaining how `nf mcp` serves the same runs to an MCP client, as docs/mcp.md shows. Explain in a sentence or two what each step shows.
 ```
@@ -115,10 +116,10 @@ To do the same by hand, follow the [quickstart](docs/quickstart.md). It starts t
 
 An agent can use NormalForm in two ways:
 
-- **The [`normalform` skill](skills/normalform/SKILL.md), recommended.** It is a folder of instructions that teaches an agent such as Claude Code to read `nf guide` first, answer with one script, and stop at a proposed change for a person to apply. The agent runs `nf` from its shell. To install the skill for every project, link it from the top of your clone:
+- **The [`normalform` skill](skills/normalform/SKILL.md), recommended.** It is a folder of instructions that teaches an agent such as Claude Code to read `nf guide` first, answer with one script, and stop at a proposed change for a person to apply. The agent runs `nf` from its shell. To install it for every project with the [`skills`](https://github.com/vercel-labs/skills) CLI:
 
   ```bash
-  mkdir -p ~/.claude/skills && ln -s "$PWD/skills/normalform" ~/.claude/skills/normalform
+  npx skills add normalform-dev/nf --skill normalform -g
   ```
 
 - **`nf mcp`, for an MCP client that cannot install a skill,** such as Claude Desktop. It serves the same runs as the tools `guide`, `search`, `describe` and `run`, refuses apply mode, and gives the agent the skill's rules in its instructions.
