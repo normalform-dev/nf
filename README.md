@@ -94,8 +94,6 @@ git clone https://github.com/normalform-dev/nf.git
 cd nf && npm ci && npm run build && npm link
 ```
 
-`nf --version` now prints `{"version": "0.1.0"}` in any folder.
-
 Next, let Claude Code set up the rest and show you around. Start it in the `nf` folder you just cloned and paste this prompt:
 
 <details>
