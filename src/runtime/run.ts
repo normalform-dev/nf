@@ -130,6 +130,11 @@ export interface RunOptions {
   earlierLedgers?: string[];
   /** The advice of NO_SUCH_RUN when --resume or --replay names a run that is not in runsDir. */
   missingRunNext?: string;
+  /**
+   * The advice of SCRIPT_ERROR when the script calls source(name) for a source the run does not have, given the
+   * name and the run's sources. Default: pass every source with --source, as nf run takes them.
+   */
+  missingSourceNext?: (name: string, sources: string[]) => string;
   /** Warnings the caller found before the run, such as a notes folder kept from before #66, for the envelope. */
   warnings?: string[];
   /** Answer unchanged calls from this earlier run's journal. */
@@ -3229,8 +3234,41 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         ...at,
         next: `Use a name the script defines or one of the globals: ${SCRIPT_GLOBALS.join(", ")}.`,
       });
+    // source(name) for a source the run lacks: the prelude names it in the error's own field.
+    const missing = f.details as { source?: unknown };
+    if (
+      f.name === "RangeError" &&
+      typeof missing.source === "string" &&
+      missing.source !== WORKSPACE &&
+      !Object.hasOwn(opts.sources, missing.source)
+    )
+      return failWith("SCRIPT_ERROR", `${f.name}: ${f.message}`, {
+        ...at,
+        next: (opts.missingSourceNext ?? cliSourceNext)(
+          missing.source,
+          Object.keys(opts.sources),
+        ),
+      });
     return failWith("SCRIPT_ERROR", `${f.name}: ${f.message}`, at);
   }
+}
+
+/** The advice for a source the run lacks, on the command line: name every source with --source. */
+function cliSourceNext(name: string, sources: string[]): string {
+  return `A run has only the sources that --source names, or the first source in nf.yaml without it, so pass every source the script uses, the default first, such as --source ${[...sources, name].join(",")}, and set meta.sources to "many". nf sources lists the sources nf.yaml configures.`;
+}
+
+/**
+ * The advice of nf run for a source the run lacks, given the sources nf.yaml configures: --source for one that
+ * nf.yaml has, and the configured names for one it does not, such as a misspelled name.
+ */
+export function configuredSourceNext(
+  configured: string[],
+): (name: string, sources: string[]) => string {
+  return (name, sources) =>
+    configured.includes(name)
+      ? cliSourceNext(name, sources)
+      : `nf.yaml has no source ${name}. Its sources: ${configured.join(", ")}.`;
 }
 
 /**
