@@ -1,95 +1,65 @@
 ---
 name: normalform
-description: Use when answering a question from a database, investigating data, or proposing a change to data through NormalForm, either with the nf command in a shell or with the tools of nf mcp (guide, search, describe, run). It says how to learn the installed nf from nf guide, how to answer a question in three runs, how to stay inside budgets, how to recover from an error, and that only a person applies a change.
+description: Use for every question about data in a workspace where NormalForm is set up, which means a project with an nf.yaml, the nf command, or the tools of nf mcp (guide, search, describe, run). That covers everyday questions about figures, counts, totals, averages, trends, rankings, customers, orders, products, sales or any other table, as well as exploring what a database holds and proposing a change to data. It says how to read the question, write one script whose result is exactly the answer, check that result against the question, recover from an error, stay inside budgets, and that only a person applies a change.
 ---
 
 # NormalForm
 
-NormalForm answers a question about a database with one TypeScript script. The `nf` command runs the script in a sandbox, checks every database call it makes, and prints one JSON document, the envelope, which holds the answer and the evidence for it. Through MCP, `nf mcp` offers the same runs as the tools `guide`, `search`, `describe` and `run`.
-
-This skill holds judgment: how to work, and what never to do. The facts, such as the globals a script sees, each source's dialect, the limits in effect and what each error code means, come from `nf guide` for the version that is installed. Read them there each time.
+NormalForm answers a question about a database with one TypeScript script. The `nf` command runs the script in a sandbox, checks every database call it makes, and prints one JSON envelope that holds the script's result and the evidence for it. Through MCP, `nf mcp` offers the same runs as the tools `guide`, `search`, `describe` and `run`. This skill says how to work and what never to do; the facts for the installed version come from `nf guide`.
 
 ## 1. Read the guide first
 
-Run `nf guide` before you write a script, or call the `guide` tool when you work through MCP. It prints how to run a script, each source with its engine and the SQL that its portable fragments, such as `sql.decimal`, become, what this configuration allows, every script global, and the error codes. Never rely on an API you remember from somewhere else, because the guide describes this installation.
-
-The guide takes a topic for one part in full:
-
-- `nf guide script` prints every declaration a script can use.
-- `nf guide local` or `nf guide catalog.profile` prints one global or member.
-- `nf guide BUDGET_EXCEEDED` prints one error code, with its tested recovery.
-- `nf guide example revenue` prints one worked example.
+Run `nf guide`, or call the `guide` tool through MCP, before you write a script. It prints how to run a script, each source with its engine and SQL, the limits in effect, every script global and the error codes, so never rely on an API you remember from elsewhere. `nf guide <topic>` prints one part in full, such as `nf guide script`, `nf guide BUDGET_EXCEEDED` or `nf guide examples`.
 
 When `nf` stops with `NO_CONFIG`, it found no `nf.yaml`. Ask the person where the file is and pass it with `--config`; do not write one yourself.
 
 ## 2. Answer in three runs
 
-After the guide, most questions take three steps, and each step is one `nf` call.
+**Read the question before you write the script.** List every condition it sets (the filters, the time range, the grouping, the ordering, any limit such as "the top three", what to do with ties, and the unit of each value) and the columns it asks for, in the order it names them. Every condition must appear in the SQL, and those columns are what the script returns.
+
+Then most questions take three steps, each one `nf` call:
 
 1. **Explore.** Find the tables and columns the question needs. `nf catalog` lists the tables, `nf catalog <table>` gives one table's columns and keys, and a small script with `catalog.search`, `catalog.sample` or `catalog.profile` finds a column by meaning. Through MCP, use `search` and `describe`. Run a small query to check a value you are unsure of, such as the spelling of a status.
-2. **Answer with one script.** Put the whole question in one script: aggregate in SQL, run independent statements with `parallel`, and return the answer itself, not raw rows. Pipe it to `nf run -` as the guide shows, or pass its text to the `run` tool.
-3. **Check the envelope.** Read `ok`, then `result`. Read `warnings` every time: a warning that a call was cut at its row limit means the answer may be incomplete, so fix the script rather than report it. Read `evidence` to confirm that each figure comes from the statement you meant.
+2. **Answer with one script.** Aggregate in SQL, run independent statements with `parallel`, and return the answer itself. Pipe the script to `nf run -` as the guide shows, or pass its text to the `run` tool.
+3. **Check the envelope.** Read `ok`, `result` and `warnings`: a call cut at its row limit means the answer may be incomplete, so fix the script rather than report it. Read `evidence` to confirm that each figure comes from the statement you meant.
 
-When the check shows a mistake, fix the script and run it again. Do not patch the answer by hand.
+### The script's result is the answer
+
+Whoever asked reads the script's result as the answer table, so it holds exactly what the question asks for:
+
+- **The columns the question asks for, in its order, and nothing else.** Leave out ids, counts and helper or diagnostic columns unless the question asks for them. A figure that supports the answer belongs in your reply or a separate run, never in the answering script's result.
+- **One flat table of rows, or a single value** when the question asks for one table or one value, which most questions do. Then never return an object that wraps the rows, several result sets side by side, or the raw output of `parallel`. A question that asks for several separate things, and a proposal's report, are the exceptions.
+- **The number of rows the question implies.** "Which one is the highest" means one row, "the top three" three, and "list every" all that qualify. The question's wording decides whether tied rows all appear or only one, and in what order.
+
+**Before you answer, compare the result with the question.** Count its columns and check their order, count its rows, and check that every condition on your list is in the SQL. If anything differs, fix the script and run it again; never patch the answer by hand.
 
 ## 3. Pick the feature for the question
 
-Each example is a tested script on the sample shop. Print one with `nf guide example <name>`, and read [references/examples.md](references/examples.md) for the full list.
-
-| Kind of question | Feature | Example |
-|---|---|---|
-| What is in this table, and which column means X? | `catalog.search`, `catalog.sample`, `catalog.profile` | `explore` |
-| One record or a short list, chosen by arguments | `sql` with bound values, `meta.args` | `lookup` |
-| A total by month, year or region | `sql.bucket`, `sql.decimal` | `revenue` |
-| The largest item in each group | SQL window functions | `top-per-group` |
-| Several independent figures at once | `parallel` | `integrity-checks` |
-| A follow-up query for each item of a list | `pipeline` | `fan-out` |
-| Is a list complete, or was it cut? | `.opts({ limit })`, `rows.truncated` | `cut-at-limit` |
-| What would a large query return, before running it? | `query.describe`, `query.explain` | `plan-first` |
-| A comparison over more rows than one call returns | `local.table`, `local.sql` | `above-median` |
-| A join across two sources | `meta.sources: "many"`, `source(name)`, `local.table` | `two-sources` |
-| A count or join over a restricted column | tokens in the workspace | `restricted-tokens` |
-| An answer too large for the envelope | `save()` | `big-result` |
-| A question a named tool already answers | `tools` | `named-tool` |
-| A loop that must stop before the budget does | `budget.statements`, `budget.rows` | `budget-aware` |
-| What people have accepted as true about a table | `catalog.notes` | `read-notes` |
-| A fact worth keeping for the next agent | `notes.propose` with evidence refs | `propose-note` |
-| An investigation of several steps | `phase`, `meta.phases`, `log` | `investigate-returns` |
-| A change to data | `propose` in propose mode | `propose-change` |
+`nf guide examples` lists the tested example scripts, and [references/features.md](references/features.md) maps kinds of question to features. A join across two sources, or a comparison over more rows than one call returns, loads rows with `local.table` and queries them with `local.sql`. A count or join over a restricted column works on its tokens in the workspace, as the example `restricted-tokens` shows.
 
 ## 4. Changes: propose, then stop
 
 **Never run `nf run --mode apply` and never pass `--approve`. Run the change in propose mode, then stop and give the person the change's token, its affected row count and its sample.**
 
-A proposal runs the statement in a transaction that is rolled back, so it writes nothing. Only a person approves a token, and they approve it by running the apply themselves. Give them that command, as [references/changes.md](references/changes.md) shows: the same script and `--args`, plus `--mode apply --approve <token>`. When the script came from stdin or the `run` tool, name the file that the envelope gives in `script.path`. Through MCP, the `run` tool refuses apply mode, and it refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
+A proposal runs the statement in a transaction that is rolled back, so it writes nothing, and only the person applies it, by running the same script and `--args` with `--mode apply --approve <token>` themselves. When the script came from stdin or the `run` tool, give them the file that the envelope names in `script.path`. Through MCP, the `run` tool refuses apply mode, and refuses propose mode unless the server was started with `nf mcp --mode propose`. Propose a change only when the person asked for one. [references/changes.md](references/changes.md) covers the script, the report and what happens after approval.
 
 ## 5. Stay inside the budgets
 
-Every run has limits on statements, rows, seconds and result bytes, which `nf guide` lists under "What this run allows". When a run spends one, change the script before anything else:
-
-- Aggregate in SQL and return totals instead of pulling rows into the script.
-- Merge statements that read the same table, and drop exploratory calls from the answering script.
-- Load rows with `local.table` and query them with `local.sql` for joins across sources and for results larger than the rows budget, and use `save()` for an answer larger than the result budget.
-
-Never raise a budget that `nf.yaml` sets, and never pass a larger `--budget` to get past a limit. `meta.budget` can only lower a limit. If the question still needs more after you have restructured the script, stop and tell the person which limit is too small and how much the question needs.
+Every run has limits on statements, rows, seconds and result bytes, which `nf guide` lists. When a run spends one, change how the script computes the answer: aggregate in SQL, merge statements that read the same table, use `local.table` for more rows than the rows budget, and `save()` for an answer larger than the result budget. Never raise a budget that `nf.yaml` sets and never pass a larger `--budget`; `meta.budget` can only lower a limit. If the question still needs more, stop and tell the person which limit is too small.
 
 ## 6. Recover by owner
 
-Every error in the envelope has a `code`, a `next` sentence that says what to do, and `see`, the `nf guide` topic that explains it. The owner decides what you do. [references/recovery.md](references/recovery.md) lists every code with its owner.
+Every error has a `code`, a `next` sentence that says what to do, and `see`, the `nf guide` topic that explains it. [references/recovery.md](references/recovery.md) lists every code with its owner, who decides what you do.
 
-- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix the script as `error.next` says and run it again. When earlier calls succeeded and a run folder exists, `--resume <run id>` answers them from that run's journal, the record of each call's rows, instead of sending them again.
-- **An operator owns it** (such as `SIGN_ON_FAILED`, `BAD_CONFIG`, `NO_CONFIG` or `DENIED`). Stop and tell the person what the message says. Nothing a script does can fix it.
+- **The script owns it** (such as `UNKNOWN_COLUMN`, `SYNTAX`, `BUDGET_EXCEEDED` or `BAD_ARGS`). Fix only what the error names, as `error.next` says, and keep the result what the script was meant to return: a budget error changes how the script computes its result (aggregate in SQL, merge statements), and the fix adds no columns, rows, counts or checks the question did not ask for. When the answer itself is larger than the result budget, `save()` the rows and return the file as `nf guide BUDGET_EXCEEDED` shows. Run the fixed script once, and when it succeeds, answer.
+- **An operator owns it** (such as `SIGN_ON_FAILED`, `BAD_CONFIG`, `NO_CONFIG` or `DENIED`). Stop and tell the person what the message says.
 - **Approval owns it** (`APPROVAL_REQUIRED`, `CHANGE_DRIFTED`). Stop and tell the person; only they decide.
 - **nf owns it** (`INTERNAL`). Tell the person, with the run id and the message.
 
-**Never work around `READ_ONLY`, `RESTRICTED`, `REFUSED` or `DENIED`.** Do not rephrase a statement to get it past the guard, do not filter on a restricted column to learn its values, and do not look for another way to write. Each refusal's `next` names the legitimate path, such as a proposal for a write or a count of tokens for a restricted column. When there is none, tell the person what was refused.
+**Never work around `READ_ONLY`, `RESTRICTED`, `REFUSED` or `DENIED`.** Do not rephrase a statement to get it past the guard, do not filter on a restricted column to learn its values, and do not look for another way to write. Each refusal's `next` names the legitimate path, such as a proposal for a write or a count of tokens for a restricted column; when there is none, tell the person what was refused.
 
 ## 7. Report the answer
 
-Give the person the answer first, in plain words, and then where it came from:
-
-- The run id from `run.id`, so that they can read the whole envelope with `nf runs show <run id>`.
-- The evidence ref of the statement behind each figure, such as `q1`, and the source it read.
-- Any warning that limits the answer, such as a result cut at its row limit.
+Give the answer first, in plain words, then the run id from `run.id`, the evidence ref behind each figure, such as `q1`, and any warning that limits the answer.
 
 Say what you could not answer and why, rather than guess. Do not show the values of restricted columns, and do not report a figure that no statement in the evidence produced.
