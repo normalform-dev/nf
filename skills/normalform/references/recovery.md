@@ -2,7 +2,7 @@
 
 # Recovering from an error
 
-Each code below says who fixes it and what to do next. `nf guide <CODE>` prints the same, with the tested recovery pairs.
+Each code below says who fixes it and what to do next. `nf guide <CODE>` prints the same, with the tested recovery pairs that each cause below names; in the nf repository they are in `examples/recover/<CODE>/<cause>/`.
 
 ## REFUSED
 
@@ -10,13 +10,13 @@ Owner: script. Exit 4. The run mode does not allow the call, or the run cannot d
 
 Next: Read the message for the cause, and do not send the call again in another form: a write goes through propose() in a run started with --mode propose.
 
-- [note-without-notes-folder](../../../examples/recover/REFUSED/note-without-notes-folder): notes.propose() keeps a note in the notes folder of nf.yaml, and a run configured by an MCP Toolbox file alone has none.
-- [propose-in-observe](../../../examples/recover/REFUSED/propose-in-observe): propose() needs a run started in propose mode, and this run is in observe mode.
-- [returning-given](../../../examples/recover/REFUSED/returning-given): The statement gives its own RETURNING clause, which propose() adds itself.
-- [save-without-run-folder](../../../examples/recover/REFUSED/save-without-run-folder): save() writes a file into the run folder, and a run with --no-journal keeps none.
-- [statement-not-leading-verb](../../../examples/recover/REFUSED/statement-not-leading-verb): propose() takes a statement that starts with INSERT, UPDATE or DELETE and its table, and this one starts with a WITH clause.
-- [two-statements](../../../examples/recover/REFUSED/two-statements): propose() takes one statement, and this text holds two.
-- [workspace-write](../../../examples/recover/REFUSED/workspace-write): propose() is given a workspace statement, and the workspace has no writer.
+- `note-without-notes-folder`: notes.propose() keeps a note in the notes folder of nf.yaml, and a run configured by an MCP Toolbox file alone has none.
+- `propose-in-observe`: propose() needs a run started in propose mode, and this run is in observe mode.
+- `returning-given`: The statement gives its own RETURNING clause, which propose() adds itself.
+- `save-without-run-folder`: save() writes a file into the run folder, and a run with --no-journal keeps none.
+- `statement-not-leading-verb`: propose() takes a statement that starts with INSERT, UPDATE or DELETE and its table, and this one starts with a WITH clause.
+- `two-statements`: propose() takes one statement, and this text holds two.
+- `workspace-write`: propose() is given a workspace statement, and the workspace has no writer.
 
 ## READ_ONLY
 
@@ -24,8 +24,8 @@ Owner: script. Exit 4. The engine refused a write on the read path, the guard of
 
 Next: A write goes through propose() in a run started with --mode propose, which shows the change and writes nothing. Never rewrite the statement to get it past the guard.
 
-- [workspace-create-table](../../../examples/recover/READ_ONLY/workspace-create-table): local.sql sends CREATE TABLE, and the workspace runs only a single SELECT.
-- [write-in-observe](../../../examples/recover/READ_ONLY/write-in-observe): A sql call sends an UPDATE, and every sql call is read-only.
+- `workspace-create-table`: local.sql sends CREATE TABLE, and the workspace runs only a single SELECT.
+- `write-in-observe`: A sql call sends an UPDATE, and every sql call is read-only.
 
 ## DENIED
 
@@ -39,7 +39,7 @@ Owner: script. Exit 4. A statement exposed to a restricted column returned a col
 
 Next: Return the restricted column's tokens as they are, or load the table with local.table and count or join on the tokens there. Never filter on the restricted column to learn its values.
 
-- [group-by-restricted](../../../examples/recover/RESTRICTED/group-by-restricted): The statement groups and counts in SQL beside a restricted column, so it returns a column that is not a plain table column.
+- `group-by-restricted`: The statement groups and counts in SQL beside a restricted column, so it returns a column that is not a plain table column.
 
 ## BUDGET_EXCEEDED
 
@@ -47,9 +47,9 @@ Owner: script. Exit 6. A budget of the run is spent: its statements, rows, resul
 
 Next: Spend less: aggregate in SQL, merge statements, and return totals or save() the rows. If the question still needs more, and the script's own meta.budget set this limit, raise meta.budget; otherwise stop and tell the person which limit is too small and how much the question needs.
 
-- [result-too-large](../../../examples/recover/BUDGET_EXCEEDED/result-too-large): The script returns thousands of rows, past the result budget of 20,000 bytes.
-- [rows-into-script](../../../examples/recover/BUDGET_EXCEEDED/rows-into-script): The script pulls 60,000 rows into itself to add them up, past the rows budget of 5,000.
-- [statement-per-day](../../../examples/recover/BUDGET_EXCEEDED/statement-per-day): The script sends one statement per day, past the statement budget of 20.
+- `result-too-large`: The script returns thousands of rows, past the result budget of 20,000 bytes.
+- `rows-into-script`: The script pulls 60,000 rows into itself to add them up, past the rows budget of 5,000.
+- `statement-per-day`: The script sends one statement per day, past the statement budget of 20.
 
 ## ESTIMATE_EXCEEDED
 
@@ -57,7 +57,7 @@ Owner: script. Exit 6. The optimizer expects a statement to return more rows tha
 
 Next: Narrow the statement with a filter, or aggregate it in SQL, so that the optimizer expects fewer rows.
 
-- [unaggregated-join](../../../examples/recover/ESTIMATE_EXCEEDED/unaggregated-join): The optimizer expects the statement to return 60,000 rows, past the estimate budget of 10,000 rows per statement.
+- `unaggregated-join`: The optimizer expects the statement to return 60,000 rows, past the estimate budget of 10,000 rows per statement.
 
 ## TIME_EXCEEDED
 
@@ -65,7 +65,7 @@ Owner: script. Exit 6. The run's time budget is spent.
 
 Next: Make the statements fewer or cheaper. If the question still needs more, and the script's own meta.budget set this limit, raise meta.budget; otherwise stop and tell the person which limit is too small and how much the question needs.
 
-- [subquery-per-row](../../../examples/recover/TIME_EXCEEDED/subquery-per-row): A subquery per customer makes the statement outlast the run's time budget of 1 second.
+- `subquery-per-row`: A subquery per customer makes the statement outlast the run's time budget of 1 second.
 
 ## APPROVAL_REQUIRED
 
@@ -97,7 +97,7 @@ Owner: script. Exit 3. The statement names a column that does not exist. candida
 
 Next: Pick the right name from candidates, or look it up with catalog.columns(table) or catalog.search(text), and fix the statement.
 
-- [misspelled-column](../../../examples/recover/UNKNOWN_COLUMN/misspelled-column): The statement names a column the table does not have: order_dat for order_date.
+- `misspelled-column`: The statement names a column the table does not have: order_dat for order_date.
 
 ## UNKNOWN_TABLE
 
@@ -105,7 +105,7 @@ Owner: script. Exit 3. The statement names a table that does not exist. candidat
 
 Next: Pick the right name from candidates, or look it up with catalog.tables() or catalog.search(text), and fix the statement.
 
-- [misspelled-table](../../../examples/recover/UNKNOWN_TABLE/misspelled-table): The statement names a table that does not exist: order_line for order_lines.
+- `misspelled-table`: The statement names a table that does not exist: order_line for order_lines.
 
 ## SYNTAX
 
@@ -113,7 +113,7 @@ Owner: script. Exit 3. The database found a syntax error in the statement. When 
 
 Next: Fix the statement at the place position gives, in the dialect of the source's engine.
 
-- [trailing-comma](../../../examples/recover/SYNTAX/trailing-comma): A comma before FROM leaves the select list unfinished, so the engine cannot parse the statement.
+- `trailing-comma`: A comma before FROM leaves the select list unfinished, so the engine cannot parse the statement.
 
 ## TYPE
 
@@ -121,7 +121,7 @@ Owner: script. Exit 3. The database found a type error in the statement, such as
 
 Next: Cast the value or the column so that the types match, or pass a parameter of the right type.
 
-- [year-as-date](../../../examples/recover/TYPE/year-as-date): A year is bound where the column is a date, so the engine cannot convert the value.
+- `year-as-date`: A year is bound where the column is a date, so the engine cannot convert the value.
 
 ## TIMEOUT
 
@@ -129,7 +129,7 @@ Owner: script. Exit 3. The statement reached its own deadline and was cancelled.
 
 Next: Make the statement cheaper, for example by filtering on an indexed column or aggregating in SQL, and check its plan with .explain() before you run it again.
 
-- [subquery-per-row](../../../examples/recover/TIMEOUT/subquery-per-row): A subquery per row makes the statement run past the source's statement timeout (statementTimeoutMs), so the engine cancels it.
+- `subquery-per-row`: A subquery per row makes the statement run past the source's statement timeout (statementTimeoutMs), so the engine cancels it.
 
 ## OTHER
 
@@ -137,7 +137,7 @@ Owner: script. Exit 3. Another database error, including a result with two colum
 
 Next: Read the message and the sqlstate, fix the statement, and run it again.
 
-- [duplicate-column-name](../../../examples/recover/OTHER/duplicate-column-name): The statement returns two columns named order_date, and a row cannot hold two values under one name.
+- `duplicate-column-name`: The statement returns two columns named order_date, and a row cannot hold two values under one name.
 
 ## SCRIPT_ERROR
 
@@ -145,10 +145,10 @@ Owner: script. Exit 1. The script threw an exception it did not catch. The messa
 
 Next: Fix the script at the line that at.line gives, using the exception's name and message.
 
-- [clock-in-script](../../../examples/recover/SCRIPT_ERROR/clock-in-script): The script reads the clock with new Date(), and a script has none.
-- [misspelled-catalog-member](../../../examples/recover/SCRIPT_ERROR/misspelled-catalog-member): The script calls catalog.searh, a member catalog does not have.
-- [null-from-parallel](../../../examples/recover/SCRIPT_ERROR/null-from-parallel): A call inside parallel fails and becomes null, and the script reads rows from the null.
-- [string-instead-of-tag](../../../examples/recover/SCRIPT_ERROR/string-instead-of-tag): The script builds the statement as a string and calls sql with it, but sql is a tagged template.
+- `clock-in-script`: The script reads the clock with new Date(), and a script has none.
+- `misspelled-catalog-member`: The script calls catalog.searh, a member catalog does not have.
+- `null-from-parallel`: A call inside parallel fails and becomes null, and the script reads rows from the null.
+- `string-instead-of-tag`: The script builds the statement as a string and calls sql with it, but sql is a tagged template.
 
 ## SCRIPT_UNKNOWN_COLUMN
 
@@ -156,7 +156,7 @@ Owner: script. Exit 1. The script read a column that the row does not have.
 
 Next: Read a column that the message lists, or alias the column in the SQL to the name the script reads.
 
-- [wrong-alias](../../../examples/recover/SCRIPT_UNKNOWN_COLUMN/wrong-alias): The script reads a column the statement did not return: total, where the alias is revenue.
+- `wrong-alias`: The script reads a column the statement did not return: total, where the alias is revenue.
 
 ## SCRIPT_CPU_LIMIT
 
@@ -164,7 +164,7 @@ Owner: script. Exit 1. The script ran 2 s without awaiting a call, while it ran 
 
 Next: Move the heavy work into SQL, or into local.sql over a table loaded with local.table, instead of looping over rows in the script.
 
-- [loop-never-advances](../../../examples/recover/SCRIPT_CPU_LIMIT/loop-never-advances): A loop whose index never advances runs past the script's CPU limit of 2 seconds without awaiting a call.
+- `loop-never-advances`: A loop whose index never advances runs past the script's CPU limit of 2 seconds without awaiting a call.
 
 ## SCRIPT_MEMORY_LIMIT
 
@@ -172,7 +172,7 @@ Owner: script. Exit 1. The script used more than 64 MB.
 
 Next: Hold fewer rows in the script: aggregate in SQL, or load a large result with local.table and query it with local.sql.
 
-- [dense-array](../../../examples/recover/SCRIPT_MEMORY_LIMIT/dense-array): The script allocates an array of twenty million counters, past the script's memory limit of 64 MB.
+- `dense-array`: The script allocates an array of twenty million counters, past the script's memory limit of 64 MB.
 
 ## SCRIPT_STACK_LIMIT
 
@@ -180,7 +180,7 @@ Owner: script. Exit 1. The script's call stack grew too deep, usually through un
 
 Next: Replace the deep recursion with a loop.
 
-- [recursive-sum](../../../examples/recover/SCRIPT_STACK_LIMIT/recursive-sum): A recursion one level deep per row runs out of stack.
+- `recursive-sum`: A recursion one level deep per row runs out of stack.
 
 ## SCRIPT_BAD_STATEMENT
 
@@ -188,7 +188,7 @@ Owner: script. Exit 1. The script made a call that the bridge cannot send, such 
 
 Next: Fix the call as the message says.
 
-- [fractional-limit](../../../examples/recover/SCRIPT_BAD_STATEMENT/fractional-limit): The call's limit is a fraction, and a limit is a whole number of rows.
+- `fractional-limit`: The call's limit is a fraction, and a limit is a whole number of rows.
 
 ## BAD_ARTIFACT_NAME
 
@@ -196,7 +196,7 @@ Owner: script. Exit 1. save() was given a name that is not a plain file name of 
 
 Next: Name the artifact with letters, digits, _ and - only, with no path and no extension.
 
-- [path-in-name](../../../examples/recover/BAD_ARTIFACT_NAME/path-in-name): save() is given a path with a folder and an extension, and it takes a plain name.
+- `path-in-name`: save() is given a path with a folder and an extension, and it takes a plain name.
 
 ## RESULT_INVALID
 
@@ -204,7 +204,7 @@ Owner: script. Exit 1. The return value has no JSON form, or does not match meta
 
 Next: Return a value that matches meta.returns, or change meta.returns to describe what the script returns.
 
-- [decimal-as-number](../../../examples/recover/RESULT_INVALID/decimal-as-number): meta.returns declares the revenue a number, and an exact decimal arrives as a string.
+- `decimal-as-number`: meta.returns declares the revenue a number, and an exact decimal arrives as a string.
 
 ## INTERNAL
 
@@ -224,7 +224,7 @@ Owner: script. Exit 2. The script is not a module with a default function, or it
 
 Next: Export meta and a default async function, and make no call at the top level of the module.
 
-- [no-default-export](../../../examples/recover/BAD_SCRIPT/no-default-export): The script exports a named function, and nf runs the default export.
+- `no-default-export`: The script exports a named function, and nf runs the default export.
 
 ## SCRIPT_SYNTAX
 
@@ -232,7 +232,7 @@ Owner: script. Exit 2. The script is not valid TypeScript, or uses TypeScript sy
 
 Next: Fix the syntax at the place the message gives, and use only TypeScript that can be erased, such as type annotations, not enums or namespaces.
 
-- [unclosed-call](../../../examples/recover/SCRIPT_SYNTAX/unclosed-call): A call is missing its closing parenthesis, so the script does not parse.
+- `unclosed-call`: A call is missing its closing parenthesis, so the script does not parse.
 
 ## BAD_META
 
@@ -240,7 +240,7 @@ Owner: script. Exit 2. The script's meta is missing or invalid.
 
 Next: Export a meta object with plain values, shaped as the message says.
 
-- [name-not-kebab](../../../examples/recover/BAD_META/name-not-kebab): meta.name has capitals and a space, and it must be kebab-case.
+- `name-not-kebab`: meta.name has capitals and a space, and it must be kebab-case.
 
 ## BAD_ARGS
 
@@ -248,8 +248,8 @@ Owner: script. Exit 2. The arguments do not match meta.args or a saved script's 
 
 Next: Pass arguments that match meta.args, or fix the call's options or parameters as the message says.
 
-- [unknown-table-in-sample](../../../examples/recover/BAD_ARGS/unknown-table-in-sample): catalog.sample is given a table the catalog does not know: order for orders.
-- [year-as-string](../../../examples/recover/BAD_ARGS/year-as-string): The run passes the year as a string, and meta.args says it is an integer.
+- `unknown-table-in-sample`: catalog.sample is given a table the catalog does not know: order for orders.
+- `year-as-string`: The run passes the year as a string, and meta.args says it is an integer.
 
 ## BAD_CONFIG
 
@@ -269,7 +269,7 @@ Owner: script. Exit 2. nf.yaml does not have the source asked for.
 
 Next: Name a source that nf.yaml configures; nf sources lists them.
 
-- [misspelled-source](../../../examples/recover/NO_SOURCE/misspelled-source): The run names a source that nf.yaml does not have: archives for archive.
+- `misspelled-source`: The run names a source that nf.yaml does not have: archives for archive.
 
 ## TOO_MANY_SOURCES
 
@@ -277,7 +277,7 @@ Owner: script. Exit 2. The script reads one source, and the run configures sever
 
 Next: Pick one source with --source, or set meta.sources to "many" if the script reads several.
 
-- [meta-sources-one](../../../examples/recover/TOO_MANY_SOURCES/meta-sources-one): The run configures two sources, and the script's meta does not set sources to "many".
+- `meta-sources-one`: The run configures two sources, and the script's meta does not set sources to "many".
 
 ## BAD_RUN_ID
 

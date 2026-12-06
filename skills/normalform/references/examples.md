@@ -6,31 +6,31 @@ Each example is a tested script on the seeded shop. `nf guide example <name>` pr
 
 | Example | Question | Uses |
 |---|---|---|
-| [above-median](../../../examples/scripts/above-median.ts) | How many customers in each region spent more in 2025 than their region's median customer? | local.table, local.sql, sql.decimal |
-| [archive-note](../../../examples/scripts/archive-note.ts) | Up to which day does the archive hold orders, recorded as a field note on the archive? | source, source.sql, source.notes, meta.sources |
-| [big-result](../../../examples/scripts/big-result.ts) | Which order lines did the Central region sell in 2025, as a file rather than in the envelope? | save, sql, query.opts, meta.budget |
-| [budget-aware](../../../examples/scripts/budget-aware.ts) | What was the revenue of each month, for as many months as the statement budget allows? | budget, budget.statements, budget.rows, budget.seconds, meta.budget, sql.decimal, log |
-| [checks](../../../examples/scripts/checks.ts) | What does nf do with a misspelled column, a hidden write, a proposed change and a large read? | query.describe, query.explain, query.opts, propose, apply, parallel, catalog.schemas, catalog.tables, catalog.columns, catalog.keys |
-| [cut-at-limit](../../../examples/scripts/cut-at-limit.ts) | Which customers placed no order in 2025, and is the list complete? | sql, query.opts, rows.truncated, parallel |
-| [evidence-refs](../../../examples/scripts/evidence-refs.ts) | How much did the shop sell in 2025, and which statement, source and columns does the figure come from? | sql, sql.decimal, rows.ref, rows.columns, rows.source, rows.elapsedMs, rows.truncated, rows.cached |
-| [explore](../../../examples/scripts/explore.ts) | What is in the order_lines table, and which of its columns hold money? | catalog.search, catalog.sample, catalog.profile |
-| [fan-out](../../../examples/scripts/fan-out.ts) | For each region, who was its largest customer in 2025, and which product did that customer buy most? | pipeline, sql, sql.decimal, sql.limit, phase |
-| [first-query](../../../examples/scripts/first-query.ts) | How many regions, customers, orders and order lines does the shop hold? | sql, meta.name, meta.description |
-| [group-by-column](../../../examples/scripts/group-by-column.ts) | How many rows share each value of a column that the caller names? | args, sql.id, sql.limit, catalog.columns, meta.whenToUse |
-| [integrity-checks](../../../examples/scripts/integrity-checks.ts) | Does the shop hold orphan rows or impossible values? | parallel, phase, log, meta.phases |
-| [investigate-returns](../../../examples/scripts/investigate-returns.ts) | Which region and month of 2025 had the highest share of returned orders, and which products drove it? | phase, meta.phases, sql.bucket, sql.decimal, sql.limit, parallel, log |
-| [lookup](../../../examples/scripts/lookup.ts) | Which orders did one customer place in one month, and what did each come to? | sql, sql.decimal, meta.args, query.opts, rows.truncated |
-| [named-tool](../../../examples/scripts/named-tool.ts) | What was the Central region's revenue in 2025, asked through the shop's named tool? | tools |
-| [plan-first](../../../examples/scripts/plan-first.ts) | What columns would an export of every order line hold, and how many rows, before running it? | sql, query.describe, query.explain, budget.rows |
-| [propose-change](../../../examples/scripts/propose-change.ts) | Can one customer's open 2024 orders be marked shipped, once a person approves the change? | propose, apply, meta.args |
-| [propose-note](../../../examples/scripts/propose-note.ts) | What values does orders.status hold, written down as a field note for the next agent? | catalog.profile, notes, notes.propose |
-| [read-notes](../../../examples/scripts/read-notes.ts) | What have people accepted as true about the orders table, and where does "returned" appear? | catalog.notes, catalog.search |
-| [relations](../../../examples/scripts/relations.ts) | How does an order line lead to its customer's region, column by column? | catalog.columns, catalog.keys |
-| [restricted-tokens](../../../examples/scripts/restricted-tokens.ts) | Which customers placed the most orders, on a source where customer names are restricted? | local.table, local.sql, sql.limit |
-| [revenue](../../../examples/scripts/revenue.ts) | What was the revenue of each region and month in one year, and who were the five largest customers? | sql, sql.id, sql.bucket, sql.decimal, sql.limit, parallel, phase, meta.phases, meta.args, query.opts, rows.ref |
-| [sku-targets](../../../examples/scripts/sku-targets.ts) | Which of the caller's products missed their 2025 unit target, and by how much? | local, local.table, local.sql, meta.args |
-| [sources-overview](../../../examples/scripts/sources-overview.ts) | Which sources does this run have, on which engines, and how many tables does each hold? | sources, source.name, source.card, source.catalog, meta.sources |
-| [status-mix](../../../examples/scripts/status-mix.ts) | What share of each year's orders was returned? | sql, sql.bucket, sql.decimal, meta.returns |
-| [tables](../../../examples/scripts/tables.ts) | Which schemas and tables does the shop have, and about how many rows does each table hold? | catalog, catalog.schemas, catalog.tables, parallel |
-| [top-per-group](../../../examples/scripts/top-per-group.ts) | Who was the largest customer of each region in one year, and what did they spend? | sql, sql.decimal, sql.id, meta.args |
-| [two-sources](../../../examples/scripts/two-sources.ts) | Which 2025 orders does the shop have that the archive lacks, and what do they come to? | source, source.sql, local.table, local.sql, meta.sources, sql.decimal |
+| `above-median` | How many customers in each region spent more in 2025 than their region's median customer? | local.table, local.sql, sql.decimal |
+| `archive-note` | Up to which day does the archive hold orders, recorded as a field note on the archive? | source, source.sql, source.notes, meta.sources |
+| `big-result` | Which order lines did the Central region sell in 2025, as a file rather than in the envelope? | save, sql, query.opts, meta.budget |
+| `budget-aware` | What was the revenue of each month, for as many months as the statement budget allows? | budget, budget.statements, budget.rows, budget.seconds, meta.budget, sql.decimal, log |
+| `checks` | What does nf do with a misspelled column, a hidden write, a proposed change and a large read? | query.describe, query.explain, query.opts, propose, apply, parallel, catalog.schemas, catalog.tables, catalog.columns, catalog.keys |
+| `cut-at-limit` | Which customers placed no order in 2025, and is the list complete? | sql, query.opts, rows.truncated, parallel |
+| `evidence-refs` | How much did the shop sell in 2025, and which statement, source and columns does the figure come from? | sql, sql.decimal, rows.ref, rows.columns, rows.source, rows.elapsedMs, rows.truncated, rows.cached |
+| `explore` | What is in the order_lines table, and which of its columns hold money? | catalog.search, catalog.sample, catalog.profile |
+| `fan-out` | For each region, who was its largest customer in 2025, and which product did that customer buy most? | pipeline, sql, sql.decimal, sql.limit, phase |
+| `first-query` | How many regions, customers, orders and order lines does the shop hold? | sql, meta.name, meta.description |
+| `group-by-column` | How many rows share each value of a column that the caller names? | args, sql.id, sql.limit, catalog.columns, meta.whenToUse |
+| `integrity-checks` | Does the shop hold orphan rows or impossible values? | parallel, phase, log, meta.phases |
+| `investigate-returns` | Which region and month of 2025 had the highest share of returned orders, and which products drove it? | phase, meta.phases, sql.bucket, sql.decimal, sql.limit, parallel, log |
+| `lookup` | Which orders did one customer place in one month, and what did each come to? | sql, sql.decimal, meta.args, query.opts, rows.truncated |
+| `named-tool` | What was the Central region's revenue in 2025, asked through the shop's named tool? | tools |
+| `plan-first` | What columns would an export of every order line hold, and how many rows, before running it? | sql, query.describe, query.explain, budget.rows |
+| `propose-change` | Can one customer's open 2024 orders be marked shipped, once a person approves the change? | propose, apply, meta.args |
+| `propose-note` | What values does orders.status hold, written down as a field note for the next agent? | catalog.profile, notes, notes.propose |
+| `read-notes` | What have people accepted as true about the orders table, and where does "returned" appear? | catalog.notes, catalog.search |
+| `relations` | How does an order line lead to its customer's region, column by column? | catalog.columns, catalog.keys |
+| `restricted-tokens` | Which customers placed the most orders, on a source where customer names are restricted? | local.table, local.sql, sql.limit |
+| `revenue` | What was the revenue of each region and month in one year, and who were the five largest customers? | sql, sql.id, sql.bucket, sql.decimal, sql.limit, parallel, phase, meta.phases, meta.args, query.opts, rows.ref |
+| `sku-targets` | Which of the caller's products missed their 2025 unit target, and by how much? | local, local.table, local.sql, meta.args |
+| `sources-overview` | Which sources does this run have, on which engines, and how many tables does each hold? | sources, source.name, source.card, source.catalog, meta.sources |
+| `status-mix` | What share of each year's orders was returned? | sql, sql.bucket, sql.decimal, meta.returns |
+| `tables` | Which schemas and tables does the shop have, and about how many rows does each table hold? | catalog, catalog.schemas, catalog.tables, parallel |
+| `top-per-group` | Who was the largest customer of each region in one year, and what did they spend? | sql, sql.decimal, sql.id, meta.args |
+| `two-sources` | Which 2025 orders does the shop have that the archive lacks, and what do they come to? | source, source.sql, local.table, local.sql, meta.sources, sql.decimal |
