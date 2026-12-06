@@ -90,6 +90,9 @@ describe("the default guide", () => {
       ].filter((h) => h !== "The skill" || text.includes("## The skill")),
     );
     expect(text).toContain("nf run - --args '{\"year\": 2025}' <<'EOF'");
+    expect(text).toContain(
+      "returns the answer: only the columns and rows the question asks for, with no helper or diagnostic columns.",
+    );
     expect(text).toMatch(
       /Read `ok` first, then `result`\. When `ok` is false, `error\.next` says what to do\. Always read `warnings`.*`evidence`/,
     );
@@ -165,6 +168,33 @@ describe("the default guide", () => {
     );
     expect(proposing).toContain(
       "- Writer: nf_writer, so `propose` runs a change in a transaction that is rolled back",
+    );
+  });
+
+  it("says, under two sources or more, how a script reads several and joins them", async () => {
+    const two = input({
+      sources: [
+        ...input().sources,
+        {
+          entry: entry("archive", async () =>
+            fakeAdapter("archive", [], { shop }),
+          ),
+        },
+      ],
+    });
+    const sources = (text: string) =>
+      text.slice(
+        text.indexOf("## Sources"),
+        text.indexOf("## What this run allows"),
+      );
+    expect(sources(await guideText(two))).toContain(
+      "runs with every source it uses, as in `--source shop,archive`. Join their rows by loading each with `local.table`",
+    );
+    expect(sources(await guideText({ ...two, mcp: true }))).toContain(
+      "and the run tool then gives it every source. Join their rows",
+    );
+    expect(await guideText(input())).not.toContain(
+      "A script that reads several sources",
     );
   });
 
@@ -365,6 +395,16 @@ describe("guide topics", () => {
   it("prints script.d.ts in full for script", () => {
     expect(topicText(["script"])).toContain(
       readFileSync(join(root, "spec", "script.d.ts"), "utf8").trimEnd(),
+    );
+  });
+
+  it("says in the source topic how a run gets several sources, how to join them and how to query one", () => {
+    const text = topicText(["source"]);
+    expect(text).toContain(
+      'A script that reads several sources sets `meta.sources` to `"many"` and runs with every source it uses, as in `--source shop,archive`. Join their rows by loading each with `local.table` and joining them with `local.sql`. Query a source with `source(name).sql`, not `source(name)` itself.',
+    );
+    expect(topicText(["source"], true)).toContain(
+      'sets `meta.sources` to `"many"`, and the run tool then gives it every source.',
     );
   });
 

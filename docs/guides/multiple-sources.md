@@ -161,11 +161,21 @@ Each load also has its own evidence entry, of kind `load` on the source `local`,
 
 ## When the run has only one source
 
-Leave out `--source shop,archive` and the run uses only the first source in the file. The script then fails at `source("archive")` with `SCRIPT_ERROR` and exit 1, and the message names the sources that the run does have:
+Leave out `--source shop,archive` and the run uses only the first source in the file. The script then fails at `source("archive")` with `SCRIPT_ERROR` and exit 1. The message names the sources that the run does have, and `next` gives the `--source` option that adds the missing one:
 
-```text
-RangeError: source archive is not configured for this run. Configured: shop
+```json
+  "error": {
+    "code": "SCRIPT_ERROR",
+    "message": "RangeError: source archive is not configured for this run. Configured: shop",
+    "at": { "line": 10 },
+    "next": "A run has only the sources that --source names, or the first source in nf.yaml without it, so pass every source the script uses, the default first, such as --source shop,archive, and set meta.sources to \"many\". nf sources lists the sources nf.yaml configures.",
+    "see": "nf guide SCRIPT_ERROR"
+  },
 ```
+
+Through `nf mcp`, which takes no `--source`, the same error's `next` says to set `sources: "many"` in the script's `meta`, because the `run` tool gives such a script every source of the server.
+
+A script that writes `` source("archive")`SELECT ...` `` uses the source itself as a tag. It fails with a `TypeError` whose message says to write `` source("archive").sql`SELECT ...` `` instead.
 
 The opposite mistake is a script that reads two sources without `sources: "many"` in its `meta`. The recovery pair [meta-sources-one](../../examples/recover/TOO_MANY_SOURCES/meta-sources-one) makes it:
 

@@ -892,6 +892,78 @@ describe("a misspelled member or global", () => {
     );
   });
 
+  it("tells a script that reads a source its run lacks to pass every source with --source", async () => {
+    const { exit, envelope } = await run(
+      opts(
+        'export default async () => source("archive").sql`SELECT 1`',
+        fakeAdapter("shop", []),
+      ),
+    );
+    expect(exit).toBe(1);
+    expect(envelope.error).toMatchObject({
+      code: "SCRIPT_ERROR",
+      message:
+        "RangeError: source archive is not configured for this run. Configured: shop",
+      next: 'A run has only the sources that --source names, or the first source in nf.yaml without it, so pass every source the script uses, the default first, such as --source shop,archive, and set meta.sources to "many". nf sources lists the sources nf.yaml configures.',
+    });
+  });
+
+  it("keeps the generic next for a RangeError the script makes itself", async () => {
+    // A field named source on the script's own error is advice only when the run lacks that source.
+    const { envelope } = await run(
+      opts(
+        'export default async () => { const e = new RangeError("mine"); e.source = "shop"; throw e; }',
+        fakeAdapter("shop", []),
+      ),
+    );
+    expect(envelope.error!.next).toBe(
+      "Fix the script at the line that at.line gives, using the exception's name and message.",
+    );
+  });
+
+  it("explains a source used as a tag", async () => {
+    for (const expr of ['source("shop")', "sources[0]"]) {
+      const { exit, envelope } = await run(
+        opts(
+          `export default async () => ${expr}\`SELECT 1\``,
+          fakeAdapter("shop", []),
+        ),
+      );
+      expect(exit, expr).toBe(1);
+      expect(envelope.error, expr).toMatchObject({
+        code: "SCRIPT_ERROR",
+        message:
+          'TypeError: source("shop") is not a tag: query the source with source("shop").sql`SELECT ...`',
+      });
+    }
+  });
+
+  it("keeps a source's members, identity and JSON form now that it can be called", async () => {
+    const { envelope } = await run(
+      opts(
+        `export default async () => ({
+          keys: Object.keys(source("shop")),
+          same: source("shop") === sources[0],
+          name: source("shop").name,
+          json: JSON.parse(JSON.stringify(sources[0])),
+          frozen: Object.isFrozen(source("shop")),
+        })`,
+        fakeAdapter("shop", []),
+      ),
+    );
+    const r = envelope.result as Record<string, unknown>;
+    expect(r.keys).toEqual(["name", "card", "sql", "catalog", "notes"]);
+    expect(r.same).toBe(true);
+    expect(r.name).toBe("shop");
+    expect(r.frozen).toBe(true);
+    expect(Object.keys(r.json as object)).toEqual([
+      "name",
+      "card",
+      "catalog",
+      "notes",
+    ]);
+  });
+
   it("lists exactly the globals the prelude defines", async () => {
     const prelude = readFileSync(
       new URL("../../src/runtime/prelude.js", import.meta.url),
