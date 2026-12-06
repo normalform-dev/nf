@@ -36,8 +36,19 @@ export interface SourceConfig extends PostgresConfig {
   restricted?: string[];
   /** How the source's field notes are accepted: auto (the default) by the run that writes them, or manual by a person. */
   notes?: { accept: "auto" | "manual" };
+  /** Statements and routines that every run on this source refuses in every mode, on top of the card's guard. */
+  block?: Block;
   /** For a source from an MCP Toolbox file: that file. Its variables were filled in when the file was read. */
   toolbox?: string;
+}
+
+/**
+ * A source's block list in nf.yaml. statements are leading keywords, such as UPDATE or CALL, matched as the card's
+ * guard.sessionStatements are; routines are names, such as qsys2.qcmdexc, matched as guard.sideEffectRoutines are.
+ */
+export interface Block {
+  statements: string[];
+  routines: string[];
 }
 
 export interface Config {
@@ -212,6 +223,7 @@ const SHARED_FIELDS = [
   "allowWritableReader",
   "restricted",
   "notes",
+  "block",
 ];
 const SOURCE_FIELDS = {
   postgres: [...SHARED_FIELDS, "ssl", "poolSize", "connectTimeoutMs"],
@@ -410,6 +422,7 @@ export function loadConfig(
         `${path}: sources.${name}.notes takes one field, accept: auto or manual`,
         "BAD_CONFIG",
       );
+    if (v.block !== undefined) v.block = parseBlock(v.block, `${path}: sources.${name}.block`);
     // The runtime refuses an identity that can bypass read-only mode. Only a Db2 for i source may accept one,
     // because no Db2 for i profile is provably read-only (see docs/security.md); a PostgreSQL superuser never is.
     if (
@@ -520,10 +533,11 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
   // A Toolbox source's variables were filled in, Toolbox's way, when its file was read.
   if (s.toolbox) return { ...s };
   // The restricted columns are used exactly as written, so that a variable cannot change which columns are protected.
-  const { restricted, notes, ...fields } = s;
+  const { restricted, notes, block, ...fields } = s;
   const out = interpolate(fields, `sources.${name}`) as SourceConfig;
   if (restricted !== undefined) out.restricted = restricted;
   if (notes !== undefined) out.notes = notes;
+  if (block !== undefined) out.block = block;
   // A connector checks its own fields. Only readOnlyAccount belongs to the runtime, and it must be a real
   // boolean, so that a value from a variable cannot change the check by accident.
   if (out.type === "module") {
@@ -576,4 +590,36 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
       "BAD_CONFIG",
     );
   return out;
+}
+
+const STATEMENT = /^[A-Za-z]+( [A-Za-z]+)*$/;
+const ROUTINE = /^[A-Za-z_$#@][A-Za-z0-9_$#@]*(\.[A-Za-z_$#@][A-Za-z0-9_$#@]*)*$/;
+
+/**
+ * A source's block: { statements, routines }, used exactly as written, like restricted, so that a variable cannot
+ * change what is blocked. Statements are kept in upper case and routines in lower case, as the card's guard writes them.
+ */
+export function parseBlock(v: unknown, where: string): Block {
+  const bad = (m: string): never => {
+    throw new UsageError(`${where}: ${m}`, "BAD_CONFIG");
+  };
+  if (!v || typeof v !== "object" || Array.isArray(v))
+    bad("takes statements and routines, each a list");
+  const b = v as Record<string, unknown>;
+  for (const k of Object.keys(b))
+    if (k !== "statements" && k !== "routines")
+      bad(`nf does not know the field ${k}; it takes statements and routines`);
+  const list = (k: "statements" | "routines", re: RegExp, what: string) => {
+    const x = b[k] ?? [];
+    if (!Array.isArray(x)) return bad(`${k} must be a list`);
+    return x.map((e) => {
+      const t = typeof e === "string" ? e.trim().replace(/\s+/g, " ") : "";
+      if (!re.test(t)) bad(`${k}: ${JSON.stringify(e)} is not ${what}`);
+      return k === "statements" ? t.toUpperCase() : t.toLowerCase();
+    });
+  };
+  return {
+    statements: list("statements", STATEMENT, "a statement's leading keywords, such as UPDATE or CALL"),
+    routines: list("routines", ROUTINE, "a routine name, such as qsys2.qcmdexc or dblink"),
+  };
 }

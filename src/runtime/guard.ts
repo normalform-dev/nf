@@ -95,6 +95,13 @@ export function listedCall(
   return null;
 }
 
+/** The message of a refusal by a source's block list, as the envelope carries it. */
+export function blockMessage(r: Refusal, source: string): string {
+  return r.kind === "routine"
+    ? `the routine ${r.entry} is on the block list of source ${source}, which refuses it in every mode`
+    : `the statement ${r.entry} is on the block list of source ${source}, which refuses it in every mode`;
+}
+
 /** The message of a refusal, as the envelope carries it. */
 export function refusalMessage(r: Refusal): string {
   return r.kind === "routine"

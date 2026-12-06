@@ -65,7 +65,12 @@ import {
   StopError,
   UsageError,
 } from "./errors.js";
-import { cutName, guardRefusal, refusalMessage } from "./guard.js";
+import {
+  blockMessage,
+  cutName,
+  guardRefusal,
+  refusalMessage,
+} from "./guard.js";
 import { hintOf, MORE_BUDGET, SCRIPT_GLOBALS } from "./hints.js";
 import {
   type EarlierRun,
@@ -123,6 +128,11 @@ export interface SourceSpec {
    * when it returns, or manual, where every note waits for a person's nf notes accept. Default auto.
    */
   notesAccept?: AcceptPolicy;
+  /**
+   * Statements (leading keywords, upper case) and routines (names, lower case) that every statement on this
+   * source is checked against in every mode, on top of the card's guard. nf.yaml sets it as a source's block.
+   */
+  block?: { statements: string[]; routines: string[] };
 }
 
 export interface RunOptions {
@@ -361,6 +371,8 @@ const NEXT = {
     "The workspace is only for reading: compute the values with local.sql, or propose the change on a configured source with propose() in a run started with --mode propose.",
   outside:
     "Stop and tell the person what the message says: nf refuses this view or function in every mode, propose included, because its effect can outlive the transaction. Never reach it through another statement, view or function.",
+  blocked:
+    "Stop and tell the person what the message says: the source's block list refuses this statement in every mode. Never reach it through another statement, routine or program.",
   noNotes:
     "Leave notes.propose out of this run, and put what you learned in the result instead.",
   heldNote:
@@ -375,6 +387,8 @@ const NO_NOTES_ANY =
   /^notes\.(propose|update|delete): this run has no notes folder$/;
 const HELD_NOTE =
   /^notes\.(update|delete): .*, because a person decided about it$/;
+/** A refusal by a source's block list (guard.ts blockMessage). */
+const BLOCKED = /is on the block list of source /;
 /** The PostgreSQL adapter's refusal of a view or function whose effect can outlive the transaction (effects.ts). */
 const OUTSIDE = /whose effect can outlive the transaction/;
 /**
@@ -401,6 +415,7 @@ function causeNext(
   )
     return NEXT.workspaceUnknown;
   if (code === "READ_ONLY" && OUTSIDE.test(message)) return NEXT.outside;
+  if (code === "READ_ONLY" && BLOCKED.test(message)) return NEXT.blocked;
   if (code === "REFUSED" && NO_NOTES_ANY.test(message)) return NEXT.noNotes;
   if (code === "REFUSED" && HELD_NOTE.test(message)) return NEXT.heldNote;
   return undefined;
@@ -1514,6 +1529,24 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         ) {
           const refusal = guardRefusal(cards.get(sourceName)!, r!.text);
           if (refusal) throw new GuardError(refusalMessage(refusal));
+        }
+        // The source's block list: every statement the script sends on the source, in every mode, propose
+        // included. It is read with the card's rules for names, so it matches as the guard does.
+        const block = opts.sources[sourceName]?.block;
+        if (r && block && !opts.replay && kind !== "catalog" && kind !== "apply") {
+          const card = cards.get(sourceName)!;
+          const refusal = guardRefusal(
+            {
+              ...card,
+              guard: {
+                sideEffectRoutines: block.routines,
+                sessionStatements: block.statements,
+              },
+            },
+            r.text,
+          );
+          if (refusal)
+            throw new GuardError(blockMessage(refusal, sourceName));
         }
 
         // Replay: nothing is sent.

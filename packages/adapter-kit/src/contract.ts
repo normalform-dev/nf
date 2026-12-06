@@ -96,8 +96,9 @@ export interface DialectCard {
     columnOrigin?: boolean;
   };
   /**
-   * What the bridge refuses in `observe` mode, before a statement reaches the adapter. An engine whose
-   * read-only transaction already undoes and refuses these can leave a list empty.
+   * What the bridge refuses in `observe` mode, before a statement reaches the adapter: the engine's defaults.
+   * An engine whose read-only transaction already undoes and refuses these can leave a list empty. A host
+   * may add a source's own block list, written as these lists are, which it checks in every mode.
    */
   guard: {
     /**

@@ -127,7 +127,22 @@ A [Db2 for i source](db2i.md) has no role that the engine guarantees can only re
 | A connection that refuses changes | The reading connection is opened with the jt400 property `access=read call`, which refuses `INSERT`, `UPDATE`, `DELETE`, DDL and `SET` before they reach Db2 |
 | Commitment control and a rollback after each statement | The reading connection runs under commitment control, and `nf` rolls back after every statement. A change hidden inside a query, such as `SELECT * FROM FINAL TABLE (INSERT ...)`, therefore fails on a table that is not journaled and is rolled back on one that is |
 | Identity checks at sign-on | `nf` reads the profile's special authorities from `QSYS2.USER_INFO`, together with those its group profiles give it, and refuses a profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` with `IDENTITY_UNSAFE` unless the source sets `allowSpecialAuthorities` |
-| Statements refused in every mode | `nf` refuses `SET`, `CALL`, calls of the system routines that act outside the statement, such as `QSYS2.QCMDEXC` and `QSYS2.IFS_WRITE`, and JDBC escape clauses such as `{call X}`, which jt400 would turn into a `CALL`. It refuses them in `propose` and `apply` runs too, because on Db2 for i neither the connection nor commitment control stops a program. The [reference](reference.md#the-guard-of-observe-mode) lists the routines |
+| Statements refused in every mode | `nf` refuses `SET`, because commitment control does not undo a change to a special register such as `CURRENT SCHEMA`, and JDBC escape clauses such as `{call X}`, which jt400 rewrites before Db2 sees them. It refuses whatever the source's [block list](reference.md#block-lists) names too |
+
+**The user profile is the command surface.** The connection refuses `INSERT`, `UPDATE`, `DELETE` and DDL sent as SQL, but it lets a `CALL` through, and neither it nor commitment control stops a program. A `CALL` of any procedure, `QSYS2.QCMDEXC` with any CL command, and every system service, such as `QSYS2.IFS_WRITE` or `SYSTOOLS.HTTP_POST`, run whenever the profile's authority allows them, in every mode. IBM i's object authority is what limits them, so choose the profile with that in mind. To keep an agent from running particular statements, routines or commands, list them in the source's `block` in `nf.yaml`:
+
+```yaml
+sources:
+  ibmi:
+    type: mapepire
+    engine: db2i
+    # ...
+    block:
+      statements: [CALL]
+      routines: [qsys2.qcmdexc, systools.http_post, ifs_write]
+```
+
+`nf` then refuses a statement that begins with a listed statement or calls a listed routine, in every mode, before it is sent. The [reference](reference.md#the-guard-of-observe-mode) lists, by what they do, the system routines that act outside the statement, as candidates for the list. A block list reads only the statement the script sent, so it cannot see a routine that a called program, a trigger or a user function runs, nor which CL command `QCMDEXC` receives, so listing `qcmdexc` blocks every CL command and listing nothing blocks none. The profile's authority remains what limits the rest.
 
 `nf` reports every Db2 for i profile as one that may write, because a new object grants `*PUBLIC` the `*CHANGE` authority unless its library or a system value says otherwise, and `nf` does not read the authority of every object at sign-on. A Db2 for i source must therefore set `allowWritableReader: true`, and every envelope carries a warning that the reading identity may write.
 
@@ -135,7 +150,7 @@ A profile with `*ALLOBJ`, `*SECADM` or `*SERVICE` can reach every object on the 
 
 These layers do not cover:
 
-- **Programs that run inside a statement.** A trigger, a user-defined function or a view can call a program, and `nf` does not see it. Such a program's effect outside the database, such as a data queue entry or an IFS file, is not undone by the rollback.
+- **Programs that a statement runs.** A `CALL`, a trigger, a user-defined function or a view can run a program, and `nf` does not see what the program does. Such a program's effect outside the database, such as a data queue entry or an IFS file, is not undone by the rollback.
 - **Tables that are not journaled.** Commitment control refuses a change to them, but a program that changes them with commitment control `*NONE` is not refused.
 
 To set up the profile:

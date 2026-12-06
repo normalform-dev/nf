@@ -104,7 +104,7 @@ A Db2 for i source reaches conformance level 2, so it reads but cannot propose o
 - Db2 for i folds unquoted names to upper case. A result column whose name has no lower-case letter arrives in lower case, so `SELECT name AS region` gives the key `region` on both engines. `nf catalog` shows names as Db2 stores them, such as `ORDER_DATE`, while `nf types` names each field as the key the column has in a row, such as `order_date`, so that the type check accepts `r.order_date` and rejects `r.ORDER_DATE`.
 - `GROUP BY` takes expressions, not column positions such as `GROUP BY 1`. To limit rows, use `sql.limit(n)`, which writes `FETCH FIRST n ROWS ONLY` on Db2 for i.
 - `explain()` gives no row estimate, so `nf` does not apply the `estimatedRows` budget to this source's statements.
-- In every mode, `nf` refuses `SET`, `CALL`, calls of system routines that act outside the statement, such as `QSYS2.QCMDEXC`, and JDBC escape clauses such as `{call X}` or `{fn UCASE(x)}`. The [reference](reference.md#the-guard-of-observe-mode) lists the routines.
+- The user profile is the command surface. A `CALL` of a procedure, `QSYS2.QCMDEXC` and the other system services run whenever the profile's authority allows them. In every mode, `nf` refuses `SET` and JDBC escape clauses such as `{call X}` or `{fn UCASE(x)}`, and whatever the source's `block` list names. [Security](security.md#db2-for-i) shows how to block `CALL`, `QCMDEXC` or a service, and the [reference](reference.md#the-guard-of-observe-mode) lists the system routines that act outside the statement.
 
 ## Next steps
 

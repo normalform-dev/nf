@@ -163,6 +163,7 @@ function sourceSpecs(cfg: Config, names: string[]): Record<string, SourceSpec> {
         s.allowSpecialAuthorities === true,
       ...(s.restricted ? { restricted: s.restricted } : {}),
       notesAccept: s.notes?.accept ?? "auto",
+      ...(s.block ? { block: s.block } : {}),
     };
   }
   return specs;
