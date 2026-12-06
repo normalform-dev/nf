@@ -668,7 +668,7 @@ After these commits `npm run lint` reports no error, warning or note. It fails o
 
 **The type check** now covers scripts/**/*.ts through the root tsconfig, and `npm run typecheck` also runs packages/adapter-kit/tsconfig.json, which compiles the kit with its own rootDir and declaration output. Both were checked before only because tests import them. Neither revealed an error, and dist/ is unchanged because tsconfig.build.json sets its own include. The .mjs files stay unchecked.
 
-### nf's data in .nf/ (PR #N, issue #66)
+### nf's data in .nf/ (PR #70, issue #66)
 
 Adam scoped issue #66 as making `.nf/` the default for all of nf's data, with overrides and a `.gitignore` that commits some of it; the notes change to working memory is #65 and is not part of this entry. Every location `nf` writes for a project now defaults to the `.nf/` folder beside `nf.yaml`, and `src/cli/folders.ts` resolves the runs, notes and saved scripts folders for every command.
 
