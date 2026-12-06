@@ -865,7 +865,7 @@ Adam lowered the priority of a CLI that explains itself to an agent that has not
 
 **A fact for that run.** The 20 accuracy questions and the six feature tasks that have an answer table end with a paragraph, `ANSWER_RULE`, that tells the agent to return exactly the answer table. The harness has added it to those questions in the `cold`, `skill` and `mcp` arms since PR #43. The eight recovery tasks have never carried it. RESULTS.md's reading that the `cold` and `mcp` arms were never told the rule therefore holds for the recovery tasks, such as R3 and the `mcp` arm's R1 misses, but not for the held-out questions or F5, whose extra columns and rows came despite the rule. This change keeps the paragraph in the question and out of the framing, and whether it should stay is Adam's call.
 
-## The skill's second revision: database-agent round 1 (PR #N)
+## The skill's second revision: database-agent round 1 (PR #80)
 
 This is revision round 1 of the database-agent evaluation, whose first scoring is PR #79 with its results in `eval/results/db-agent-2026-12-06.json`. The round changes only `skills/normalform/SKILL.md`. The framing, the harness, the criteria, `tasks.json` and `nf` stay as they are, and no model was called. The three changes come from reading held-out transcripts, so each is written as a general rule that names no table, question or figure from the tasks.
 
