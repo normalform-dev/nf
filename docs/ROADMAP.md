@@ -189,7 +189,7 @@ Every error carries a `next` sentence and a `see` command, written per cause, an
 
 Phase 5 finishes the minimum viable product. Adam rescoped it on 6 December 2026: it no longer waits on anyone outside the project, so the two outside reviews of the spec draft, the outside rerun of the benchmark and the proposal to the MCP Toolbox maintainers move to [Not scheduled](#not-scheduled), and the extension of the benchmark to Db2 for i and to the surfaces of phase 4 moves to phase 6. What stays is work the project can finish itself: `.nf/` as the default home of all of nf's data, with overrides and a `.gitignore` that commits only notes and saved scripts ([#66](https://github.com/normalform-dev/nf/issues/66)); field notes as the agent's own working memory, accepted automatically by default with a person's acceptance as an option ([#65](https://github.com/normalform-dev/nf/issues/65)); a spec draft that describes the contracts as they are on `main`; the benchmark of phase 3 packaged so that anyone with access can rerun it ([bench/RERUN.md](../bench/RERUN.md)); the name check; and a readiness audit of the CLI, with every defect it confirms fixed.
 
-The spec draft is [spec/README.md](spec/README.md). The drafts of the review request and the Toolbox proposal stay unsent in [drafts/](drafts/).
+The spec draft is [spec/README.md](spec/README.md). The drafts of the review request and the Toolbox proposal stay unsent, outside the repository, in Adam's doc [NormalForm: unsent request drafts](https://claude.ai/artifact/Kjd7uG5nWWVW9UhUfSgrzg).
 
 **Gate:**
 
@@ -225,4 +225,4 @@ The design names these items, and no phase above includes them. Each waits for t
 | Arrow for rows from a source to the workspace | The phase 3 workspace takes JSON rows. Arrow waits for an adapter built on an ADBC driver that already produces it |
 | Toolbox Transport mode | Import, in phase 4, already serves Toolbox users at a higher level. Transport gives only level 1, which cannot enforce read-only |
 | A ledger of applied tokens across hosts | Phase 1 decides it for one host; sharing it between hosts waits for a host that needs it |
-| Two outside reviews of the spec draft, a rerun of the benchmark by someone outside the project, and the `kind: script` proposal to the MCP Toolbox maintainers | Adam took them out of phase 5 on 6 December 2026. Each speaks for him in public, so the drafts in [drafts/](drafts/) wait for him to send them |
+| Two outside reviews of the spec draft, a rerun of the benchmark by someone outside the project, and the `kind: script` proposal to the MCP Toolbox maintainers | Adam took them out of phase 5 on 6 December 2026. Each speaks for him in public, so their drafts wait for him to send them, in [NormalForm: unsent request drafts](https://claude.ai/artifact/Kjd7uG5nWWVW9UhUfSgrzg) |
