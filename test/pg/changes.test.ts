@@ -125,6 +125,27 @@ describe("change tokens", () => {
       expect(again.envelope.changes[0]!.token).not.toBe(token);
     });
   });
+
+  it("warns about an approved token the run never proposed, exits 0 and changes nothing", async () => {
+    await keeping(19994, async (original) => {
+      const target = other(original);
+      // The shape of examples/scripts/propose-change.ts: apply only when the token is approved.
+      const script = `export default async () => { const c = await propose(sql\`UPDATE orders SET status = \${${JSON.stringify(target)}} WHERE id = \${19994}\`); if (!c.approved) return c.token; return apply(c); }`;
+      const mistyped = "chg_0000000000000000";
+      const { exit, envelope } = await go(script, {
+        mode: "apply",
+        approve: [mistyped],
+      });
+      expect(exit).toBe(EXIT.ok);
+      expect(envelope.changes).toEqual([
+        expect.objectContaining({ applied: false }),
+      ]);
+      expect(envelope.warnings).toContain(
+        `approved token ${mistyped} was not proposed in this run, so nothing was applied for it; the person who approved it should check it against the token that the propose run gave`,
+      );
+      expect(await statusOf(19994)).toBe(original);
+    });
+  });
 });
 
 describe("budgets under parallel calls", () => {
