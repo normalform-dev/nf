@@ -1071,3 +1071,9 @@ Adam asked on 6 December 2026 to remove the request drafts from the repository a
 - *No check of the CL command inside `QCMDEXC`.* Adam considered blocking deletion commands such as `DLTLIB` by reading `QCMDEXC`'s argument, and decided against it: the profile's authority carries that risk, and an operator who wants no CL commands lists `qcmdexc`.
 
 **Not verified.** No run on a real IBM i: a `CALL` that returns result sets has still not been traced through the `mapepire` adapter, which issue #62 names as the first test. The IBM i integration test now expects a plain `CALL` of a missing procedure to reach Db2 rather than be refused, and was not run here.
+### Phase 5 is done (PR #89)
+
+Every item of phase 5's gate, as Adam rescoped it in PR #85, is met on `main` at f9d3f10, and the roadmap marks the phase done. The name check is in `docs/name-check.md`; #66 and #65 merged in PRs #70 and #74; the spec draft, draft 0.2, was brought up to date with `main` in PR #82, after a contract review and a cold-reader review whose ten findings were all fixed; and the CLI readiness audit of PR #88 checked every command and option, every error's advice, every command in the docs, a fresh install of the packed package and `nf mcp` from a real client, and fixed the 24 defects that an independent check reproduced on `main`, each with a regression test. Three items the audit left open are recorded in its entry and do not block the gate: the new catalog name checks are untested on an engine that folds names to upper case, because that needs Db2 for i; `catalog.sample` and `catalog.profile` of an unknown table give advice but no candidate list; and `nf mcp`'s wait for calls in flight when stdin closes has no limit of its own beyond each run's time budget.
+
+Phase 4b's gate is decided by the database-agent evaluation's round 2, which is running against the skill of PR #86 at d571f1d.
+
