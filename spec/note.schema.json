@@ -30,7 +30,7 @@
     },
     "status": {
       "enum": ["proposed", "accepted", "rejected", "stale"],
-      "description": "proposed: a run wrote it and nobody has reviewed it. accepted: a person accepted it. rejected: a person rejected it. stale: the subject's columns no longer match columns_digest."
+      "description": "proposed: a run wrote it and nobody has reviewed it. accepted: a person accepted it, or the host accepted it on behalf of the run that wrote it, which accepted_by tells apart. rejected: a person rejected it. stale: the subject's columns no longer match columns_digest."
     },
     "run": { "type": "string", "minLength": 1, "description": "The id of the run that proposed the note, whose envelope holds the evidence refs." },
     "accepted_by": { "type": ["string", "null"], "description": "Who accepted the note, or null when nobody has." },

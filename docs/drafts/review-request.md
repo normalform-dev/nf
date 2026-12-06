@@ -1,4 +1,4 @@
-> **Unsent draft for Adam to review.** Nothing on this page has been sent, and none of the people named below has been contacted. The first part is a request that Adam can adapt for each reviewer; the second part is a note for Adam about whom to ask. It contains public handles and project pages only, and deliberately no email addresses or chat usernames.
+> **Unsent draft for Adam to review.** Nothing on this page has been sent, and none of the people named below has been contacted. The first part is a request that Adam can adapt for each reviewer; the second part is a note for Adam about which sections and questions to point each reviewer at; the third is a note about whom to ask. It contains public handles and project pages only, and deliberately no email addresses or chat usernames.
 
 # Review request for the Normal Form spec draft
 
@@ -10,18 +10,44 @@ Hello,
 
 I am working on Normal Form, a proposed standard and a TypeScript runtime for how an AI agent works with SQL databases. Instead of sending one statement per tool call, the agent writes one short TypeScript script per question. The runtime runs it in a QuickJS sandbox with no network or file access, checks every database call at a bridge, enforces budgets on statements, rows, time and result size, and returns one JSON envelope with the answer and the evidence behind it. Writes go through a propose step that is rolled back and an apply step that needs an approval the model cannot produce. The design keeps MCP Toolbox's `tools.yaml` vocabulary, and the runtime already reads an unchanged Toolbox file whose sources are PostgreSQL.
 
-The spec draft is here: **[link to the spec draft, to be filled in before sending]**. It defines six small files (the script globals, the bridge messages, the adapter contract, the dialect card, the result envelope and field notes) and a conformance suite with three levels.
+The spec draft is attached, with the files it relies on: **[attachments or a link to a public snapshot, to be filled in before sending]**. It is draft 0.2, and it describes the contracts as the reference implementation has them today. It defines six small files (the script globals, the bridge messages, the adapter contract, the dialect card, the result envelope and field notes) and a conformance suite with three levels. The six files are attached beside it, because they are the authority on field names and shapes, and so are two documents the spec points to for detail: the reference, which explains each error code, the budget counting rules, the guard's lexing rules and the saved-script format, and the security notes, which hold the threat model. Section 1 of the spec defines its terms and names these documents, and sections 18 and 19 list the questions it leaves open and the places where its own files disagree.
 
-I am asking you because of your work on **[one sentence for this reviewer, from the note below]**. A review of the part closest to that work would help most, and I would especially value your view on **[the reviewer's part, from the note below]**. A short list of problems is as useful as a long review.
+I am asking you because of your work on **[one sentence for this reviewer, from the note below]**. A review of the part closest to that work would help most, which for you is **[the sections for this reviewer, from "Where to point each reviewer" below]**, and I would especially value your answer to **[the two or three questions for this reviewer, from the same place]**. A short list of problems is as useful as a long review.
 
-Whatever you raise will be either changed in the spec or answered in it, and I will send you the result. The project's roadmap counts two outside reviews as part of its standardization gate, so I would like to record your review there, with your name only if you agree. If you would rather not, or have no time, a one-line reply is fine.
+Whatever you raise will be either changed in the spec or answered in it, and I will send you the result. I would like to record your review in the project, with your name only if you agree. If you would rather not, or have no time, a one-line reply is fine.
 
 Thank you,
 Adam
 
+## Note for Adam: where to point each reviewer
+
+Section numbers below are those of draft 0.2 of the [spec draft](../spec/README.md). The repository is private, so the spec's links into it do not work for a reviewer. Before sending, attach or publish a snapshot of `docs/spec/README.md`, the six files in `spec/` (`script.d.ts`, `adapter.d.ts`, `bridge.schema.json`, `envelope.schema.json`, `card.schema.json` and `note.schema.json`), `docs/reference.md` and `docs/security.md`, because the spec sends the reader to those files for field names, the meaning of each error code, the budget counting rules, the guard's lexing rules, the token derivation and the saved-script format. Add `docs/drafts/toolbox-kind-script.md` for the Toolbox reviewer. Every reviewer should read sections 1 and 2 first, because section 1 defines the terms and section 2 says what a conforming script, adapter and host are and which parts of a host are optional. Section 20 lists what changed since draft 0.1, which matters only to someone who saw the earlier draft.
+
+**An MCP Toolbox maintainer** (the gate's required reviewer). Point them at section 14 (named tools and the import of `tools.yaml`), section 15 (the MCP surface: the four fixed tools `guide`, `search`, `describe` and `run`, and the shape of a refusal), section 8 (the guard and read-only layers, which map to Toolbox's read-only mode) and section 6 (modes and approval), with the [Toolbox proposal draft](toolbox-kind-script.md) beside them. The questions we most want them to answer:
+
+1. Open question 8: should the mapping from `tools.yaml` become a contract file, and could a Toolbox host that runs scripts conform with named tools and no direct `sql`?
+2. Section 14's rule that a tool-level filter does not confine a script, because a script also has `sql` on the tool's source: is that the right reading of Toolbox's security model, and would Toolbox accept direct `sql` only on sources with engine-enforced read-only mode?
+3. Open question 13: should a refusal always carry `next` and `see`, as section 15 requires of the MCP surface, and should `see` name a host-neutral document?
+4. Open questions 12 and 17: should a host have to describe itself to an agent, as the `guide` tool does, in a parseable form or free Markdown, and may that self-description sign on to the databases outside a run, as the reference host's `guide` does without a topic?
+
+**A reviewer from the MCP specification or its working groups.** Point them at sections 15 and 16 (the MCP surface, and how an agent learns a host through `guide`, error advice and an agent skill), section 5 (the envelope, the error object and warnings) and section 6 (modes, and why the server never applies a change). The questions we most want them to answer:
+
+1. Whether four fixed tools with one `run` that takes a whole script is a reasonable answer to long tool lists, and how it should sit beside tool search and code mode in MCP.
+2. Open question 14: should warnings carry codes as well as sentences, so that a client can act on them?
+3. Open question 1: should the `info` answer, or an MCP capability, say which optional feature sets a host offers?
+
+**A database or research reviewer** (a paper author, ADBC or Substrait). Point them at section 9 (the adapter contract and dialect card), section 10 (conformance levels and the kit), section 13 (catalog content and field notes as the agent's working memory) and section 11 (restricted columns). The questions we most want them to answer:
+
+1. Open question 15: is a run's own acceptance of its notes (`auto:<run id>`) the right default for a working memory that later runs read as guidance, or should a person accept each note first?
+2. Open questions 11 and 18: should a change token and the ledger of applied tokens be bound to the database's identity, so that an approval names the database it was given for, and may a host that keeps no ledger apply an approved token in more than one run? The project has not decided either.
+3. Open questions 3 and 5: should the workspace engine get its own dialect card, and which error code should an explicit cancel give?
+4. Open question 9: should restricted columns refuse every statement that names a restricted table, so that they hold against a script written to extract values?
+
+**For every reviewer.** Section 19 lists the places where the spec's own contract files disagree with the code; a reviewer who finds another one helps as much as one who answers a question. Open questions 2, 4, 6, 7, 10 and 16 are open to anyone.
+
 ## Note for Adam: candidate reviewers
 
-The phase 5 gate in [ROADMAP.md](../ROADMAP.md#phase-5-standard) needs two outside reviewers, and one of them must be an MCP Toolbox maintainer. The candidates below were found from public sources on 5 December 2026. Nobody's availability, interest or conflicts were checked.
+Two outside reviews, one of them by an MCP Toolbox maintainer, are no longer part of any phase's gate: Adam took them out of phase 5 on 6 December 2026, and [ROADMAP.md](../ROADMAP.md#not-scheduled) lists them as not scheduled. This note stays for when he chooses to ask. The candidates below were found from public sources on 5 December 2026. Nobody's availability, interest or conflicts were checked.
 
 ### MCP Toolbox maintainers (one is required)
 
@@ -44,7 +70,7 @@ Other frequent mergers, such as `DylanVolz`, `emagda97`, `arijitbakshi15-stack` 
 | Handle | Why this person fits | Source |
 |---|---|---|
 | `kurtisvg` (Kurtis Van Gent, Google Cloud) | An MCP specification Core Maintainer, and the Core Maintainer on the Progressive Disclosure Working Group, whose charter names code mode as one of its strategies. Kurtis Van Gent also has 75 contributions to Toolbox, but the last of them was a commit on 12 August 2026 and the handle is not in the routing file, so this candidate fits the MCP-spec slot better than the Toolbox slot | `modelcontextprotocol/modelcontextprotocol` `MAINTAINERS.md` (last updated 1 December 2026); the working group's charter |
-| `chughtapan` (Tapan Chugh, University of Washington), `SamMorrowDrums` (Sam Morrow, GitHub), `cliffhall` (Cliff Hall, Futurescale) | Leads of the MCP Progressive Disclosure Working Group, the MCP body closest to the spec's three-tool MCP surface, because its charter covers tool search and code mode as ways to avoid long tool lists. The charter prefers GitHub Discussions on the working group's repository, `modelcontextprotocol/progressive-disclosure-wg`, which may be a better route than a direct request | `docs/community/working-groups/progressive-disclosure.mdx` in the MCP repository |
+| `chughtapan` (Tapan Chugh, University of Washington), `SamMorrowDrums` (Sam Morrow, GitHub), `cliffhall` (Cliff Hall, Futurescale) | Leads of the MCP Progressive Disclosure Working Group, the MCP body closest to the spec's MCP surface of four fixed tools (`guide`, `search`, `describe` and `run`), because its charter covers tool search and code mode as ways to avoid long tool lists. The charter prefers GitHub Discussions on the working group's repository, `modelcontextprotocol/progressive-disclosure-wg`, which may be a better route than a direct request | `docs/community/working-groups/progressive-disclosure.mdx` in the MCP repository |
 | `SamMorrowDrums`, `rreichel3` (Robert Reichel, OpenAI), `mattzcarey` (Matt Carey, Cloudflare) | The facilitators and a participant of the MCP Tool Annotations Interest Group, which covers `readOnlyHint` and `destructiveHint`, the closest MCP concepts to the spec's `observe` and `propose` modes. Matt Carey's employer links the group to Cloudflare's Code Mode work, which the design guide cites, though that link is an inference | `docs/community/interest-groups/tool-annotations.mdx` in the MCP repository |
 
 The MCP Lead Maintainers are `dsp-ant` (David Soria Parra) and `localden` (Den Delimarsky), and the other Core Maintainers are `CaitieM20`, `clareliguori`, `nickcoai`, `pcarleton` and `poita`. Changes to the MCP specification itself go through its SEP process, so these people matter if part of the spec is ever proposed to MCP, but a working group is the more natural first contact.
