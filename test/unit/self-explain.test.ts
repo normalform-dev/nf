@@ -1368,7 +1368,9 @@ describe("the tasks", () => {
     expect(nfYaml(byId("F9"), doc, ctx)).toMatch(
       /restricted: \[public\.customers\.name\]/,
     );
-    expect(nfYaml(byId("F8"), doc, ctx)).toBe("toolbox: tools.yaml\n");
+    expect(nfYaml(byId("F8"), doc, ctx)).toBe(
+      "toolbox: tools.yaml\nnotes: notes\nscriptsDir: scripts\n",
+    );
     expect(nfYaml(byId("R4"), doc, ctx)).toMatch(
       / {2}shop:[\s\S]* {2}reporting:/,
     );

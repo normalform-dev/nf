@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -53,12 +53,19 @@ beforeEach(() => {
   mkdirSync(runsDir);
 });
 
-const base = (extra: Partial<McpOptions> = {}): McpOptions => ({
-  sources: { shop: { connect: async () => fakeAdapter("shop", [], { shop }) } },
-  configPath: project(),
-  runsDir,
-  ...extra,
-});
+/** The options of a server; its saved scripts are in the scripts folder beside configPath, as project() writes them. */
+const base = (extra: Partial<McpOptions> = {}): McpOptions => {
+  const configPath = extra.configPath ?? project();
+  return {
+    sources: {
+      shop: { connect: async () => fakeAdapter("shop", [], { shop }) },
+    },
+    configPath,
+    scriptsDir: join(dirname(configPath), "scripts"),
+    runsDir,
+    ...extra,
+  };
+};
 
 async function connect(o: McpOptions): Promise<Client> {
   const server = await createMcpServer(o);

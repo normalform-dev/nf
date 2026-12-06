@@ -1,5 +1,5 @@
 // Field notes: what a run learned about one table or column of a source, kept as one JSON file per note in
-// notes/<source>/<id>.json beside nf.yaml and valid against spec/note.schema.json. A run proposes a note, a
+// <source>/<id>.json in the notes folder (by default .nf/notes beside nf.yaml) and valid against spec/note.schema.json. A run proposes a note, a
 // person accepts or rejects it with `nf notes`, and a note goes stale when its subject's columns change.
 // Whoever reads a note, a run or a command, recomputes its staleness and writes the status stale when it finds it.
 import { createHash } from "node:crypto";
@@ -10,10 +10,11 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { Ajv2020, type ValidateFunction } from "ajv/dist/2020.js";
 import type { CatalogColumn } from "../../spec/adapter.js";
 import { UsageError } from "../runtime/errors.js";
+import { writeNfGitignore } from "../runtime/nf-dir.js";
 
 export type NoteStatus = "proposed" | "accepted" | "rejected" | "stale";
 export const STATUSES: readonly NoteStatus[] = [
@@ -460,6 +461,8 @@ export function writeProposed(
           `refusing to write an invalid note ${note.id}: ${problem}`,
         );
       mkdirSync(join(dir, note.source), { recursive: true });
+      // A notes folder inside a .nf folder, as the default .nf/notes is, gives that .nf its .gitignore.
+      writeNfGitignore(dirname(dir));
       try {
         writeFileSync(
           notePath(dir, note),

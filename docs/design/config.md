@@ -1,5 +1,7 @@
 # Where `nf.yaml` lives
 
+> Issue #66 superseded this note's decisions on where runs, field notes and saved scripts live and on what `.nf/` commits: they now default to `.nf/` beside `nf.yaml`, and `.nf/.gitignore` commits notes and saved scripts. See the entry "nf's data in .nf/" in [V1-LOG.md](../V1-LOG.md). The rest of the note stands as it was written.
+
 This note fixes where `nf` looks for its configuration, which files a project commits, where secrets and generated files go, and what stays out of v1. Adam asked whether `nf.yaml` should move into a project `.nf/` folder or a user-level `~/.nf/`, as Claude Code keeps its settings in `.claude/` and `~/.claude/`. [V1-LOG.md](../V1-LOG.md) ("Where nf.yaml lives") records his words, the precedents that were checked and the alternatives that were rejected. The short answer is that `nf.yaml` stays a visible file at the project's top level, `nf` learns to find it from a subfolder of the repository, and `.nf/` stays the folder for files that `nf` generates and that must not be committed.
 
 ## The project file

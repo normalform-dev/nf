@@ -77,13 +77,21 @@ export interface EarlierRun {
 }
 
 /** Read an earlier run for --resume or --replay. */
-export function readRun(runsDir: string, id: string): EarlierRun {
+export function readRun(
+  runsDir: string,
+  id: string,
+  missingNext?: string,
+): EarlierRun {
   if (!RUN_ID.test(id))
     throw new UsageError(`${JSON.stringify(id)} is not a run id`, "BAD_RUN_ID");
   const dir = join(resolve(runsDir), id);
   const file = join(dir, "journal.jsonl");
   if (!existsSync(dir))
-    throw new UsageError(`run ${id} is not in ${runsDir}`, "NO_SUCH_RUN");
+    throw new UsageError(
+      `run ${id} is not in ${runsDir}`,
+      "NO_SUCH_RUN",
+      missingNext,
+    );
   const entries = existsSync(file)
     ? readFileSync(file, "utf8")
         .split("\n")

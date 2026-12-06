@@ -22,6 +22,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CODE_DOCS } from "../../src/runtime/hints.js";
+import { NF_GITIGNORE } from "../../src/runtime/nf-dir.js";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 // The build sits inside the repository so that the CLI finds its packages in node_modules.
@@ -388,7 +389,7 @@ describe("finding nf.yaml", () => {
     nf(join(inside, "src"), ["run", "q.ts", "--quiet"]);
     expect(existsSync(join(inside, ".nf", "runs"))).toBe(true);
     expect(readFileSync(join(inside, ".nf", ".gitignore"), "utf8")).toBe(
-      "# Created by nf automatically.\n*\n",
+      NF_GITIGNORE,
     );
     const outside = repo("runs-out", {
       "nf.yaml": `${source("db")}runsDir: kept-runs\n`,
@@ -415,7 +416,7 @@ describe("finding nf.yaml", () => {
       "--out <dir> Where nf types writes its three files. (default: .nf/types in the folder that holds nf.yaml)",
     );
     expect(help("types")).toContain(
-      "--scripts <dir> The folder of scripts that the generated tsconfig.json checks. (default: scripts in the folder that holds nf.yaml, the folder that nf scripts reads)",
+      "--scripts <dir> The folder of scripts that the generated tsconfig.json checks. (default: The saved scripts folder that nf scripts reads: $NF_SCRIPTS_DIR, then scriptsDir in nf.yaml, then .nf/scripts beside nf.yaml)",
     );
     expect(help("run")).toContain(
       "no nf.yaml or nf.yml is found, the Toolbox files are the whole configuration",

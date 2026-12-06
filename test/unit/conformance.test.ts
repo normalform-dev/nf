@@ -24,6 +24,7 @@ import {
 } from "../../src/conformance/index.js";
 import * as O from "../../src/conformance/oracle.js";
 import { EXIT } from "../../src/runtime/errors.js";
+import { NF_GITIGNORE } from "../../src/runtime/nf-dir.js";
 import { run } from "../../src/runtime/run.js";
 import {
   type Fake,
@@ -587,7 +588,7 @@ describe("the SQLite example connector, installed as a package", () => {
     expect(JSON.parse(readFileSync(report, "utf8"))).toEqual(doc);
     // The report's .nf folder gets a .gitignore that keeps it out of git.
     expect(readFileSync(join(project, ".nf", ".gitignore"), "utf8")).toBe(
-      "# Created by nf automatically.\n*\n",
+      NF_GITIGNORE,
     );
   }, 120_000);
 

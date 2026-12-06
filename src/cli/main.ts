@@ -37,7 +37,6 @@ import {
   listSavedScripts,
   loadSavedScript,
   saveScriptFromRun,
-  scriptsDir,
 } from "../scripts/index.js";
 import { loadToolbox } from "../toolbox/load.js";
 import { toolsetTools } from "../toolbox/tools.js";
@@ -47,6 +46,15 @@ import {
   conformancePath,
   connectSource,
 } from "./connector.js";
+import {
+  earlierLedger,
+  earlierRunsNext,
+  type Folder,
+  folderWarnings,
+  notesFolderOf,
+  projectFolder,
+  runsFolder,
+} from "./folders.js";
 import { guideCommand } from "./guide.js";
 import {
   BUDGET_KEYS,
@@ -63,7 +71,7 @@ import {
   topHelp,
   VERSION,
 } from "./options.js";
-import { listRuns, runsDirOf, showRun } from "./runs.js";
+import { listRuns, showRun } from "./runs.js";
 import { listSources } from "./sources.js";
 import { tablesDts, tsconfig } from "./typesgen.js";
 
@@ -249,6 +257,27 @@ function shortForms(args: string[]): string[] {
   });
 }
 
+/**
+ * Create the runs folder with mode 700. A runs folder inside the .nf beside nf.yaml, as the default is, journals
+ * rows there, so that .nf gets its .gitignore too: that file ignores everything in .nf except notes/ and scripts/,
+ * so a runs folder of any other name inside .nf stays out of git as well.
+ */
+function makeRunsDir(cfg: Config, runsDir: string): string {
+  try {
+    mkdirSync(runsDir, { recursive: true, mode: 0o700 });
+    ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
+  } catch (e) {
+    throw new UsageError(
+      `cannot create the runs folder ${runsDir}: ${(e as Error).message}`,
+    );
+  }
+  return runsDir;
+}
+
+/** The advice of NO_SUCH_RUN for --resume and --replay, when there is one. */
+const withNext = (next: string | undefined) =>
+  next ? { missingRunNext: next } : {};
+
 /** Help prints text on stdout and exits 0, so that an agent whose shell tool keeps only stdout reads it. */
 function help(text: string): number {
   process.stdout.write(`${text}\n`);
@@ -346,10 +375,10 @@ async function main(argv: string[]): Promise<number> {
     )
       throw new UsageError("nf runs takes no argument, or show <run id>");
     // The runs folder needs no nf.yaml when --runs-dir or NF_RUNS_DIR names it, or when there is none to read.
-    let configRunsDir: string | undefined;
+    let config: Config | null = null;
     if (!values["runs-dir"] && !process.env.NF_RUNS_DIR) {
       try {
-        configRunsDir = loadConfig(values.config).runsDir;
+        config = loadConfig(values.config);
       } catch (e) {
         if (
           !(
@@ -362,12 +391,16 @@ async function main(argv: string[]): Promise<number> {
           throw e;
       }
     }
-    const runsDir = runsDirOf(values["runs-dir"], configRunsDir);
-    out(
-      sub === "show"
-        ? showRun(runsDir, id)
-        : { runsDir, runs: listRuns(runsDir) },
-    );
+    const folder = runsFolder(values["runs-dir"], config);
+    const runsDir = folder.path;
+    const earlier = earlierRunsNext(folder);
+    if (sub === "show") {
+      out(showRun(runsDir, id, earlier));
+      return EXIT.ok;
+    }
+    const runs = listRuns(runsDir);
+    if (!runs.length && earlier) err(`nf runs: ${earlier}`);
+    out({ runsDir, runs });
     return EXIT.ok;
   }
 
@@ -380,6 +413,12 @@ async function main(argv: string[]): Promise<number> {
         ...(values.source !== undefined ? { source: values.source } : {}),
         ...(values.config !== undefined ? { config: values.config } : {}),
         toolsFiles: values["tools-file"] ?? [],
+        folders: {
+          runs: values["runs-dir"],
+          notes: values["notes-dir"],
+          scripts: values["scripts-dir"],
+        },
+        warn: (line) => err(`nf guide: ${line}`),
       }),
     );
     return EXIT.ok;
@@ -390,6 +429,13 @@ async function main(argv: string[]): Promise<number> {
     toolsFiles: values["tools-file"] ?? [],
     walk: cmd !== "mcp",
   });
+  // The folders of this project, each resolved only when the command uses it.
+  const notesFolder = () => notesFolderOf(values["notes-dir"], cfg);
+  const scriptsFolder = () =>
+    projectFolder("scripts", values["scripts-dir"], cfg);
+  const warnOn = (...folders: (Folder | null)[]) => {
+    for (const w of folderWarnings(...folders)) err(`nf ${cmd}: ${w}`);
+  };
   const names = values.source
     ? values.source
         .split(",")
@@ -408,10 +454,12 @@ async function main(argv: string[]): Promise<number> {
 
   if (cmd === "scripts") {
     const [sub, name, ...extra] = positionals;
+    const scripts = scriptsFolder();
     if (sub === undefined) {
+      warnOn(scripts);
       out({
-        dir: scriptsDir(cfg.path),
-        scripts: await listSavedScripts(cfg.path),
+        dir: scripts.path,
+        scripts: await listSavedScripts(scripts.path),
       });
       return EXIT.ok;
     }
@@ -419,13 +467,16 @@ async function main(argv: string[]): Promise<number> {
       throw new UsageError(
         "nf scripts takes no argument, or save <name> --from-run <run id>",
       );
+    warnOn(scripts);
+    const runs = runsFolder(values["runs-dir"], cfg);
     out({
       ok: true,
       ...(await saveScriptFromRun(
-        cfg.path,
-        runsDirOf(values["runs-dir"], cfg.runsDir),
+        scripts.path,
+        runs.path,
         name,
         values["from-run"],
+        earlierRunsNext(runs),
       )),
     });
     return EXIT.ok;
@@ -434,41 +485,55 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "run") {
     if (values.script !== undefined && positionals[0] !== undefined)
       throw new UsageError("give a script file or --script <name>, not both");
-    const saved =
-      values.script !== undefined
-        ? loadSavedScript(cfg.path, values.script)
-        : undefined;
-    const script = saved
-      ? { text: saved.text, path: saved.path }
-      : readScript(positionals[0]);
-    const mode = (values.mode ?? "observe") as Mode;
-    // The flags are checked before the runs folder is created, so that a mistyped flag leaves nothing behind.
-    if (!["observe", "propose", "apply"].includes(mode))
-      throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
-    const args = parseJsonArg(values.args);
-    const budget = parseBudget(values.budget, cfg.budget);
-    const identity = parseAuth(values.auth ?? []);
-    if (
-      (values.toolset !== undefined || Object.keys(identity).length) &&
-      !cfg.toolbox
-    )
-      throw new UsageError(
-        "--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file",
-      );
-    const runsDir = values["no-journal"]
-      ? null
-      : runsDirOf(values["runs-dir"], cfg.runsDir);
-    if (runsDir) {
+    const notes = notesFolder();
+    // The saved scripts folder matters to a run only when it runs a saved script.
+    const scripts = values.script !== undefined ? scriptsFolder() : undefined;
+    let saved: ReturnType<typeof loadSavedScript> | undefined;
+    let script: { text: string; path?: string };
+    let mode: Mode;
+    let args: unknown;
+    let budget: ReturnType<typeof parseBudget>;
+    let identity: ReturnType<typeof parseAuth>;
+    let runs: Folder;
+    let runsDir: string | null;
+    // The folders' warnings reach the envelope of a run. A command that stops before it has one writes them to
+    // stderr instead, and a saved script that is missing from a folder kept from before #66 also names the
+    // warning in its error's next, because the script may be in the new folder.
+    try {
       try {
-        mkdirSync(runsDir, { recursive: true, mode: 0o700 });
-        // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
-        ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
+        saved =
+          values.script !== undefined
+            ? loadSavedScript(scripts!.path, values.script)
+            : undefined;
       } catch (e) {
-        throw new UsageError(
-          `cannot create the runs folder ${runsDir}: ${(e as Error).message}`,
-        );
+        if (e instanceof UsageError && scripts?.warning && !e.next)
+          e.next = `nf ${cmd}: ${scripts.warning}`;
+        throw e;
       }
+      script = saved
+        ? { text: saved.text, path: saved.path }
+        : readScript(positionals[0]);
+      mode = (values.mode ?? "observe") as Mode;
+      // The flags are checked before the runs folder is created, so that a mistyped flag leaves nothing behind.
+      if (!["observe", "propose", "apply"].includes(mode))
+        throw new UsageError(`--mode ${mode}: use observe, propose or apply`);
+      args = parseJsonArg(values.args);
+      budget = parseBudget(values.budget, cfg.budget);
+      identity = parseAuth(values.auth ?? []);
+      if (
+        (values.toolset !== undefined || Object.keys(identity).length) &&
+        !cfg.toolbox
+      )
+        throw new UsageError(
+          "--toolset and --auth need an MCP Toolbox file: list it under toolbox: in nf.yaml, or pass --tools-file",
+        );
+      runs = runsFolder(values["runs-dir"], cfg);
+      runsDir = values["no-journal"] ? null : makeRunsDir(cfg, runs.path);
+    } catch (e) {
+      warnOn(notes, scripts ?? null);
+      throw e;
     }
+    const ledger = earlierLedger(runs);
     const outcome = await run({
       script: script.text,
       scriptPath: script.path,
@@ -493,10 +558,13 @@ async function main(argv: string[]): Promise<number> {
         .filter(Boolean),
       budget,
       runsDir,
+      ...(ledger ? { earlierLedgers: [ledger] } : {}),
       ...(values.resume ? { resume: values.resume } : {}),
       ...(values.replay ? { replay: values.replay } : {}),
+      ...withNext(earlierRunsNext(runs)),
+      warnings: folderWarnings(notes, scripts),
       progress: values.quiet ? () => {} : err,
-      notesDir: cfg.notesDir,
+      notesDir: notes?.path ?? null,
       tokenKeyFile: join(dirname(cfg.path), ".nf", "token.key"),
       traceTags: values["sql-commenter"] === true || cfg.traceTags === true,
       ...(saved?.argsSchema ? { argsSchema: saved.argsSchema } : {}),
@@ -530,28 +598,22 @@ async function main(argv: string[]): Promise<number> {
       toolsetTools(cfg.toolbox!, values.toolset);
     const runsDir = values["no-journal"]
       ? null
-      : runsDirOf(values["runs-dir"], cfg.runsDir);
-    if (runsDir) {
-      try {
-        mkdirSync(runsDir, { recursive: true, mode: 0o700 });
-        // A runs folder inside the .nf beside nf.yaml journals rows there, so that .nf gets its .gitignore too.
-        ensureNfDirHolding(join(dirname(cfg.path), ".nf"), runsDir);
-      } catch (e) {
-        throw new UsageError(
-          `cannot create the runs folder ${runsDir}: ${(e as Error).message}`,
-        );
-      }
-    }
+      : makeRunsDir(cfg, runsFolder(values["runs-dir"], cfg).path);
+    const notes = notesFolder();
+    const scripts = scriptsFolder();
+    // stdout carries the protocol, so the folders' warnings go to stderr, once, as the server starts.
+    warnOn(notes, scripts);
     // Every source of the configuration: a call picks the ones it uses.
     await serveStdio({
       sources: sourceSpecs(cfg, Object.keys(cfg.sources)),
       configPath: cfg.path,
+      scriptsDir: scripts.path,
       ...(cfg.toolbox ? { toolbox: cfg.toolbox } : {}),
       ...(values.toolset !== undefined ? { toolset: values.toolset } : {}),
       maxMode,
       runsDir,
       budget: parseBudget(values.budget, cfg.budget),
-      notesDir: cfg.notesDir,
+      notesDir: notes?.path ?? null,
       tokenKeyFile: join(dirname(cfg.path), ".nf", "token.key"),
       traceTags: values["sql-commenter"] === true || cfg.traceTags === true,
       progress: values.quiet ? () => {} : err,
@@ -563,7 +625,13 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === "notes") {
     const [sub, id, ...extra] = positionals;
     const configured = Object.keys(cfg.sources);
-    const dir = cfg.notesDir ?? join(dirname(cfg.path), "notes");
+    const notes = notesFolder();
+    if (!notes)
+      throw new UsageError(
+        "this configuration is made of MCP Toolbox files alone, so it has no field notes folder: pass --notes-dir, or set NF_NOTES_DIR",
+      );
+    warnOn(notes);
+    const dir = notes.path;
     // A notes command reads only the catalog, after the same contract check as a run.
     const connect: NotesConnect = async (source) => {
       const adapter = await connectSource(resolveSource(cfg, source), cfg.path);
@@ -696,15 +764,16 @@ async function main(argv: string[]): Promise<number> {
           });
         return EXIT.ok;
       }
-      // The defaults sit beside nf.yaml, so that they agree with nf scripts about where scripts/ is. A value on
-      // the command line is relative to the current folder, as every path there is.
+      // The defaults sit beside nf.yaml, and --scripts defaults to the saved scripts folder that nf scripts reads.
+      // A value on the command line is relative to the current folder, as every path there is.
       const nfDir = join(dirname(cfg.path), ".nf");
       const dir = resolve(values.out ?? join(nfDir, "types"));
-      const scripts = resolve(
-        values.scripts ?? join(dirname(cfg.path), "scripts"),
-      );
+      const notes = notesFolder();
+      const saved = values.scripts === undefined ? scriptsFolder() : undefined;
+      warnOn(notes, ...(saved ? [saved] : []));
+      const scripts = resolve(values.scripts ?? saved!.path);
       const tables = await tablesDts(adapter, values.schema, {
-        notesDir: cfg.notesDir ?? null,
+        notesDir: notes?.path ?? null,
         ...(s.restricted ? { restricted: s.restricted } : {}),
       });
       try {
