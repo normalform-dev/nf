@@ -4,7 +4,7 @@ NormalForm lets an AI agent answer a question about a SQL database by writing on
 
 ## An example
 
-This script answers "what did each region sell in 2025, and what share of its orders came back?" against the sample shop database that the [quick start](#quick-start) sets up. It sends two statements at once and combines their rows in ordinary TypeScript:
+This script reports each region's revenue and share of returned orders for one year, from the sample shop database that the [quick start](#quick-start) sets up:
 
 ```ts
 export const meta = {
@@ -28,6 +28,7 @@ export default async function (args: { year: number }) {
       WHERE o.order_date >= ${from} AND o.order_date < ${to}
       GROUP BY r.name ORDER BY r.name`.opts({ label: "returns by region" }),
   ]);
+  if (!revenue || !returns) throw new Error("a query failed");
   return revenue.map((r, i) => ({
     region: r.region,
     revenue: r.revenue,
@@ -36,13 +37,17 @@ export default async function (args: { year: number }) {
 }
 ```
 
-The script imports nothing, because `sql`, `parallel` and the other names it calls are globals that `nf` provides, and `nf guide script` lists every one of them. A plain value inside `${...}`, such as `from`, reaches the database as a parameter rather than as text spliced into the SQL, and `sql.decimal` is a fragment that `nf` writes in the source's own dialect. Once the quick start has the sample database running, save the script as `region-report.ts` at the top of your clone and run it from there with the year as its argument:
+- `sql` and `parallel` are globals that `nf` provides, so the script imports nothing.
+- `parallel` sends both statements at once, and the script combines their rows in TypeScript.
+- A plain value inside `${...}` reaches the database as a parameter.
+
+Save it as `region-report.ts` at the top of your clone and run it:
 
 ```bash
 nf run region-report.ts --config examples/nf.yaml --args '{"year":2025}'
 ```
 
-On stderr, `nf` prints one progress line per statement. On stdout it prints the envelope, shortened here, with the script's result, the evidence for each statement and what the run spent of its budgets:
+It prints the envelope, shortened here:
 
 ```json
 {
@@ -65,9 +70,9 @@ A few other commands cover the rest of the work:
 
 | Command | What it does |
 |---|---|
-| `nf guide` | Prints, as Markdown, what a script writer needs for this configuration: the sources, the limits, every script global and every error code. An agent reads it before its first script |
+| `nf guide` | Prints what a script writer needs for this configuration: the sources, the limits, every script global and every error code |
 | `nf catalog [table]` | Lists the tables of a source, or one table's columns and keys |
-| `nf run - --args '...'` | Runs a script piped on stdin, which is how an agent usually runs one |
+| `nf run - --args '...'` | Runs a script piped on stdin, as an agent usually does |
 | `nf run <script> --mode propose` | Tries a change in a transaction that is rolled back, and prints a token that a person approves with `--mode apply --approve <token>` |
 | `nf runs`, `nf runs show <run id>` | Lists earlier runs, or prints one run's envelope again |
 | `nf mcp` | Serves the same runs to an MCP client as the tools `guide`, `search`, `describe` and `run` |
@@ -76,7 +81,11 @@ The [reference](docs/reference.md#commands) lists every command and option.
 
 ## Quick start
 
-NormalForm is not published to npm, so you install `nf` from a clone of this repository. You need Node.js 22.18 or later, Podman or Docker with the compose plugin for the sample database, and read access to this private repository, through `gh auth login` or an SSH key.
+NormalForm is not published to npm, so you install `nf` from a clone of this repository. You need:
+
+- Node.js 22.18 or later.
+- Podman or Docker with the compose plugin, for the sample database.
+- Read access to this private repository, through `gh auth login` or an SSH key.
 
 Clone the repository, build `nf`, and put the `nf` command on your PATH:
 
@@ -87,22 +96,34 @@ cd nf && npm ci && npm run build && npm link
 
 `nf --version` now prints `{"version": "0.1.0"}` in any folder.
 
-Next, let a coding agent such as Claude Code set up the rest and show you around. Start the agent in the `nf` folder you just cloned and paste this prompt:
+Next, let Claude Code set up the rest and show you around. Start it in the `nf` folder you just cloned and paste this prompt:
+
+<details>
+<summary>Prompt for Claude Code</summary>
 
 ```text
 Set up NormalForm (nf) in this folder and show me how it works. This folder is a clone of the NormalForm repository, and `nf` is already on my PATH.
 
 1. Install the NormalForm skill: link skills/normalform into ~/.claude/skills/normalform, as docs/guides/coding-agents.md shows. A newly linked skill may load only in the next session, so read skills/normalform/SKILL.md now and follow it for the rest of this session.
-2. Start the PostgreSQL test server with the sample shop database: run `npm run db:up && npm run db:seed`, which needs Podman or Docker.
-3. Work through docs/quickstart.md step by step, running each command, and tell me if any output differs from what the page shows.
-4. Give me a tour of the nf CLI and its capabilities, running each step against the sample shop with `--config examples/nf.yaml`: `nf guide`, `nf catalog`, a question you answer with one script of your own, the envelope and its evidence, `nf runs`, the budgets, restricted columns, field notes, a proposed change that you stop at with its token (never apply it), and `nf mcp`. Explain in a sentence or two what each step shows.
+2. Work through docs/quickstart.md step by step, running each command. Its first steps start the PostgreSQL test server with the sample shop database (`npm run db:up && npm run db:seed`, which needs Podman or Docker). Tell me if any output differs from what the page shows.
+3. Give me a tour of the nf CLI and its capabilities, running each step against the sample shop with `--config examples/nf.yaml`: `nf guide`, `nf catalog`, a question you answer with one script of your own, the envelope and its evidence, the budgets, `nf runs`, a field note that your script writes and `nf notes list`, and a proposed change that you stop at with its token (never apply it). Finish by explaining how `nf mcp` serves the same runs to an MCP client, as docs/mcp.md shows. Explain in a sentence or two what each step shows.
 ```
 
-To do the same by hand, follow the [quickstart](docs/quickstart.md), which starts the sample database, checks that `nf` can connect to it, and runs the first script.
+</details>
+
+To do the same by hand, follow the [quickstart](docs/quickstart.md). It starts the sample database with `npm run db:up && npm run db:seed`, checks that `nf` can connect to it, and runs the first script.
 
 ## Use it from a coding agent
 
-The recommended way to give an agent NormalForm is the [`normalform` skill](skills/normalform/SKILL.md), a folder of instructions that teaches an agent such as Claude Code to read `nf guide` first, answer with one script, and stop at a proposed change for a person to apply. The agent then runs `nf` from its shell. An MCP client that cannot install a skill, such as Claude Desktop, can use `nf mcp` instead, which serves the same runs as tools, refuses apply mode, and gives the agent the skill's rules in its instructions.
+An agent can use NormalForm in two ways:
+
+- **The [`normalform` skill](skills/normalform/SKILL.md), recommended.** It is a folder of instructions that teaches an agent such as Claude Code to read `nf guide` first, answer with one script, and stop at a proposed change for a person to apply. The agent runs `nf` from its shell. To install the skill for every project, link it from the top of your clone:
+
+  ```bash
+  mkdir -p ~/.claude/skills && ln -s "$PWD/skills/normalform" ~/.claude/skills/normalform
+  ```
+
+- **`nf mcp`, for an MCP client that cannot install a skill,** such as Claude Desktop. It serves the same runs as the tools `guide`, `search`, `describe` and `run`, refuses apply mode, and gives the agent the skill's rules in its instructions.
 
 [Give a coding agent NormalForm](docs/guides/coding-agents.md) installs the skill and compares the two ways, and [Use nf from an MCP client](docs/mcp.md) registers `nf mcp` with a client.
 
@@ -125,22 +146,20 @@ sequenceDiagram
 
 The rest of the docs use these terms:
 
-- **Run mode.** The person or program that starts a run chooses `observe`, which only reads and is the default, `propose`, which tries a write and rolls it back, or `apply`, which commits a change whose token a person approved. The script cannot change its mode.
-- **Envelope.** The JSON document that a run prints on stdout. It holds the result or the error, each statement with its row count, the sources and identities the run signed on as, any warnings, and what the run spent of each budget. Every error in it says in `next` what to do about it.
-- **Budgets.** Limits on the statements, rows, seconds, result size and file bytes that one run may spend. A run that reaches one stops, and a script can only lower them.
-- **Journal.** Each run keeps a folder with its script and a journal of what every call returned, so a fixed script can [resume](docs/guides/resume-and-replay.md) without resending the calls that worked, and a reported answer can be checked by replaying the journal.
-- **Source.** A database that a script may use, defined in `nf.yaml` with a reading identity and, if changes are allowed, a writing one. A source can list [restricted columns](docs/security.md#restricted-columns), whose values reach the script only as keyed tokens.
+- **Run mode.** Whoever starts a run chooses `observe`, which only reads and is the default, `propose`, which tries a write and rolls it back, or `apply`, which commits a change whose token a person approved. The script cannot change its mode.
+- **Envelope.** The JSON document a run prints: the result or the error, each statement with its row count, the identities used, any warnings and the budgets spent. Every error says in `next` what to do about it.
+- **Budgets.** Limits on the statements, rows, seconds, result size and file bytes of one run. A run that reaches one stops, and a script can only lower them.
+- **Journal.** Each run keeps its script and a journal of what every call returned, so a fixed script can [resume](docs/guides/resume-and-replay.md) without resending calls and an answer can be checked by replay.
+- **Source.** A database defined in `nf.yaml` with a reading identity and, if changes are allowed, a writing one. A source can list [restricted columns](docs/security.md#restricted-columns), whose values reach the script only as tokens.
 
 ## When it fits
 
-NormalForm fits when an agent answers questions about a database that it should not change on its own, and someone needs to see where each answer came from. It suits questions that take several statements, such as a breakdown with a ranking, because one script sends them all in one run.
+NormalForm fits when an agent answers questions about a database that it should not change on its own, and someone needs to see where each answer came from. It does not fit every job:
 
-It does not fit every database job:
-
-- Bulk exports and data loads belong to the database's own tools, because each run stops at its row and byte budgets.
-- An application that must write without a person's approval cannot use `apply`, because only an approved token commits a change.
-- Restricted columns keep values out of an honest script's results but cannot stop a script written to extract them, so revoke a secret column in the database itself, as [Security](docs/security.md) explains.
-- NormalForm ships an adapter for PostgreSQL, and reads [Db2 for i](docs/db2i.md) through Mapepire, a server that `nf` starts on your machine to reach the IBM i. Any other database needs a [connector](docs/connectors.md), a JavaScript module that you write to run its statements.
+- Bulk exports and loads belong to the database's own tools, because each run stops at its row and byte budgets.
+- An application that must write without a person's approval cannot use `apply`.
+- Restricted columns keep values out of an honest script's results but cannot stop a script written to extract them, as [Security](docs/security.md) explains.
+- NormalForm ships an adapter for PostgreSQL and reads [Db2 for i](docs/db2i.md) through Mapepire, a server that `nf` starts on your machine to reach the IBM i. Any other database needs a [connector](docs/connectors.md), a JavaScript module that you write.
 
 ## Where to go next
 
