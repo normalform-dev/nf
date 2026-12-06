@@ -922,7 +922,7 @@ Revision round 1 of the database-agent evaluation ran the skill as PR #80 revise
 3. Section 1 should say that the guide's first call takes no topic and that `nf guide <CODE>`, `nf catalog` and `describe` come after it. Every discovery miss, 5 in `skill` and 9 in `mcp`, is a recovery transcript whose first two calls were a topic of the guide (eleven, such as `mcp` R6 t1 to t3), the fixed script (`skill` R6 t1 and t3) or `nf catalog` lookups (`skill` R1 t1), and the `mcp` arm is three misses from 90%.
 4. Do not lengthen `SKILL.md`; fold the repair rule into section 7's "Run the fixed script once" sentence, since the token ratio is at 1.492. Section 2's counting and text-value rules stay for new questions, because round 1's held-out gains came with them.
 
-### Phase 5 rescoped to MVP complete; phase 6 added (PR #N)
+### Phase 5 rescoped to MVP complete; phase 6 added (PR #85)
 
 Adam rescoped phase 5 on 6 December 2026: "Change the scope of phase 5 and get this in a state that is MVP complete. So let's remove outside reviewers, remove getting the spec checked by reviewers, get everything ready in terms of the CLI ... The next phase will be adding more database adapters and evaluations." (He wrote "MBP"; I read it as MVP.)
 
