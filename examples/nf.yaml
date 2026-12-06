@@ -13,3 +13,5 @@ sources:
       user: nf_writer
       password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
 runsDir: ../.nf/runs
+# The example scripts are this project's saved scripts, kept beside this file rather than in .nf/scripts.
+scriptsDir: scripts

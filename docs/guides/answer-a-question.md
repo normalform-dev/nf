@@ -195,7 +195,7 @@ interface OrdersRow {
 }
 ```
 
-The generated `tsconfig.json` checks the scripts in `scripts/` beside `nf.yaml`, which for the example is `examples/scripts/`. Type-check them:
+The generated `tsconfig.json` checks the scripts in the saved scripts folder, which is `.nf/scripts/` beside `nf.yaml` unless `scriptsDir` in `nf.yaml` names another, and which for the example is `examples/scripts/`. Type-check them:
 
 ```bash
 npx tsc -p examples/.nf/types/tsconfig.json
@@ -205,7 +205,7 @@ It prints nothing and exits 0 when every script reads only fields that exist. `t
 
 ## Keep the script
 
-A file in the `scripts/` folder beside `nf.yaml`, which for the examples is `examples/scripts/`, is a saved script. `nf scripts` lists them, and `--script` runs one by its file name without `.ts`:
+A file in the saved scripts folder, which is `.nf/scripts/` beside `nf.yaml` unless `scriptsDir` names another and for the examples is `examples/scripts/`, is a saved script. `nf scripts` lists them, and `--script` runs one by its file name without `.ts`:
 
 ```bash
 npx nf run --script top-per-group --config examples/nf.yaml --args '{"year":2025}'

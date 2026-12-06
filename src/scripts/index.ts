@@ -1,4 +1,4 @@
-// Saved scripts: files scripts/<name>.ts beside nf.yaml. A saved script is an ordinary script (meta and a default
+// Saved scripts: files <name>.ts in the saved scripts folder, by default .nf/scripts beside nf.yaml (src/cli/folders.ts). A saved script is an ordinary script (meta and a default
 // function) whose file starts with a block comment: a one-line description, then one line per parameter,
 // `@param name type description`, with `name?` for one the caller may leave out. The script reads its values from
 // the global args. The CLI lists, saves and runs them here, and the MCP server lists each one as a tool of its own,
@@ -13,6 +13,7 @@ import {
 import { basename, dirname, join } from "node:path";
 import { SignOnError, StopError, UsageError } from "../runtime/errors.js";
 import { hintOf } from "../runtime/hints.js";
+import { writeNfGitignore } from "../runtime/nf-dir.js";
 import {
   type RunOptions,
   type RunOutcome,
@@ -56,10 +57,6 @@ export interface SavedScript {
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 const PARAM = /^@param\s+([A-Za-z_$][\w$]*)(\?)?\s+(\S+)(?:\s+(.*))?$/;
 const RUN_ID = /^run_[0-9a-f]{8,32}$/;
-
-/** The folder of saved scripts: scripts/ beside the nf.yaml at configPath. */
-export const scriptsDir = (configPath: string) =>
-  join(dirname(configPath), "scripts");
 
 function checkName(name: string): void {
   if (!NAME.test(name))
@@ -142,7 +139,7 @@ export function paramsSchema(params: Param[]): Record<string, unknown> {
  * which the run checks next to meta.args.
  */
 export function loadSavedScript(
-  configPath: string,
+  dir: string,
   name: string,
 ): {
   name: string;
@@ -153,7 +150,7 @@ export function loadSavedScript(
   argsSchema?: Record<string, unknown>;
 } {
   checkName(name);
-  const path = join(scriptsDir(configPath), `${name}.ts`);
+  const path = join(dir, `${name}.ts`);
   if (!existsSync(path))
     throw new UsageError(
       `no saved script ${name}: ${path} does not exist. nf scripts lists the saved scripts`,
@@ -174,10 +171,10 @@ export function loadSavedScript(
 
 /** Read one saved script by name, and check its header and its meta. */
 export async function readSavedScript(
-  configPath: string,
+  dir: string,
   name: string,
 ): Promise<SavedScript> {
-  const { text, argsSchema, ...script } = loadSavedScript(configPath, name);
+  const { text, argsSchema, ...script } = loadSavedScript(dir, name);
   const meta = await readMeta(text);
   return {
     ...script,
@@ -191,12 +188,12 @@ const UNREADABLE_NEXT =
   "nf could not read the script for a reason that is not in its text, so tell the person its path and the message.";
 
 /**
- * The saved scripts beside the nf.yaml at configPath, by name. A script that cannot be read, such as one with a bad
+ * The saved scripts in the folder dir, by name. A script that cannot be read, such as one with a bad
  * @param line or bad meta, is listed with its error, with next and see, instead of stopping the list. Only nf's own
  * errors keep their code; anything else, such as a file that cannot be opened (EACCES), is listed as INTERNAL, so
  * that every code a caller sees is in the reference.
  */
-export async function listSavedScripts(configPath: string): Promise<
+export async function listSavedScripts(dir: string): Promise<
   (
     | SavedScript
     | {
@@ -206,7 +203,6 @@ export async function listSavedScripts(configPath: string): Promise<
       }
   )[]
 > {
-  const dir = scriptsDir(configPath);
   if (!existsSync(dir)) return [];
   const names = readdirSync(dir)
     .filter(
@@ -218,7 +214,7 @@ export async function listSavedScripts(configPath: string): Promise<
   const out = [];
   for (const name of names) {
     try {
-      out.push(await readSavedScript(configPath, name));
+      out.push(await readSavedScript(dir, name));
     } catch (e) {
       const own =
         e instanceof UsageError ||
@@ -249,15 +245,16 @@ const PARAM_TYPE: Record<string, ParamType> = {
 };
 
 /**
- * Save the script of an earlier run as scripts/<name>.ts, with a header written from its meta: meta.description, and
+ * Save the script of an earlier run as <name>.ts in the folder dir, with a header written from its meta: meta.description, and
  * a @param line for each property of meta.args. A script that already starts with a block comment keeps it as its
- * header and is saved unchanged. An existing file is never replaced.
+ * header and is saved unchanged. An existing file is never replaced. missingNext is the advice when runsDir lacks the run.
  */
 export async function saveScriptFromRun(
-  configPath: string,
+  dir: string,
   runsDir: string,
   name: string,
   runId: string,
+  missingNext?: string,
 ): Promise<{ name: string; path: string }> {
   checkName(name);
   if (!RUN_ID.test(runId))
@@ -270,8 +267,9 @@ export async function saveScriptFromRun(
     throw new UsageError(
       `run ${runId} is not in ${runsDir}, or kept no script`,
       "NO_SUCH_RUN",
+      missingNext,
     );
-  const path = join(scriptsDir(configPath), `${name}.ts`);
+  const path = join(dir, `${name}.ts`);
   if (existsSync(path))
     throw new UsageError(
       `${path} already exists: choose another name, or delete the file first`,
@@ -283,7 +281,7 @@ export async function saveScriptFromRun(
   // in front of it would hide its @param lines, because only the leading block comment is read.
   if (/^\s*\/\*/.test(text)) {
     parseHeader(text, `the script of run ${runId}`);
-    return write(configPath, path, text);
+    return write(dir, path, text);
   }
   const props = (meta.args?.properties ?? {}) as Record<
     string,
@@ -308,17 +306,21 @@ export async function saveScriptFromRun(
     lines.push(`@param ${prop}${required.has(prop) ? "" : "?"} ${type}${desc}`);
   }
   const header = `/**\n${lines.map((l) => ` * ${l.replace(/\*\//g, "* /")}`).join("\n")}\n */\n`;
-  return write(configPath, path, header + text);
+  return write(dir, path, header + text);
 }
 
-/** Write a new saved script, never over a file that exists. */
+/**
+ * Write a new saved script, never over a file that exists. A folder inside a .nf folder, as the default .nf/scripts
+ * is, gives that .nf its .gitignore, which leaves saved scripts to be committed.
+ */
 function write(
-  configPath: string,
+  dir: string,
   path: string,
   text: string,
 ): { name: string; path: string } {
   try {
-    mkdirSync(scriptsDir(configPath), { recursive: true });
+    mkdirSync(dir, { recursive: true });
+    writeNfGitignore(dirname(dir));
     writeFileSync(path, text, { flag: "wx" });
   } catch (e) {
     throw new UsageError(
@@ -336,11 +338,11 @@ function write(
  * with a UsageError instead of resolving to an envelope, as nf run prints a failure document for them.
  */
 export async function runSavedScript(
-  configPath: string,
+  dir: string,
   name: string,
   options: Omit<RunOptions, "script" | "scriptPath" | "argsSchema">,
 ): Promise<RunOutcome> {
-  const script = loadSavedScript(configPath, name);
+  const script = loadSavedScript(dir, name);
   return run({
     ...options,
     script: script.text,

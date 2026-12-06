@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { earlierLedger, homeRuns, runsFolder } from "../../src/cli/folders.js";
 import { DbError, EXIT } from "../../src/runtime/errors.js";
 import { run } from "../../src/runtime/run.js";
 import { type Fake, fakeAdapter, opts, type Rule } from "./fake.js";
@@ -261,5 +262,88 @@ describe("the ledger of applied tokens", () => {
     expect(replay.exit).toBe(EXIT.ok);
     expect(replay.envelope.changes[0]!.applied).toBe(true);
     expect(readFileSync(ledgerFile(), "utf8")).toBe(before);
+  });
+
+  it("refuses a token that an earlier ledger lists, and writes only to its own (#66)", async () => {
+    const token = await tokenOf();
+    // A run before #66 applied the token with the ledger in another folder, as ~/.nf/runs was.
+    const before = join(tmp, `before${++n}`);
+    mkdirSync(before);
+    expect(
+      (await go(writer(), { approve: [token], runsDir: before })).exit,
+    ).toBe(EXIT.ok);
+    const earlier = join(before, "ledger.jsonl");
+    const kept = readFileSync(earlier, "utf8");
+    const a = writer();
+    const { exit, envelope } = await go(a, {
+      approve: [token],
+      earlierLedgers: [earlier],
+    });
+    expect(exit).toBe(EXIT.approval);
+    expect(envelope.error?.message).toMatch(
+      new RegExp(`^change ${token} was already applied in run run_`),
+    );
+    expect(inserts(a)).toBe(1);
+    expect(existsSync(ledgerFile())).toBe(false);
+    expect(readFileSync(earlier, "utf8")).toBe(kept);
+    // A token left as applying in the earlier ledger names that file as the one to edit.
+    const other = join(tmp, `before${++n}`, "ledger.jsonl");
+    mkdirSync(join(other, ".."));
+    writeFileSync(
+      other,
+      `${JSON.stringify({ token, run: "run_0123456789ab", source: "db", state: "applying", at: "2026-12-01T00:00:00.000Z" })}\n`,
+    );
+    const b = await go(writer(), { approve: [token], earlierLedgers: [other] });
+    expect(b.exit).toBe(EXIT.approval);
+    expect(b.envelope.error?.message).toContain(
+      `removes that line from ${other}`,
+    );
+  });
+
+  it("refuses, after the upgrade, a token applied with the ledger in ~/.nf/runs (#66)", async () => {
+    const token = await tokenOf();
+    const home = join(tmp, `home${++n}`);
+    const project = join(tmp, `project${n}`);
+    mkdirSync(project);
+    const was = {
+      HOME: process.env.HOME,
+      NF_RUNS_DIR: process.env.NF_RUNS_DIR,
+    };
+    process.env.HOME = home;
+    delete process.env.NF_RUNS_DIR;
+    try {
+      // Before #66 a project with no runsDir kept its runs and ledger in ~/.nf/runs.
+      mkdirSync(homeRuns(), { recursive: true });
+      expect(
+        (await go(writer(), { approve: [token], runsDir: homeRuns() })).exit,
+      ).toBe(EXIT.ok);
+      const old = join(homeRuns(), "ledger.jsonl");
+      const kept = readFileSync(old, "utf8");
+      // After it, the same project resolves .nf/runs beside nf.yaml, and nf run passes the old ledger along.
+      const runs = runsFolder(undefined, {
+        path: join(project, "nf.yaml"),
+        toolboxOnly: false,
+      });
+      expect(runs.path).toBe(join(project, ".nf", "runs"));
+      mkdirSync(runs.path, { recursive: true });
+      const earlier = earlierLedger(runs);
+      expect(earlier).toBe(old);
+      const a = writer();
+      const { exit, envelope } = await go(a, {
+        approve: [token],
+        runsDir: runs.path,
+        earlierLedgers: [earlier!],
+      });
+      expect(exit).toBe(EXIT.approval);
+      expect(envelope.error?.message).toMatch(
+        new RegExp(`^change ${token} was already applied in run run_`),
+      );
+      expect(inserts(a)).toBe(1);
+      expect(readFileSync(old, "utf8")).toBe(kept);
+    } finally {
+      for (const [k, v] of Object.entries(was))
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+    }
   });
 });

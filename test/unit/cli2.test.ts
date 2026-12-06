@@ -90,7 +90,7 @@ describe("nf command line", () => {
         "--config <file> The configuration file. (default: $NF_CONFIG, then the nearest nf.yaml or nf.yml from the current folder up to the repository root; env NF_CONFIG)",
       );
       expect(text).toContain(
-        "(default: $NF_RUNS_DIR, then runsDir in nf.yaml, then ~/.nf/runs; env NF_RUNS_DIR)",
+        "(default: $NF_RUNS_DIR, then runsDir in nf.yaml, then .nf/runs beside nf.yaml, or ~/.nf/runs when there is no nf.yaml; env NF_RUNS_DIR)",
       );
     });
 

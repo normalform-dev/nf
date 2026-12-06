@@ -41,10 +41,14 @@ export interface SourceConfig extends PostgresConfig {
 export interface Config {
   path: string;
   sources: Record<string, SourceConfig>;
-  /** Where run folders are kept, relative to the config file. */
+  /** True when no nf.yaml was read and the MCP Toolbox files are the whole configuration; path is then the first of them. */
+  toolboxOnly?: boolean;
+  /** runsDir in nf.yaml, resolved against the folder that holds it. Unset when nf.yaml does not set it. */
   runsDir?: string;
-  /** The field notes folder: notes: in nf.yaml, relative to the config file, or notes/ beside it. loadConfig always sets it. */
+  /** notes in nf.yaml, the field notes folder, resolved against the folder that holds it. Unset when nf.yaml does not set it. */
   notesDir?: string;
+  /** scriptsDir in nf.yaml, the saved scripts folder, resolved against the folder that holds it. Unset when nf.yaml does not set it. */
+  scriptsDir?: string;
   budget?: Record<string, number>;
   /** Add a trace comment to each statement a run sends, as --sql-commenter does. */
   traceTags?: boolean;
@@ -227,6 +231,7 @@ export function loadConfig(
       {
         path: toolsFiles[0]!,
         sources: Object.create(null) as Record<string, SourceConfig>,
+        toolboxOnly: true,
       },
       toolsFiles,
     );
@@ -255,8 +260,9 @@ export function loadConfig(
     );
   const raw = doc as {
     sources?: Record<string, Record<string, unknown>>;
-    runsDir?: string;
+    runsDir?: unknown;
     notes?: unknown;
+    scriptsDir?: unknown;
     budget?: Record<string, number>;
     toolbox?: unknown;
   };
@@ -358,14 +364,19 @@ export function loadConfig(
   ]);
   if (!Object.keys(sources).length)
     throw new UsageError(`${path}: no sources`, "BAD_CONFIG");
-  if (
-    raw.notes !== undefined &&
-    (typeof raw.notes !== "string" || !raw.notes.trim())
-  )
-    throw new UsageError(
-      `${path}: notes is the field notes folder, as a path relative to this file`,
-      "BAD_CONFIG",
-    );
+  for (const [field, what] of [
+    ["runsDir", "the runs folder"],
+    ["notes", "the field notes folder"],
+    ["scriptsDir", "the saved scripts folder"],
+  ] as const) {
+    const v = raw[field];
+    if (v !== undefined && (typeof v !== "string" || !v.trim()))
+      throw new UsageError(
+        `${path}: ${field} is ${what}, as a path relative to this file`,
+        "BAD_CONFIG",
+      );
+  }
+  const here = (v: unknown) => resolve(dirname(path), v as string);
   if (raw.budget !== undefined) {
     if (
       !raw.budget ||
@@ -384,11 +395,11 @@ export function loadConfig(
     throw new UsageError(`${path}: traceTags: use true or false`, "BAD_CONFIG");
   return {
     ...cfg,
-    ...(raw.runsDir ? { runsDir: resolve(dirname(path), raw.runsDir) } : {}),
-    notesDir: resolve(
-      dirname(path),
-      (raw.notes as string | undefined) ?? "notes",
-    ),
+    ...(raw.runsDir !== undefined ? { runsDir: here(raw.runsDir) } : {}),
+    ...(raw.notes !== undefined ? { notesDir: here(raw.notes) } : {}),
+    ...(raw.scriptsDir !== undefined
+      ? { scriptsDir: here(raw.scriptsDir) }
+      : {}),
     ...(raw.budget ? { budget: raw.budget } : {}),
     ...(traceTags ? { traceTags } : {}),
   };

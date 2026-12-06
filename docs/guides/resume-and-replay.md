@@ -4,7 +4,7 @@ Every run keeps a folder with its script and a journal of what each call returne
 
 ## What a run keeps
 
-Each run writes a folder named after its run id into the runs folder. `nf` picks that folder from `--runs-dir`, then the environment variable `NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, and otherwise uses `~/.nf/runs`. `examples/nf.yaml` sets `runsDir: ../.nf/runs`, so the examples keep their runs in `.nf/runs` at the top of the repository.
+Each run writes a folder named after its run id into the runs folder. `nf` picks that folder from `--runs-dir`, then the environment variable `NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, and otherwise uses `.nf/runs` beside `nf.yaml`, or `~/.nf/runs` when there is no `nf.yaml`. Before `nf` kept runs beside `nf.yaml`, every project kept them in `~/.nf/runs`, where they still are; pass `--runs-dir ~/.nf/runs` to resume, replay or show one of them. `examples/nf.yaml` sets `runsDir: ../.nf/runs`, so the examples keep their runs in `.nf/runs` at the top of the repository.
 
 The folder holds the script as it ran (`script.ts`), the sources' dialect cards (`sources.json`), the envelope (`result.json`), any files that `save()` wrote (`artifacts/`), and the journal (`journal.jsonl`). The journal has one line per call, with the statement, its parameters and the rows the database returned. Because it holds those rows, `nf` creates the folder so that only your user can read it. A run with `--no-journal` keeps no folder, so it can be neither resumed nor replayed.
 

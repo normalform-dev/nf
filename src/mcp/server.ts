@@ -55,8 +55,10 @@ export const FIXED_TOOLS = ["search", "describe", "run", "guide"] as const;
 export interface McpOptions {
   /** The sources a call may use, built as nf run builds them; the first is the default. */
   sources: Record<string, SourceSpec>;
-  /** nf.yaml, or the first Toolbox file when there is none: saved scripts are read from scripts/ beside it. */
+  /** nf.yaml, or the first Toolbox file when there is none. */
   configPath: string;
+  /** The saved scripts folder; each script in it is a tool. null offers none. */
+  scriptsDir: string | null;
   toolbox?: Toolbox;
   /** Offer only the named tools of this toolset. */
   toolset?: string;
@@ -247,7 +249,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
       }))
     : undefined;
   const scripts: SavedScript[] = [];
-  for (const s of await listSavedScripts(o.configPath)) {
+  for (const s of o.scriptsDir ? await listSavedScripts(o.scriptsDir) : []) {
     if ("error" in s)
       warn(
         `nf mcp: the saved script ${s.name} is left out: ${s.error.message}`,
@@ -560,6 +562,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
     limits: resolveLimits(o.budget, undefined),
     notesDir: o.notesDir ?? null,
     runsDir: o.runsDir,
+    scriptsDir: o.scriptsDir,
     tools,
     scripts: scripts.map((s) => ({
       name: s.name,
@@ -636,9 +639,9 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
       },
       async (values: unknown) =>
         refusing(async () => {
-          const { text: body } = loadSavedScript(o.configPath, s.name);
+          const { text: body } = loadSavedScript(o.scriptsDir!, s.name);
           return envelopeResult(
-            await runSavedScript(o.configPath, s.name, {
+            await runSavedScript(o.scriptsDir!, s.name, {
               ...common(),
               args: values,
               mode: "observe",

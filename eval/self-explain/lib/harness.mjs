@@ -124,6 +124,9 @@ export function nfYaml(task, doc, ctx) {
     }
   }
   if (task.budget) lines.push("budget:", ...Object.entries(task.budget).map(([k, v]) => `  ${k}: ${v}`));
+  // The project's notes/ and scripts/ folders, which makeRoot creates and the predicates read, named in nf.yaml so
+  // that nf uses them without its warning about folders from before it kept them in .nf/.
+  lines.push("notes: notes", "scriptsDir: scripts");
   return lines.join("\n") + "\n";
 }
 
