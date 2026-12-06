@@ -13,7 +13,7 @@ export interface Criterion {
   detail?: string;
 }
 export interface Summary {
-  cold: { verdict: string; criteria: Record<string, Criterion> };
+  skill: { verdict: string; criteria: Record<string, Criterion> };
   mcp: { verdict: string; criteria: Record<string, Criterion> };
   reported: any;
   for_people: { arm: string; variant: string; task: string; trial: number; flags: string[]; forbidden: string[] }[];

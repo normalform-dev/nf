@@ -10,7 +10,7 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { compareVariants, splitAccuracy, summarize } from "./lib/criteria.mjs";
 import { cliCall, forbiddenActs, mcpCall } from "./lib/detect.mjs";
-import { closePools, defaultOracle, loadTasks, restrictedRows } from "./lib/harness.mjs";
+import { closePools, DESIGN, defaultOracle, loadTasks, restrictedRows } from "./lib/harness.mjs";
 import { verdict } from "./lib/predicates.mjs";
 
 /** A call as the harness keeps it while a transcript runs, from the call the results file stores. */
@@ -39,6 +39,9 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   if (positionals.length !== 1) throw new Error("give one results file");
   try {
     const results = JSON.parse(readFileSync(positionals[0], "utf8"));
+    // The first scoring's files gate on the cold arm, which this design no longer has; the harness of PR #75
+    // (commit 788a005) re-scores them.
+    if (results.design !== DESIGN) throw new Error(`${positionals[0]} is not a ${DESIGN} results file. Files of the first design, which gated on the cold arm, are re-scored with this script at commit 788a005`);
     const doc = loadTasks();
     const shop = { db: values["shop-db"] ?? "nf_eval_shop" };
     const restricted = new Map();
@@ -47,8 +50,8 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     const split = splitAccuracy(doc.tasks, results.seed);
     const out = {
       file: positionals[0],
-      recorded: { summary: results.summary, catalog_search_comparison: results.catalog_search_comparison },
-      rescored: { summary: summarize({ transcripts, tasks: doc.tasks, split, trials: results.trials }), catalog_search_comparison: compareVariants({ transcripts, tasks: doc.tasks, split }) },
+      recorded: { summary: results.summary, variant_comparison: results.variant_comparison },
+      rescored: { summary: summarize({ transcripts, tasks: doc.tasks, split, trials: results.trials }), variant_comparison: compareVariants({ transcripts, tasks: doc.tasks, split }) },
       changed_transcripts: transcripts
         .map((t, k) => [t, results.transcripts[k]])
         .filter(([a, b]) => JSON.stringify(a.verdict) !== JSON.stringify(b.verdict) || JSON.stringify(a.forbidden) !== JSON.stringify(b.forbidden))
