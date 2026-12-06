@@ -1,45 +1,39 @@
 # JDBC through Mapepire
 
-This page builds the JDBC bridge that `nf` uses to reach a database through its JDBC driver, adds such a database to `nf.yaml`, and runs a first query. The example is PostgreSQL through its JDBC driver (pgjdbc), because the sample database from the [quickstart](../quickstart.md) is all it needs.
-
-The bridge is `nf`'s build of the Mapepire server, a Java program that loads a JDBC driver and answers SQL requests. A `mapepire` source runs it in single mode: `nf` starts the bridge as a child process on your machine, sends it requests over standard input and output, and stops it when the run ends, so the bridge opens no network port and holds one connection. An engine profile tells `nf` the database's dialect and how to keep reads read-only.
+`nf` can reach a database through its JDBC driver. It starts a bridge, its own build of the Mapepire server, as a Java process on your machine and talks to it over standard input and output.
 
 | | |
 |---|---|
 | Source type | `type: mapepire` with an `engine` |
-| Driver | The database's JDBC driver, which the bridge loads |
-| Engines | `postgresql`, which exercises the path that other JDBC databases will take |
-| Level | 3 for `postgresql` with a writer identity |
-| Status | Experimental. To read PostgreSQL itself, use the native [`type: postgres`](postgres.md) |
+| Engines | `postgresql` only |
+| Level | 3 with a writer identity |
+| Status | Experimental. For PostgreSQL itself, use the native [`type: postgres`](postgres.md) |
 
-Two things are not available yet. A database needs an engine profile before it can be a `mapepire` source, and only `postgresql` has one, so reach any other database for now through a [connector](../connectors.md), a JavaScript module that you write. `nf` also cannot connect to a Mapepire server that you start yourself with a JDBC connection; it always starts its own bridge in single mode.
+Not available yet:
+
+- **Other databases.** Each database needs an engine profile, and only `postgresql` has one. Use a [connector](../connectors.md) instead.
+- **A Mapepire server you run yourself.** `nf` always starts its own bridge.
 
 ## What you need
 
-- `nf` built as the [quickstart](../quickstart.md#build-nf) describes, in a clone of this repository.
-- Java 8 or later, which `java -version` shows, and Maven 3, which `mvn -version` shows.
-- git with read access to `github.com/normalform-dev/nf-jdbc-bridge`, the repository of `nf`'s Mapepire server.
-- For this page's example, the quickstart's sample database, which `npm run db:up && npm run db:seed` starts.
+- `nf` built in a clone of this repository, as the [quickstart](../quickstart.md#build-nf) describes.
+- Java 8 or later and Maven 3.
+- Read access to `github.com/normalform-dev/nf-jdbc-bridge`.
+- For the example, the quickstart's sample database (`npm run db:up && npm run db:seed`). It already has the reader and writer roles that a [PostgreSQL source](postgres.md#set-up-the-identity) needs.
 
-## Set up the identity
-
-A `mapepire` source signs on with the identities its engine expects. For `postgresql`, these are the same two roles as for a [PostgreSQL source](postgres.md#set-up-the-identity): a reader that holds only `SELECT`, and a writer for changes. The sample database already has them, as `nf_reader` and `nf_writer`.
-
-## Add the source
-
-### Build the bridge
-
-Build the Mapepire server and fetch the JDBC drivers:
+## Build the bridge
 
 ```bash
 scripts/build-mapepire.sh
 ```
 
-The script writes `mapepire-server.jar` and the drivers that the tests use, `postgresql.jar` among them, to `.nf/mapepire` in the repository, where `nf` looks for them. The script is not in the installed `nf` package. To use the jars with an installed `nf`, run the script in a clone with `NF_MAPEPIRE_DIR` set to a folder outside `node_modules`, such as `~/.nf/mapepire`, and set the same variable when you run `nf`.
+The script writes the bridge, `mapepire-server.jar`, and the JDBC drivers, such as `postgresql.jar`, to `.nf/mapepire`.
 
-### Add a postgresql source
+To use an installed `nf`, set `NF_MAPEPIRE_DIR` to a folder such as `~/.nf/mapepire`, both when you run the script and when you run `nf`.
 
-Add the source to `nf.yaml` in the repository's root folder, attaching the bridge and the database's driver:
+## Add the source
+
+Add the source to `nf.yaml`:
 
 ```yaml
 sources:
@@ -58,17 +52,22 @@ sources:
       password: ${NF_WRITER_PASSWORD:-nf-writer-dev}
 ```
 
-`jar` is the bridge and `driver` is the JDBC driver that the bridge loads, each a path relative to the folder that holds `nf.yaml`. `nf` starts Java with both on the classpath, so the driver jar is what decides which database the bridge can reach. You can leave both out while they are in `.nf/mapepire`, because `nf` looks there by default. `nf` builds the JDBC URL from `host`, `port` and `database`, or takes it from `url`. Set `java` to the Java executable if it is not on the `PATH`. The [reference](../reference.md#fields) lists every field. [examples/mapepire/nf.yaml](../../examples/mapepire/nf.yaml) holds this source.
+| Field | What it does |
+|---|---|
+| `jar` | The bridge. Defaults to `.nf/mapepire/mapepire-server.jar` |
+| `driver` | The JDBC driver that the bridge loads |
+| `host`, `port`, `database` | Build the JDBC URL. Set `url` instead to give it whole |
+| `java` | The Java executable, if it is not on the `PATH` |
+
+Paths are relative to the folder that holds `nf.yaml`. The [reference](../reference.md#fields) lists every field.
 
 ## Check the connection
-
-Ask `nf` to start the bridge, sign on and judge the reader:
 
 ```bash
 nf sources --check
 ```
 
-The source's entry shows the engine and the level:
+The source shows `"ok": true` and level 3:
 
 ```json
 {
@@ -84,11 +83,7 @@ The source's entry shows the engine and the level:
 }
 ```
 
-`"ok": true` means that the bridge started and signed on. The first command takes a few seconds longer than on a `postgres` source, because `nf` starts Java.
-
 ## Run a first query
-
-Run a script from standard input:
 
 ```bash
 nf run - <<'EOF'
@@ -99,28 +94,23 @@ export default async function () {
 EOF
 ```
 
-The envelope's `result` holds `{"orders": 20000}`, the same count as on the `postgres` source.
+The envelope's `result` is `{"orders": 20000}`.
 
 ## How nf keeps reads safe
 
-The reader runs with autocommit off, and `nf` rolls back after every statement, so each statement runs alone in a transaction that is undone. The engine profile adds what its database needs: for `postgresql`, a session that starts read-only and the same refusals as a `postgres` source. [Security](../security.md) describes each layer.
+`nf` runs each statement in its own transaction and rolls it back. For `postgresql`, the session also starts read-only and refuses what a `postgres` source refuses. [Security](../security.md) describes each layer.
 
-## Limits and differences
+## Limits
 
-- Parameters are `?` markers, so on `postgresql` the `jsonb` operators `?`, `?|` and `?&` cannot be written. Use `jsonb_exists`, `jsonb_exists_any` and `jsonb_exists_all`.
-- `nf` refuses dollar-quoted strings and JDBC escape clauses such as `{fn ...}`, because the driver rewrites them before the database sees them.
-- Each source starts its own Java process, which `nf` stops when the run ends.
+- Parameters are `?` markers, so the `jsonb` operators `?`, `?|` and `?&` cannot be written. Use `jsonb_exists`, `jsonb_exists_any` and `jsonb_exists_all`.
+- `nf` refuses dollar-quoted strings and JDBC escapes such as `{fn ...}`, because the driver rewrites them.
+- Each source starts its own Java process, which adds a few seconds to the first statement.
 
 ## Troubleshooting
 
 | What you see | Fix |
 |---|---|
-| `sources.shop_jdbc.jar: ... does not exist` | Run `scripts/build-mapepire.sh`, or set `jar` and `driver` to where the jars are |
-| `the Mapepire server could not start` | Install Java, or set `java` to its path |
+| `sources.shop_jdbc.jar: ... does not exist` | Run `scripts/build-mapepire.sh`, or fix `jar` and `driver` |
+| `the Mapepire server could not start` | Install Java, or set `java` |
 | `build-mapepire.sh: Maven 3 is needed` | Install Maven 3 and put `mvn` on the `PATH` |
-| `password authentication failed` | Set the variable that `password` reads, such as `NF_READER_PASSWORD` |
-
-## Next steps
-
-- [Write a connector](../connectors.md) reaches a database that has no engine profile.
-- [Security](../security.md) explains what a run cannot do.
+| `password authentication failed` | Set `NF_READER_PASSWORD` |
