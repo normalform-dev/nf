@@ -264,7 +264,7 @@ sources:
     ssl: true
 ```
 
-`nf` looks for `nf.yaml` in the current folder and each parent up to the top of the git repository, so commands run inside the project need no `--config`. `nf sources --check` tells you whether a run would accept the identity. The [nf.yaml reference](reference.md#nfyaml) lists every other field. [PostgreSQL](dbs/postgres.md) walks through the whole setup, and [Databases](README.md#databases) lists Db2 for i, the other supported database, and the experimental ways to connect.
+`nf` looks for `nf.yaml` in the current folder and each parent up to the top of the git repository, so commands run inside the project need no `--config`. `nf sources --check` tells you whether a run would accept the identity. The [nf.yaml reference](reference.md#nfyaml) lists every other field. [PostgreSQL](dbs/postgres.md) walks through the whole setup, and [Databases](README.md#databases) lists Db2 for i, the other database with a native adapter, and the experimental ways to connect.
 
 ## Next steps
 

@@ -9,7 +9,7 @@ This page connects `nf` to Db2 for i on an IBM i and runs a first query there. Y
 | Source type | `type: mapepire` with `engine: db2i` |
 | Driver | jt400, in `nf`'s Mapepire server on your machine or in the Mapepire server on the IBM i |
 | Level | 2: reads, describes and explains. Db2 for i has no `RETURNING` clause on `UPDATE` and `DELETE`, which proposing a change needs |
-| Status | Supported |
+| Status | Native: the Db2 for i adapter is built into `nf` |
 
 ## What you need
 

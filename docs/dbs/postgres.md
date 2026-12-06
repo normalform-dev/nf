@@ -9,7 +9,7 @@ This page connects `nf` to a PostgreSQL database of your own and runs a first qu
 | Source type | `type: postgres` |
 | Driver | node-postgres, built into `nf` |
 | Level | 3 with a writer identity, which reads, describes, explains and proposes changes. 2 without one, which reads, describes and explains |
-| Status | Supported |
+| Status | Native: the PostgreSQL adapter is built into `nf` |
 
 ## What you need
 

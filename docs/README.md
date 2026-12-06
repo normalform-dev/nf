@@ -9,18 +9,18 @@ These pages explain how to use NormalForm, whose command is `nf`. If you are new
 
 ## Databases
 
-NormalForm is built for two databases: PostgreSQL, which it reaches with its own adapter, and Db2 for i, which it reaches through a Mapepire server. Start with one of these. The other ways to connect are experimental: they work and have tests, but their setup and behaviour may still change, and their pages say what they do not do yet.
+`nf` has native adapters for two databases, PostgreSQL and Db2 for i, which means the adapter for each is built into `nf`. Every other way to connect a source is experimental: it works and has tests, but its setup and behaviour may still change, and its page says what it does not do yet.
 
 Each guide connects `nf` to one kind of database, follows the same steps from the reading identity (the database account `nf` signs on as) to a first query, and lists that database's limits. The level in the tables says how much `nf` can do on the source: level 1 reads, level 2 also describes and explains statements and has the database itself refuse writes, and level 3 also proposes changes for a person to approve.
 
-### Supported
+### Native
 
 | Database | Source type | How `nf` connects | Level | Guide |
 |---|---|---|---|---|
 | PostgreSQL | `postgres` | Its own adapter, built on node-postgres | 3 with a writer identity, 2 without | [PostgreSQL](dbs/postgres.md) |
-| Db2 for i | `mapepire`, `engine: db2i` | A Mapepire server, on your machine or on the IBM i, with the IBM Toolbox for Java driver (jt400). The server on your machine needs Java and is built once from a clone of this repository | 2 | [Db2 for i](dbs/db2i.md) |
+| Db2 for i | `mapepire`, `engine: db2i` | Its own adapter, which talks to a Mapepire server on your machine or on the IBM i with the IBM Toolbox for Java driver (jt400). The server on your machine needs Java and is built once from a clone of this repository | 2 | [Db2 for i](dbs/db2i.md) |
 
-### Experimental
+### Experimental ways to connect
 
 | Way to connect | Source type | Databases | Level | Guide |
 |---|---|---|---|---|
