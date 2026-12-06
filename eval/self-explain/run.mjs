@@ -1,7 +1,7 @@
 // The fresh-agent evaluation of phase 4b. README.md beside this file says how to prepare, estimate and run it.
 //   node eval/self-explain/run.mjs [--estimate N] [--arms cold,skill,mcp,pasted] [--trials 3] [--split tuning|heldout|all]
 //     [--seed 1] [--max-spend 50] [--tasks ids] [--nf-bin path] [--variant name] [--check] [--resume]
-//     [--model m] [--effort e] [--max-turns N] [--concurrency N] [--shop-db name]
+//     [--model m] [--effort e] [--max-turns N] [--concurrency N] [--shop-db name] [--round N]
 import Anthropic from "@anthropic-ai/sdk";
 import { closePools, main } from "./lib/harness.mjs";
 
