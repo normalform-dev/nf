@@ -142,7 +142,7 @@ sources:
       routines: [qsys2.qcmdexc, systools.http_post, ifs_write]
 ```
 
-`nf` then refuses a statement that begins with a listed statement or calls a listed routine, in every mode, before it is sent. The [reference](reference.md#the-guard-of-observe-mode) lists, by what they do, the system routines that act outside the statement, as candidates for the list. A block list reads only the statement the script sent, so it cannot see a routine that a called program, a trigger or a user function runs, nor which CL command `QCMDEXC` receives, so listing `qcmdexc` blocks every CL command and listing nothing blocks none. The profile's authority remains what limits the rest.
+`nf` then refuses a statement that begins with a listed statement or calls a listed routine, in every mode, before it is sent. A routine matches by its own name in any schema, so `qsys2.qcmdexc` also refuses `CALL QCMDEXC(...)`. The [reference](reference.md#the-guard-of-observe-mode) lists, by what they do, the system routines that act outside the statement, as candidates for the list. A block list reads only the statement the script sent, so it cannot see a routine that a called program, a trigger or a user function runs, nor which CL command `QCMDEXC` receives, so listing `qcmdexc` blocks every CL command and listing nothing blocks none. The profile's authority remains what limits the rest.
 
 `nf` reports every Db2 for i profile as one that may write, because a new object grants `*PUBLIC` the `*CHANGE` authority unless its library or a system value says otherwise, and `nf` does not read the authority of every object at sign-on. A Db2 for i source must therefore set `allowWritableReader: true`, and every envelope carries a warning that the reading identity may write.
 

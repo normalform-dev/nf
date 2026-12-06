@@ -67,6 +67,7 @@ import {
 } from "./errors.js";
 import {
   blockMessage,
+  blockRefusal,
   cutName,
   guardRefusal,
   refusalMessage,
@@ -1533,20 +1534,15 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         // The source's block list: every statement the script sends on the source, in every mode, propose
         // included. It is read with the card's rules for names, so it matches as the guard does.
         const block = opts.sources[sourceName]?.block;
-        if (r && block && !opts.replay && kind !== "catalog" && kind !== "apply") {
-          const card = cards.get(sourceName)!;
-          const refusal = guardRefusal(
-            {
-              ...card,
-              guard: {
-                sideEffectRoutines: block.routines,
-                sessionStatements: block.statements,
-              },
-            },
-            r.text,
-          );
-          if (refusal)
-            throw new GuardError(blockMessage(refusal, sourceName));
+        if (
+          r &&
+          block &&
+          !opts.replay &&
+          kind !== "catalog" &&
+          kind !== "apply"
+        ) {
+          const refusal = blockRefusal(cards.get(sourceName)!, block, r.text);
+          if (refusal) throw new GuardError(blockMessage(refusal, sourceName));
         }
 
         // Replay: nothing is sent.

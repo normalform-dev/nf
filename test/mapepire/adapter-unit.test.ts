@@ -24,7 +24,7 @@ import {
 } from "../../src/adapters/mapepire/profiles/profile.js";
 import { loadConfig, resolveSource } from "../../src/cli/config.js";
 import { tablesDts } from "../../src/cli/typesgen.js";
-import { guardRefusal } from "../../src/runtime/guard.js";
+import { blockRefusal, guardRefusal } from "../../src/runtime/guard.js";
 
 const root = new URL("../../", import.meta.url).pathname;
 const validateCard = new Ajv2020({ strict: false }).compile(
@@ -58,7 +58,10 @@ describe("engine profiles", () => {
   it("refuse, on Db2 for i, SET by default and let CALL, QCMDEXC and a plain query through", () => {
     const card = db2i.card("7.4", 2);
     // The user profile is the command surface: the card lists no routine, and only SET as a session statement.
-    expect(card.guard).toEqual({ sideEffectRoutines: [], sessionStatements: ["SET"] });
+    expect(card.guard).toEqual({
+      sideEffectRoutines: [],
+      sessionStatements: ["SET"],
+    });
     expect(guardRefusal(card, "SET SCHEMA QGPL")).toMatchObject({
       kind: "statement",
       entry: "SET",
@@ -77,30 +80,39 @@ describe("engine profiles", () => {
     ).toBeNull();
   });
 
-  it("match a block list on Db2 for i as the engine folds names, in any schema or the one it names", () => {
+  it("match a block list on Db2 for i by the routine's own name, in any schema, and a CALL's target without parentheses", () => {
     const card = db2i.card("7.4", 2);
-    const blocked = {
-      ...card,
-      guard: { sideEffectRoutines: ["qcmdexc", "systools.http_post"], sessionStatements: ["CALL"] },
+    const routines = {
+      statements: [],
+      routines: ["qsys2.qcmdexc", "mylib.cleanup"],
     };
-    expect(guardRefusal(blocked, "CALL MYLIB.MYPGM('x')")).toMatchObject({
-      kind: "statement",
-      entry: "CALL",
-    });
+    for (const t of [
+      "CALL QSYS2.QCMDEXC('DLTLIB X')",
+      "CALL QCMDEXC('DLTLIB X')",
+      "call qsys.qcmdexc('x')",
+      "SELECT QSYS2.QCMDEXC('x') FROM SYSIBM.SYSDUMMY1",
+      "CALL \"QCMDEXC\"('x')",
+      "CALL MYLIB.CLEANUP",
+      "CALL CLEANUP",
+      "/* c */ call cleanup",
+    ])
+      expect(blockRefusal(card, routines, t), t).toMatchObject({
+        kind: "routine",
+      });
+    for (const t of [
+      "SELECT name FROM regions WHERE name <> 'QCMDEXC(x)'",
+      "CALL MYLIB.OTHER",
+      "CALL \"qcmdexc\"('x')",
+      "SELECT cleanup_date FROM t",
+    ])
+      expect(blockRefusal(card, routines, t), t).toBeNull();
     expect(
-      guardRefusal(blocked, "SELECT QSYS2.QCMDEXC('DLTLIB X') FROM SYSIBM.SYSDUMMY1"),
-    ).toMatchObject({ kind: "routine", entry: "qcmdexc" });
-    expect(guardRefusal(blocked, "VALUES qcmdexc('x')")).toMatchObject({
-      kind: "routine",
-    });
-    expect(
-      guardRefusal(blocked, "VALUES SYSTOOLS.HTTP_POST('http://x', 'y', '')"),
-    ).toMatchObject({ kind: "routine", entry: "systools.http_post" });
-    // A qualified entry matches only that schema; a name inside a string is not a call.
-    expect(guardRefusal(blocked, "VALUES QSYS2.HTTP_POST('http://x', 'y', '')")).toBeNull();
-    expect(
-      guardRefusal(blocked, "SELECT name FROM regions WHERE name <> 'QCMDEXC(x)'"),
-    ).toBeNull();
+      blockRefusal(
+        card,
+        { statements: ["CALL"], routines: [] },
+        "CALL MYLIB.ANY",
+      ),
+    ).toMatchObject({ kind: "statement", entry: "CALL" });
   });
 
   it("map java.sql.Types codes and driver type names to the portable types", () => {
@@ -562,9 +574,9 @@ describe("deadline, restart and cancel, against a stand-in server", () => {
     expect(await failure(a.describe("{? = call QGPL.F1()}"))).toMatchObject({
       code: "SYNTAX",
     });
-    expect(
-      await failure(a.explain("SET SCHEMA QGPL", [])),
-    ).toMatchObject({ code: "READ_ONLY" });
+    expect(await failure(a.explain("SET SCHEMA QGPL", []))).toMatchObject({
+      code: "READ_ONLY",
+    });
     // A plain query reaches the stand-in, which answers with the statement's text.
     expect(
       (await a.execute("SELECT 1 AS n FROM SYSIBM.SYSDUMMY1", [], opts(2000)))

@@ -14,20 +14,25 @@ const write = (source: string, body: string) => {
   writeFileSync(file, `sources:\n  db:\n${source}${body}`);
   return file;
 };
-const PG = "    type: postgres\n    host: h\n    database: d\n    user: u\n    password: p\n";
+const PG =
+  "    type: postgres\n    host: h\n    database: d\n    user: u\n    password: p\n";
 const DB2I =
   "    type: mapepire\n    engine: db2i\n    host: h\n    user: u\n    password: p\n    allowWritableReader: true\n";
 
 describe("block in nf.yaml", () => {
   it("is absent by default", () => {
-    expect(resolveSource(loadConfig(write(PG, "")), "db").block).toBeUndefined();
+    expect(
+      resolveSource(loadConfig(write(PG, "")), "db").block,
+    ).toBeUndefined();
   });
 
   it("keeps statements in upper case and routines in lower case, on a postgres or a Db2 for i source", () => {
     const body =
       "    block:\n      statements: [call, 'update', '  set   path ']\n      routines: [QSYS2.QCMDEXC, dblink]\n";
     for (const source of [PG, DB2I])
-      expect(resolveSource(loadConfig(write(source, body)), "db").block).toEqual({
+      expect(
+        resolveSource(loadConfig(write(source, body)), "db").block,
+      ).toEqual({
         statements: ["CALL", "UPDATE", "SET PATH"],
         routines: ["qsys2.qcmdexc", "dblink"],
       });
@@ -35,8 +40,10 @@ describe("block in nf.yaml", () => {
 
   it("takes one list without the other", () => {
     expect(
-      resolveSource(loadConfig(write(DB2I, "    block:\n      routines: [qcmdexc]\n")), "db")
-        .block,
+      resolveSource(
+        loadConfig(write(DB2I, "    block:\n      routines: [qcmdexc]\n")),
+        "db",
+      ).block,
     ).toEqual({ statements: [], routines: ["qcmdexc"] });
   });
 
@@ -49,10 +56,19 @@ describe("block in nf.yaml", () => {
   it("refuses any other shape with BAD_CONFIG", () => {
     for (const [body, message] of [
       ["    block: [CALL]\n", /takes statements and routines/],
-      ["    block:\n      commands: [DLTLIB]\n", /does not know the field commands/],
+      [
+        "    block:\n      commands: [DLTLIB]\n",
+        /does not know the field commands/,
+      ],
       ["    block:\n      statements: CALL\n", /statements must be a list/],
-      ["    block:\n      statements: ['CALL;']\n", /is not a statement's leading keywords/],
-      ["    block:\n      routines: ['qsys2.qcmdexc(x)']\n", /is not a routine name/],
+      [
+        "    block:\n      statements: ['CALL;']\n",
+        /is not a statement's leading keywords/,
+      ],
+      [
+        "    block:\n      routines: ['qsys2.qcmdexc(x)']\n",
+        /is not a routine name/,
+      ],
       ["    block:\n      routines: [1]\n", /is not a routine name/],
     ] as const)
       expect(() => loadConfig(write(PG, body)), body).toThrow(message);

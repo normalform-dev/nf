@@ -247,7 +247,10 @@ describe("cancel by call", () => {
 });
 
 describe("a source's block list", () => {
-  const BLOCK = { statements: ["CALL", "UPDATE"], routines: ["qcmdexc", "dblink"] };
+  const BLOCK = {
+    statements: ["CALL", "UPDATE"],
+    routines: ["qcmdexc", "dblink"],
+  };
   const blocked = (
     script: string,
     extra: Parameters<typeof opts>[2] = {},
@@ -288,9 +291,12 @@ describe("a source's block list", () => {
   });
 
   it("refuses in propose mode too, both a read and a proposed write", async () => {
-    const read = blocked("export default async () => sql`SELECT dblink('x', 'y')`", {
-      mode: "propose",
-    });
+    const read = blocked(
+      "export default async () => sql`SELECT dblink('x', 'y')`",
+      {
+        mode: "propose",
+      },
+    );
     expect((await read.out).envelope.error?.code).toBe("READ_ONLY");
     expect(read.a.sent).toEqual([]);
     const write = blocked(
@@ -300,9 +306,33 @@ describe("a source's block list", () => {
     const { envelope } = await write.out;
     expect(envelope.error).toMatchObject({
       code: "READ_ONLY",
-      message: expect.stringMatching(/^the statement UPDATE is on the block list/),
+      message: expect.stringMatching(
+        /^the statement UPDATE is on the block list/,
+      ),
     });
     expect(write.a.sent).toEqual([]);
+  });
+
+  it("refuses in describe() and explain() too, and a qualified entry matches an unqualified call", async () => {
+    for (const call of ["describe", "explain"]) {
+      const { a, out } = blocked(
+        `export default async () => sql\`CALL mylib.p(1)\`.${call}()`,
+      );
+      expect((await out).envelope.error?.code, call).toBe("READ_ONLY");
+      expect(a.sent, call).toEqual([]);
+    }
+    const o = opts(
+      "export default async () => sql`SELECT dblink_exec('x')`",
+      fakeAdapter("db", [{ match: /./, rows: [{ x: 1 }] }]),
+    );
+    o.sources.db = {
+      ...o.sources.db!,
+      block: { statements: [], routines: ["public.dblink_exec"] },
+    };
+    const { envelope } = await run(o);
+    expect(envelope.error?.message).toBe(
+      "the routine public.dblink_exec is on the block list of source db, which refuses it in every mode",
+    );
   });
 
   it("lets a statement that is not listed through, and a listed name inside a string", async () => {

@@ -422,7 +422,8 @@ export function loadConfig(
         `${path}: sources.${name}.notes takes one field, accept: auto or manual`,
         "BAD_CONFIG",
       );
-    if (v.block !== undefined) v.block = parseBlock(v.block, `${path}: sources.${name}.block`);
+    if (v.block !== undefined)
+      v.block = parseBlock(v.block, `${path}: sources.${name}.block`);
     // The runtime refuses an identity that can bypass read-only mode. Only a Db2 for i source may accept one,
     // because no Db2 for i profile is provably read-only (see docs/security.md); a PostgreSQL superuser never is.
     if (
@@ -593,7 +594,8 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
 }
 
 const STATEMENT = /^[A-Za-z]+( [A-Za-z]+)*$/;
-const ROUTINE = /^[A-Za-z_$#@][A-Za-z0-9_$#@]*(\.[A-Za-z_$#@][A-Za-z0-9_$#@]*)*$/;
+const ROUTINE =
+  /^[A-Za-z_$#@][A-Za-z0-9_$#@]*(\.[A-Za-z_$#@][A-Za-z0-9_$#@]*)*$/;
 
 /**
  * A source's block: { statements, routines }, used exactly as written, like restricted, so that a variable cannot
@@ -619,7 +621,15 @@ export function parseBlock(v: unknown, where: string): Block {
     });
   };
   return {
-    statements: list("statements", STATEMENT, "a statement's leading keywords, such as UPDATE or CALL"),
-    routines: list("routines", ROUTINE, "a routine name, such as qsys2.qcmdexc or dblink"),
+    statements: list(
+      "statements",
+      STATEMENT,
+      "a statement's leading keywords, such as UPDATE or CALL",
+    ),
+    routines: list(
+      "routines",
+      ROUTINE,
+      "a routine name, such as qsys2.qcmdexc or dblink",
+    ),
   };
 }
