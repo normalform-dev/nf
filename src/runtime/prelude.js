@@ -322,9 +322,12 @@
   const toolsApi = new Proxy(toolFns, {
     get(t, k) {
       if (typeof k !== "string" || k in t || PASS.has(k)) return t[k];
-      throw new RangeError(
+      const e = new RangeError(
         `there is no tool ${k} in this run. Tools: ${toolNames}`,
       );
+      // The host reads the name to tell a tool whose source the run lacks from one that does not exist.
+      e.tool = k;
+      throw e;
     },
   });
 

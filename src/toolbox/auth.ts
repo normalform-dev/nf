@@ -24,12 +24,17 @@ const keySet = (url: string) => {
   return ks;
 };
 
-const refuse = (service: string, why: string): never => {
+const refuse = (service: string, why: string, next?: string): never => {
   throw new StopError(
     "AUTH_REQUIRED",
     `the token for ${service} was refused: ${why}`,
+    next,
   );
 };
+
+/** The advice when the auth service's keys cannot be read: the token may be fine, and the provider is what failed. */
+const unreachable = (service: string) =>
+  `Stop and tell the person what the message says: nf could not read the keys of the auth service ${service}, so the token could not be checked. Its authorizationServer in the Toolbox file, or the network to it, needs fixing, not the token.`;
 
 async function discover(service: AuthService): Promise<string> {
   const base = service.authorizationServer!.replace(/\/+$/, "");
@@ -45,6 +50,7 @@ async function discover(service: AuthService): Promise<string> {
     return refuse(
       service.name,
       `the discovery document of ${base} cannot be read (${(e as Error).message})`,
+      unreachable(service.name),
     );
   }
   const uri = (doc as { jwks_uri?: unknown } | null)?.jwks_uri;
@@ -52,6 +58,7 @@ async function discover(service: AuthService): Promise<string> {
     return refuse(
       service.name,
       `the discovery document of ${base} names no jwks_uri`,
+      unreachable(service.name),
     );
   return uri;
 }
@@ -81,6 +88,8 @@ export async function verifyToken(
     }));
   } catch (e) {
     const code = (e as { code?: string }).code;
+    const keysUnread =
+      code === "ERR_JWKS_TIMEOUT" || code === "ERR_JOSE_GENERIC";
     const why =
       code === "ERR_JWT_EXPIRED"
         ? "it has expired"
@@ -89,10 +98,14 @@ export async function verifyToken(
           : code === "ERR_JWS_SIGNATURE_VERIFICATION_FAILED" ||
               code === "ERR_JWKS_NO_MATCHING_KEY"
             ? "its signature does not match the service's keys"
-            : code === "ERR_JWKS_TIMEOUT" || code === "ERR_JOSE_GENERIC"
+            : keysUnread
               ? `the service's keys cannot be read (${(e as Error).message})`
               : `it is not a valid token (${(e as Error).message})`;
-    return refuse(service.name, why);
+    return refuse(
+      service.name,
+      why,
+      keysUnread ? unreachable(service.name) : undefined,
+    );
   }
   // A generic service may require scopes, which the token's scope claim lists separated by spaces.
   if (service.scopesRequired?.length) {

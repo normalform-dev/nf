@@ -58,10 +58,13 @@ export function installNf(project: string, packs: string): void {
   mkdirSync(packs, { recursive: true });
   const tarball = exclusive(
     () =>
-      execFileSync("npm", ["pack", "--silent", "--pack-destination", packs], {
-        cwd: root,
-        encoding: "utf8",
-      })
+      // --ignore-scripts skips the prepack build, which would delete and rewrite dist while other test files run
+      // it; test/unit/build.ts has built it already.
+      execFileSync(
+        "npm",
+        ["pack", "--silent", "--ignore-scripts", "--pack-destination", packs],
+        { cwd: root, encoding: "utf8" },
+      )
         .trim()
         .split("\n")
         .at(-1)!,

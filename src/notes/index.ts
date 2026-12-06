@@ -798,10 +798,19 @@ export type NotesConnect = (
   source: string,
 ) => Promise<ColumnsReader & { close(): Promise<void> }>;
 
+/** The advice when nf notes accept meets a stale note: nothing on the command line can accept it. */
+const STALE_NEXT =
+  "Leave this note: a run that reads its subject again proposes a fresh note with notes.propose, and nf notes list shows each note's status.";
+
 /** Find a note by its id among every source's notes. The id is matched against the files, never joined into a path. */
 export function findNote(dir: string, id: string): NoteFile {
   const found = readNotes(dir).notes.find((f) => f.note.id === id);
-  if (!found) throw new UsageError(`no note ${id} in ${dir}`);
+  if (!found)
+    throw new UsageError(
+      `no note ${id} in ${dir}`,
+      "USAGE",
+      "Give the id of a note that nf notes list lists, and check that --notes-dir names the notes folder that holds it.",
+    );
   return found;
 }
 
@@ -870,6 +879,8 @@ export async function acceptNote(
   if (n.status === "stale")
     throw new UsageError(
       `note ${id} is stale: its subject's columns changed after it was proposed, so a run must propose it again`,
+      "USAGE",
+      STALE_NEXT,
     );
   if (!configured.includes(n.source))
     throw new UsageError(
@@ -891,6 +902,8 @@ export async function acceptNote(
     if (n.status !== "rejected") writeNote(f.path, { ...n, status: "stale" });
     throw new UsageError(
       `note ${id} is stale: its subject's columns changed after it was proposed, so a run must propose it again`,
+      "USAGE",
+      STALE_NEXT,
     );
   }
   const accepted: Note = {

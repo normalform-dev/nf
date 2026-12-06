@@ -27,7 +27,7 @@ export async function identityAtStart(
   return identity;
 }
 
-/** Serve on stdin and stdout until stdin ends. Resolves when the server has closed. */
+/** Serve on stdin and stdout until stdin ends and every request received has its answer. Resolves when the server has closed. */
 export async function serveStdio(
   o: Omit<McpOptions, "identity">,
 ): Promise<void> {
@@ -41,8 +41,37 @@ export async function serveStdio(
     transport.onclose = () => resolve();
   });
   await server.connect(transport);
+  // Requests received and not yet answered. A client may close stdin right after its last request, as a pipe of
+  // requests does, so the server answers every request it received before it closes; each run's own time budget
+  // bounds how long that takes.
+  let pending = 0;
+  let drained: (() => void) | undefined;
+  const receive = transport.onmessage!;
+  transport.onmessage = (m) => {
+    if ("id" in m && "method" in m) pending++;
+    receive(m);
+  };
+  const send = transport.send.bind(transport);
+  transport.send = async (m) => {
+    try {
+      await send(m);
+    } finally {
+      if ("id" in m && !("method" in m) && --pending === 0) drained?.();
+    }
+  };
   // The transport does not close when its client closes stdin, so the server closes itself then.
-  process.stdin.once("end", () => void server.close());
+  process.stdin.once("end", () => {
+    const answered = pending
+      ? new Promise<void>((resolve) => {
+          drained = resolve;
+        })
+      : Promise.resolve();
+    void answered.then(() => server.close());
+  });
   o.progress?.(`nf mcp: serving ${Object.keys(o.sources).join(", ")} on stdio`);
   await closed;
+  // The last responses may still sit in stdout's buffer, which process.exit would drop on a pipe.
+  await new Promise<void>((resolve) =>
+    process.stdout.write("", () => resolve()),
+  );
 }

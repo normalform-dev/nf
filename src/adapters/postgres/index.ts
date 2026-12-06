@@ -22,7 +22,7 @@ import type {
   PortableType,
   Transaction,
 } from "../../../spec/adapter.js";
-import { DbError, SignOnError } from "../../runtime/errors.js";
+import { DbError, reasonOf, SignOnError } from "../../runtime/errors.js";
 import { cutName } from "../../runtime/guard.js";
 import { leadingKeywords, lex } from "../../runtime/lexer.js";
 import {
@@ -793,7 +793,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
     await writer?.end().catch(() => {});
     throw new SignOnError(
       cfg.name,
-      `source ${cfg.name}: sign-on failed: ${(e as Error).message}`,
+      `source ${cfg.name}: sign-on failed: ${reasonOf(e)}`,
     );
   }
   const unsafe = [
@@ -1014,7 +1014,7 @@ export async function connectPostgres(cfg: PostgresConfig): Promise<Adapter> {
               const sqlstate = (e as { code?: unknown }).code;
               throw new DbError({
                 code: "SIGN_ON_FAILED",
-                message: `source ${cfg.name}: sign-on of the writer ${writerCfg.user} failed: ${e.message}`,
+                message: `source ${cfg.name}: sign-on of the writer ${writerCfg.user} failed: ${reasonOf(e)}`,
                 ...(e instanceof pg.DatabaseError &&
                 typeof sqlstate === "string"
                   ? { sqlstate }

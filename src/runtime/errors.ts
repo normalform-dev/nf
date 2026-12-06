@@ -115,6 +115,48 @@ export const CODES = {
 } as const satisfies Record<string, Exit>;
 export type Code = keyof typeof CODES;
 
+/**
+ * The codes a database call fails with as data: inside parallel and pipeline such a call returns null, and the run
+ * goes on. Every other code raised while the script runs ends the run.
+ */
+export const DATA_CODES: readonly Code[] = [
+  "UNKNOWN_COLUMN",
+  "UNKNOWN_TABLE",
+  "SYNTAX",
+  "TYPE",
+  "TIMEOUT",
+  "OTHER",
+];
+
+/** The codes raised only before the script starts (or, for NOT_SEEDED, before the conformance suite's cases start). */
+export const BEFORE_SCRIPT: readonly Code[] = [
+  "USAGE",
+  "BAD_SCRIPT",
+  "SCRIPT_SYNTAX",
+  "BAD_META",
+  "BAD_CONFIG",
+  "NO_CONFIG",
+  "NO_SOURCE",
+  "TOO_MANY_SOURCES",
+  "BAD_RUN_ID",
+  "NO_SUCH_RUN",
+  "ADAPTER_CONTRACT",
+  "NOT_SEEDED",
+  "IDENTITY_UNSAFE",
+  "IDENTITY_MAY_WRITE",
+];
+
+/**
+ * Whether an error with this code ends the run when a call inside parallel or pipeline raises it: false for the
+ * codes of DATA_CODES, null for a code raised only before the script starts, and true for every other.
+ */
+export const endsRunOf = (code: string): boolean | null =>
+  (DATA_CODES as readonly string[]).includes(code)
+    ? false
+    : (BEFORE_SCRIPT as readonly string[]).includes(code)
+      ? null
+      : true;
+
 /** The exit code of a run that ends with this error code. A code outside the table is a fault in nf. */
 export const exitOf = (code: string): Exit =>
   (CODES as Record<string, Exit>)[code] ?? EXIT.script;
@@ -183,4 +225,21 @@ export class SignOnError extends Error {
     this.source = source;
     if (next) this.next = next;
   }
+}
+
+/**
+ * The text of an error for a message, never empty. Node raises an AggregateError with an empty message when every
+ * address of a host name refuses, as localhost's ::1 and 127.0.0.1 do when nothing listens, so its errors' messages
+ * are joined, such as "connect ECONNREFUSED ::1:5432, connect ECONNREFUSED 127.0.0.1:5432". A message still empty
+ * falls back to the error's code, then its name.
+ */
+export function reasonOf(e: unknown): string {
+  if (!(e instanceof Error)) return String(e);
+  if (e.message) return e.message;
+  if (e instanceof AggregateError && e.errors.length) {
+    const parts = e.errors.map(reasonOf).filter(Boolean);
+    if (parts.length) return [...new Set(parts)].join(", ");
+  }
+  const code = (e as { code?: unknown }).code;
+  return typeof code === "string" && code ? code : e.name;
 }

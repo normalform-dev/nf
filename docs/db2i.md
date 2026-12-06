@@ -21,6 +21,8 @@ scripts/build-mapepire.sh
 
 The script writes `mapepire-server.jar`, `jt400.jar` and `postgresql.jar` to `.nf/mapepire` in the repository, which is where `nf` looks for them unless a source names them. To keep them somewhere else, set `NF_MAPEPIRE_DIR` both when you run the script and when you run `nf`.
 
+The script is part of the nf repository and is not in the installed package. If you installed `nf` from a package rather than running it from a clone, run the script in a clone of the repository with `NF_MAPEPIRE_DIR` set to a folder outside `node_modules`, such as `~/.nf/mapepire`, and set the same `NF_MAPEPIRE_DIR` when you run `nf`, or name the jars with `jar` and `driver` in `nf.yaml`. The default folder of an installed `nf` sits inside its package in `node_modules`, which `npm install` replaces, so jars kept there are lost at the next install.
+
 ## Load the sample shop
 
 Put the IBM i's host name and the profile in your shell's environment. Replace `ibmi.example.com` and `NFREADER` with your own:

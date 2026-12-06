@@ -4,6 +4,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import type { Adapter } from "../../spec/adapter.js";
 import { runConformance } from "../conformance/index.js";
 import { serveStdio } from "../mcp/index.js";
 import {
@@ -280,6 +281,57 @@ function makeRunsDir(cfg: Config, runsDir: string): string {
 const withNext = (next: string | undefined) =>
   next ? { missingRunNext: next } : {};
 
+/** The names a schema or table given on the command line may have in the catalog: as written, and folded on an engine that folds to upper case. */
+const spellings = (adapter: Adapter, name: string) =>
+  adapter.card?.identifiers?.unquotedFold === "upper"
+    ? [name, name.toUpperCase()]
+    : [name];
+
+/**
+ * Refuse a --schema the catalog does not list, before nf catalog lists no tables or nf types replaces tables.d.ts
+ * with a file that declares none.
+ */
+async function checkSchema(
+  adapter: Adapter,
+  schema: string | undefined,
+): Promise<void> {
+  if (schema === undefined) return;
+  const schemas = (await adapter.catalog.schemas()).map((s) => s.schema);
+  const want = spellings(adapter, schema);
+  if (!schemas.some((s) => want.includes(s)))
+    throw new UsageError(
+      `schema ${schema} is not in source ${adapter.name}. Schemas: ${schemas.join(", ") || "none"}`,
+      "USAGE",
+      "Pass --schema one of the schemas the message lists, or leave it out for the default schema.",
+    );
+}
+
+/** The most table names an unknown table's message lists. */
+const LISTED_TABLES = 20;
+
+/**
+ * Refuse a table that nf catalog was given and whose columns came back empty, when the catalog does not list it:
+ * a mistyped name is an error, not a table without columns.
+ */
+async function checkTable(adapter: Adapter, table: string): Promise<void> {
+  const dot = table.lastIndexOf(".");
+  const schema = dot > 0 ? table.slice(0, dot) : undefined;
+  const name = dot > 0 ? table.slice(dot + 1) : table;
+  const want = spellings(adapter, name.replace(/^"(.*)"$/, "$1"));
+  const tables = await adapter.catalog.tables(schema).catch(() => []);
+  if (tables.some((t) => want.includes(t.name))) return;
+  const names = tables.map((t) => t.name);
+  const listed =
+    names.length > LISTED_TABLES
+      ? `${names.slice(0, LISTED_TABLES).join(", ")} and ${names.length - LISTED_TABLES} more`
+      : names.join(", ") || "none";
+  throw new UsageError(
+    `source ${adapter.name} has no table ${table}. Tables${schema ? ` in ${schema}` : ""}: ${listed}`,
+    "UNKNOWN_TABLE",
+    "Pick a table the message lists, or run nf catalog to list the tables of the default schema (nf catalog --schema <schema> for another), and write a table of another schema as schema.table.",
+  );
+}
+
 /** Help prints text on stdout and exits 0, so that an agent whose shell tool keeps only stdout reads it. */
 function help(text: string): number {
   process.stdout.write(`${text}\n`);
@@ -344,6 +396,18 @@ async function main(argv: string[]): Promise<number> {
         `nf ${form} takes no --${extra}. It takes --${takes.join(", --")}`,
       );
   }
+
+  // Each command that takes at most one argument refuses a second, before a config is looked for, so that nf run
+  // a.ts b.ts never runs a.ts alone as if both had run.
+  const most = { run: 1, check: 1, catalog: 1, types: 0 }[
+    cmd as "run" | "check" | "catalog" | "types"
+  ];
+  if (most !== undefined && positionals.length > most)
+    throw new UsageError(
+      most
+        ? `nf ${cmd} takes one ${cmd === "catalog" ? "table" : "script file"}, and was given ${positionals.length}: ${positionals.join(" ")}`
+        : `nf ${cmd} takes no argument, and was given ${positionals.join(" ")}`,
+    );
 
   if (cmd === "check") {
     const script = readScript(positionals[0]);
@@ -749,15 +813,18 @@ async function main(argv: string[]): Promise<number> {
     try {
       // The same check a run makes before its script starts.
       checkContract(names[0]!, adapter.card?.contract);
+      await checkSchema(adapter, values.schema);
       if (cmd === "catalog") {
         const table = positionals[0];
-        if (table)
+        if (table) {
+          const columns = await adapter.catalog.columns(table);
+          if (!columns.length) await checkTable(adapter, table);
           out({
             source: adapter.name,
-            columns: await adapter.catalog.columns(table),
+            columns,
             keys: await adapter.catalog.keys(table),
           });
-        else
+        } else
           out({
             source: adapter.name,
             card: adapter.card,

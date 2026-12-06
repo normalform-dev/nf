@@ -35,6 +35,7 @@ import {
   bindTools,
   type CatalogReader,
   offeredTools,
+  toolsetTools,
 } from "../toolbox/tools.js";
 import {
   type CachedCatalog,
@@ -364,6 +365,10 @@ const NEXT = {
     "Leave notes.propose out of this run, and put what you learned in the result instead.",
   heldNote:
     "Leave this note as it is, because a person decided about it: put what you learned in the result, or propose a new note with notes.propose.",
+  unknownTable:
+    "Look the table up with catalog.tables() or catalog.search(text), and name it as catalog.columns takes it, such as orders or schema.orders.",
+  workspaceUnknown:
+    "The workspace holds only the tables this script loaded with local.table, which candidates lists: name one of them, or one of its columns. catalog describes the sources, not the workspace.",
 } as const;
 /** The refusals of a notes call that causeNext() gives its own advice: no notes folder, and a note a person holds. */
 const NO_NOTES_ANY =
@@ -390,6 +395,11 @@ function causeNext(
   // On the workspace, READ_ONLY and DENIED come from DuckDB's own limits, not from a guard or an identity.
   if (source === WORKSPACE && (code === "READ_ONLY" || code === "DENIED"))
     return NEXT.workspace;
+  if (
+    source === WORKSPACE &&
+    (code === "UNKNOWN_TABLE" || code === "UNKNOWN_COLUMN")
+  )
+    return NEXT.workspaceUnknown;
   if (code === "READ_ONLY" && OUTSIDE.test(message)) return NEXT.outside;
   if (code === "REFUSED" && NO_NOTES_ANY.test(message)) return NEXT.noNotes;
   if (code === "REFUSED" && HELD_NOTE.test(message)) return NEXT.heldNote;
@@ -2336,6 +2346,17 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           if (more?.length)
             err.candidates = [...new Set([...(err.candidates ?? []), ...more])];
         }
+        // On the workspace, only the tables this script loaded are names it may use; DuckDB also offers its own
+        // system tables, such as duckdb_constraints.
+        if (
+          ev.source === WORKSPACE &&
+          e.code === "UNKNOWN_TABLE" &&
+          err.candidates
+        ) {
+          const loaded = err.candidates.filter((c) => workspace.holds(c));
+          if (loaded.length) err.candidates = loaded;
+          else delete err.candidates;
+        }
         isStop = e.code in STOP_EXIT;
       } else if (e instanceof StopError) {
         err = { code: e.code, message: e.message };
@@ -2894,7 +2915,8 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             `${what} (${table}) is not in the journal of ${opts.replay}: a replay sends nothing`,
           );
         creditFrom(e);
-        if (e!.error) throw new UsageError(unknown, "BAD_ARGS");
+        if (e!.error)
+          throw new UsageError(unknown, "BAD_ARGS", NEXT.unknownTable);
         return {
           columns: e!.columns as CatalogColumn[],
           restricted: (e!.restricted as string[] | undefined) ?? [],
@@ -2912,7 +2934,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           source,
           error: { code: "BAD_ARGS", message: unknown },
         });
-        throw new UsageError(unknown, "BAD_ARGS");
+        throw new UsageError(unknown, "BAD_ARGS", NEXT.unknownTable);
       }
       const keyed = restricted.get(source);
       const hidden = columns
@@ -3394,6 +3416,24 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         ...at,
         next: `Use a name the script defines or one of the globals: ${SCRIPT_GLOBALS.join(", ")}.`,
       });
+    // tools[name] for a tool of the configuration whose source the run lacks: the prelude names the tool in the
+    // error's own field. Only a tool of the run's toolset is named, so the script learns of no other tool.
+    const tool = (f.details as { tool?: unknown }).tool;
+    const elsewhere =
+      f.name === "RangeError" && typeof tool === "string" && opts.toolbox
+        ? toolsetTools(opts.toolbox, opts.toolset).find(
+            (t) => t.name === tool && !Object.hasOwn(opts.sources, t.source),
+          )
+        : undefined;
+    if (elsewhere)
+      return failWith(
+        "SCRIPT_ERROR",
+        `${f.name}: tool ${elsewhere.name} runs on source ${elsewhere.source}, which this run does not have`,
+        {
+          ...at,
+          next: `A run has a named tool only when it has the tool's source. ${(opts.missingSourceNext ?? cliSourceNext)(elsewhere.source, Object.keys(opts.sources))}`,
+        },
+      );
     // source(name) for a source the run lacks: the prelude names it in the error's own field.
     const missing = f.details as { source?: unknown };
     if (

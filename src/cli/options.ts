@@ -68,7 +68,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "catalog",
     usage: "nf catalog [table] [--source s] [--schema s]",
     summary:
-      "Signs on to one source and reads its catalog. With a table, it reads the columns and keys of that table instead. Write the table as `schema.table` to name a schema; `--schema` does not apply then",
+      "Signs on to one source and reads its catalog. With a table, it reads the columns and keys of that table instead. Write the table as `schema.table` to name a schema; `--schema` does not apply then. A table the catalog does not list stops the command with `UNKNOWN_TABLE` (exit 3), whose message lists the tables of that schema, and a `--schema` the catalog does not list stops it with `USAGE`",
     prints:
       "`source`, `card`, `identity`, `schemas`, and the `tables` of one schema; with a table, `source`, `columns` and `keys`",
     example: "nf catalog public.orders",
@@ -77,7 +77,7 @@ export const COMMANDS: CommandDoc[] = [
     name: "types",
     usage: "nf types [--source s] [--schema s] [--out dir] [--scripts dir]",
     summary:
-      "Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder. Each field of a table's interface is named as the key the column has in a row, which on Db2 for i is `order_date` for the column `ORDER_DATE`. The comments give each table's kind, row estimate, keys and accepted field notes, and each column's native type, how its value arrives, whether it may be null and its accepted notes, or `restricted: arrives as a keyed token` for a column the source lists under `restricted`",
+      "Writes `script.d.ts`, `tables.d.ts` and `tsconfig.json` to the `--out` folder. The `tsconfig.json` checks the scripts in the `--scripts` folder. Each field of a table's interface is named as the key the column has in a row, which on Db2 for i is `order_date` for the column `ORDER_DATE`. The comments give each table's kind, row estimate, keys and accepted field notes, and each column's native type, how its value arrives, whether it may be null and its accepted notes, or `restricted: arrives as a keyed token` for a column the source lists under `restricted`. A `--schema` the catalog does not list stops the command with `USAGE` before it writes anything",
     prints: '`{"ok": true, "wrote": [<three paths>]}`',
     example: "nf types --out .nf/types",
   },
@@ -247,9 +247,30 @@ export const OPTIONS = [
     short: "s",
     arg: "<a,b>",
     commands: ["run", "catalog", "types", "adapter test", "guide"],
-    default: "The first source in the file",
+    default:
+      "The first source in the file; for `guide`, every source of the configuration",
     meaning:
       "The sources the run may use. The first is the one `sql` and `catalog` use. `catalog`, `types` and `adapter test` take exactly one, and `adapter test` takes it either here or as its argument, not both. `guide` describes only these sources",
+    helpFor: {
+      run: { default: "The first source in the file" },
+      catalog: {
+        default: "The first source in the file",
+        meaning: "The one source whose catalog this command reads",
+      },
+      types: {
+        default: "The first source in the file",
+        meaning: "The one source whose tables this command writes types for",
+      },
+      adapter: {
+        default: "The argument, else the first source in the file",
+        meaning:
+          "The one source the suite runs against, given here or as the argument, not both",
+      },
+      guide: {
+        default: "Every source of the configuration",
+        meaning: "Describe only these sources",
+      },
+    },
   },
   {
     name: "args",

@@ -590,7 +590,7 @@
       "owner": "script",
       "meaning": "The script threw an exception it did not catch. The message reads <name>: <message>.",
       "next": "Fix the script at the line that at.line gives, using the exception's name and message.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "SCRIPT_UNKNOWN_COLUMN",
@@ -598,7 +598,7 @@
       "owner": "script",
       "meaning": "The script read a column that the row does not have.",
       "next": "Read a column that the message lists, or alias the column in the SQL to the name the script reads.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "SCRIPT_CPU_LIMIT",
@@ -606,7 +606,7 @@
       "owner": "script",
       "meaning": "The script ran 2 s without awaiting a call, while it ran or while its module loaded.",
       "next": "Move the heavy work into SQL, or into local.sql over a table loaded with local.table, instead of looping over rows in the script.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "SCRIPT_MEMORY_LIMIT",
@@ -614,7 +614,7 @@
       "owner": "script",
       "meaning": "The script used more than 64 MB.",
       "next": "Hold fewer rows in the script: aggregate in SQL, or load a large result with local.table and query it with local.sql.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "SCRIPT_STACK_LIMIT",
@@ -622,7 +622,7 @@
       "owner": "script",
       "meaning": "The script's call stack grew too deep, usually through unbounded recursion.",
       "next": "Replace the deep recursion with a loop.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "SCRIPT_BAD_STATEMENT",
@@ -630,7 +630,7 @@
       "owner": "script",
       "meaning": "The script made a call that the bridge cannot send, such as one with .opts({ limit: -1 }), sql.id() with no name, or a named tool on a source other than its own.",
       "next": "Fix the call as the message says.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "BAD_ARTIFACT_NAME",
@@ -638,7 +638,7 @@
       "owner": "script",
       "meaning": "save() was given a name that is not a plain file name of letters, digits, _ and -.",
       "next": "Name the artifact with letters, digits, _ and - only, with no path and no extension.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "RESULT_INVALID",
@@ -646,7 +646,7 @@
       "owner": "script",
       "meaning": "The return value has no JSON form, or does not match meta.returns.",
       "next": "Return a value that matches meta.returns, or change meta.returns to describe what the script returns.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "INTERNAL",
@@ -654,15 +654,15 @@
       "owner": "nf",
       "meaning": "A fault in nf itself.",
       "next": "This is a fault in nf, not in the script, so tell the person and give them the run id and the message.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "USAGE",
       "exit": 2,
       "owner": "script",
       "meaning": "The command line is wrong: no command or an unknown one, an unknown option or one without its value, a bad value, or options that cannot be used together.",
-      "next": "Fix the command; nf guide lists the commands and their options.",
-      "endsRun": false
+      "next": "Fix the command; nf <command> --help and nf guide commands list the commands and their options.",
+      "endsRun": null
     },
     {
       "code": "BAD_SCRIPT",
@@ -670,7 +670,7 @@
       "owner": "script",
       "meaning": "The script is not a module with a default function, or it threw or awaited while it loaded.",
       "next": "Export meta and a default async function, and make no call at the top level of the module.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "SCRIPT_SYNTAX",
@@ -678,7 +678,7 @@
       "owner": "script",
       "meaning": "The script is not valid TypeScript, or uses TypeScript syntax that cannot simply be erased.",
       "next": "Fix the syntax at the place the message gives, and use only TypeScript that can be erased, such as type annotations, not enums or namespaces.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "BAD_META",
@@ -686,7 +686,7 @@
       "owner": "script",
       "meaning": "The script's meta is missing or invalid.",
       "next": "Export a meta object with plain values, shaped as the message says.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "BAD_ARGS",
@@ -694,7 +694,7 @@
       "owner": "script",
       "meaning": "The arguments do not match meta.args or a saved script's @param lines, or a call's options or parameters are not ones it takes.",
       "next": "Pass arguments that match meta.args, or fix the call's options or parameters as the message says.",
-      "endsRun": false
+      "endsRun": true
     },
     {
       "code": "BAD_CONFIG",
@@ -702,7 +702,7 @@
       "owner": "operator",
       "meaning": "nf.yaml or a file it names is invalid, or a variable it reads is unset or empty and has no default.",
       "next": "Stop and tell the person what the message says: nf.yaml, a file it names or an environment variable it reads needs fixing, which a script cannot do.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "NO_CONFIG",
@@ -710,7 +710,7 @@
       "owner": "operator",
       "meaning": "nf cannot find nf.yaml.",
       "next": "Stop and tell the person what the message says: nf reads the file that --config or NF_CONFIG names, or else the nearest nf.yaml or nf.yml from the current folder up to the repository root. The search for the root stops below the home folder, so outside a repository, and under the home folder outside a repository of its own, nf reads only the current folder, and it reads the home folder only when it starts there. nf mcp reads nf.yaml or nf.yml only in the folder it starts in.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "NO_SOURCE",
@@ -718,7 +718,7 @@
       "owner": "script",
       "meaning": "nf.yaml does not have the source asked for.",
       "next": "Name a source that nf.yaml configures; nf sources lists them.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "TOO_MANY_SOURCES",
@@ -726,7 +726,7 @@
       "owner": "script",
       "meaning": "The script reads one source, and the run configures several.",
       "next": "Pick one source with --source, or set meta.sources to \"many\" if the script reads several.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "BAD_RUN_ID",
@@ -734,7 +734,7 @@
       "owner": "script",
       "meaning": "The run id given to --resume, --replay, nf runs show or nf scripts save --from-run is malformed.",
       "next": "Give a run id as nf runs lists it, such as run_3f2a9c1b04d7.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "NO_SUCH_RUN",
@@ -742,7 +742,7 @@
       "owner": "script",
       "meaning": "The run is not in the runs folder, or nf runs show found it without an envelope.",
       "next": "Give a run id that nf runs lists, and check that --runs-dir names the same runs folder as the run that made it.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "ADAPTER_CONTRACT",
@@ -750,7 +750,7 @@
       "owner": "operator",
       "meaning": "A source's adapter states no contract version, states one that is not MAJOR.MINOR, or implements a major version other than 1.",
       "next": "Stop and tell the person what the message says: the source's connector must implement version 1 of the adapter contract.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "NOT_SEEDED",
@@ -758,7 +758,7 @@
       "owner": "operator",
       "meaning": "nf adapter test found that the source's database does not hold the seeded shop, so it sent nothing that could write.",
       "next": "Stop and tell the person what the message says: nf adapter test needs a database that holds the seeded shop.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "IDENTITY_UNSAFE",
@@ -766,14 +766,14 @@
       "owner": "operator",
       "meaning": "The reading identity can bypass read-only mode, such as a superuser, and the source does not set allowSpecialAuthorities.",
       "next": "Stop and tell the person what the message says: the source needs a reading identity without those authorities.",
-      "endsRun": false
+      "endsRun": null
     },
     {
       "code": "AUTH_REQUIRED",
       "exit": 5,
       "owner": "operator",
       "meaning": "A named tool needs a verified token that the run does not have, or a token of the run's identity failed verification.",
-      "next": "Stop and tell the person what the message says: the run needs a valid token for the auth service the message names, passed with --auth or NF_AUTH_<SERVICE>.",
+      "next": "Stop and tell the person what the message says: the run needs a valid token for the auth service the message names, which nf run takes with --auth and nf mcp from NF_AUTH_<SERVICE>.",
       "endsRun": true
     },
     {
@@ -782,7 +782,7 @@
       "owner": "operator",
       "meaning": "The reading identity holds a write privilege, and the source does not set allowWritableReader.",
       "next": "Stop and tell the person what the message says: the source needs a reading identity that cannot write.",
-      "endsRun": false
+      "endsRun": null
     }
   ],
   "exits": [

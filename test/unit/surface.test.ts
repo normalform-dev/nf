@@ -19,7 +19,7 @@ import {
   optionsOf,
   TOP_COMMANDS,
 } from "../../src/cli/options.js";
-import { CODES, STOP_EXIT } from "../../src/runtime/errors.js";
+import { CODES, endsRunOf, STOP_EXIT } from "../../src/runtime/errors.js";
 import { CODE_DOCS } from "../../src/runtime/hints.js";
 import { DEFAULT_LIMITS } from "../../src/runtime/meta.js";
 
@@ -28,6 +28,7 @@ const read = (p: string) => readFileSync(join(root, p), "utf8");
 const SOURCES: Sources = {
   CODES,
   STOP_EXIT,
+  endsRunOf,
   CODE_DOCS,
   DEFAULT_LIMITS: DEFAULT_LIMITS as unknown as Sources["DEFAULT_LIMITS"],
   COMMANDS,

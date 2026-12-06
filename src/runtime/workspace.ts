@@ -135,6 +135,11 @@ export class Workspace {
     return name;
   }
 
+  /** Whether the script loaded, or is loading, a table of this name. */
+  holds(name: string): boolean {
+    return this.names.has(name.toLowerCase());
+  }
+
   /** Give a name back after a load that failed before its table was created, so that the script may try again. */
   release(name: string): void {
     this.names.delete(name.toLowerCase());

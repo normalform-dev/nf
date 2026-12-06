@@ -196,7 +196,10 @@ describe("where nf keeps a project's data", () => {
   });
 
   it("keeps using notes/ and scripts/ from before, with a warning once per command, on stderr or in the envelope", () => {
-    const p = project("", { "scripts/q.ts": SCRIPT, "notes/.keep": "" });
+    const p = project("", {
+      "scripts/q.ts": SCRIPT,
+      "notes/shop/note_0123456789abcdef.json": "{}",
+    });
     const list = nf(p, ["scripts"]);
     expect(list.exit).toBe(0);
     expect(list.doc.dir).toBe(join(p, "scripts"));
@@ -264,6 +267,35 @@ describe("where nf keeps a project's data", () => {
     expect(pinned.stderr).toBe("");
     // nf moves and deletes nothing.
     expect(readdirSync(join(p, "scripts"))).toEqual(["q.ts"]);
+  });
+
+  it("leaves a project's own scripts/ and notes/ alone: only a folder that holds what nf wrote is used from before", () => {
+    // A project's build scripts and its own notes, beside nf.yaml, as many projects have them.
+    const p = project("", {
+      "scripts/build.ts":
+        'import fs from "node:fs";\nfs.rmSync("dist", { recursive: true, force: true });\n',
+      "scripts/release.sh": "#!/bin/sh\n",
+      "notes/todo.md": "# todo\n",
+      "notes/shop/readme.txt": "not a field note\n",
+      "q.ts": SCRIPT,
+    });
+    const list = nf(p, ["scripts"]);
+    expect(list.exit).toBe(0);
+    expect(list.doc.dir).toBe(join(p, ".nf", "scripts"));
+    expect(list.doc.scripts).toEqual([]);
+    expect(list.stderr).toBe("");
+    expect(guideFolders(p, [])).toMatchObject({
+      notes: join(p, ".nf", "notes"),
+      scripts: join(p, ".nf", "scripts"),
+    });
+    const run = nf(p, ["run", "q.ts", "--quiet"]);
+    expect(run.doc.error.code).toBe("SIGN_ON_FAILED");
+    expect(run.doc.warnings ?? []).toEqual([]);
+    // nf touches neither folder.
+    expect(readdirSync(join(p, "scripts")).sort()).toEqual([
+      "build.ts",
+      "release.sh",
+    ]);
   });
 
   it("says where runs from before are when a run id is not in the new runs folder", () => {
