@@ -10,7 +10,7 @@ A `mapepire` source makes `nf` start its own build of the Mapepire server as a J
 | Driver | The engine's JDBC driver, loaded by `nf`'s Mapepire server |
 | Engines | `db2i`, which is supported and has [its own page](db2i.md), and `postgresql`, which tests the JDBC path |
 | Level | That of the engine: 2 for `db2i`, and 3 for `postgresql` with a writer identity |
-| Status | `db2i` is supported. `postgresql` is for testing; reach PostgreSQL with [`type: postgres`](postgres.md) |
+| Status | `db2i` is supported. `postgresql` is experimental and exercises the JDBC path; reach PostgreSQL with [`type: postgres`](postgres.md) |
 
 No other engine has a profile yet, so another JDBC database cannot be a `mapepire` source. Reach it through a [connector](../connectors.md) instead.
 

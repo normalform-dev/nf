@@ -201,7 +201,7 @@ NF_PGDATABASE=shop_<you> npm run test:toolbox
 
 These change with the engine:
 - `docs/dbs/toolbox.md`: the engine in the at-a-glance table, and a section like "MySQL" with its example, its differences and how to run it locally.
-- `docs/README.md`: a row in the supported-databases table.
+- `docs/README.md`: the engine in the experimental table of "Databases".
 - `docs/security.md#toolbox-sources`: what the engine protects and what it does not, such as no column origins.
 - `README.md` and `skills/normalform/references/features.md`, where they name the engines.
 - `examples/toolbox/<engine>/`: a Toolbox file, an `nf.yaml` with the engine's recommended `block:` list, and a script.

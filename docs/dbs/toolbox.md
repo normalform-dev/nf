@@ -10,7 +10,7 @@ We'll do this in three parts: build the sidecar once, add the source to `nf.yaml
 | Driver | MCP Toolbox's own code, in `nf`'s Toolbox sidecar |
 | Engines | PostgreSQL (`type: postgres` in the Toolbox file) and [MySQL](#mysql) (`type: mysql`) |
 | Level | 2: reads, describes and explains. A Toolbox source has no writer, so `propose` and `apply` are refused |
-| Status | Preview |
+| Status | Experimental: the setup and behaviour may still change. See [Databases](../README.md#databases) for the supported ways to connect |
 
 ## How it works
 

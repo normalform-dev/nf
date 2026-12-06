@@ -127,7 +127,7 @@ Before this version, notes and saved scripts defaulted to `notes/` and `scripts/
 | Field | Default | Interpolated | Meaning |
 |---|---|---|---|
 | `sources.<name>` | None | | One source. The name may hold letters, digits, `_` and `-`, and starts with a letter or `_`. It may not be `local`, which is the run's [workspace](#workspace) |
-| `sources.<name>.type` | None | No | `postgres` for the PostgreSQL adapter, `mapepire` for a database reached through a JDBC driver and the Mapepire server, `toolbox` for a source of an MCP Toolbox file that `nf`'s Toolbox sidecar opens, or `module` for a custom connector. The fields from `url` to `connectTimeoutMs` below belong to `postgres`, and the `mapepire` fields follow them |
+| `sources.<name>.type` | None | No | `postgres` for the PostgreSQL adapter, `mapepire` for a database reached through a JDBC driver and the Mapepire server, `toolbox` (experimental) for a source of an MCP Toolbox file that `nf`'s Toolbox sidecar opens, or `module` for a custom connector. The fields from `url` to `connectTimeoutMs` below belong to `postgres`, and the `mapepire` fields follow them |
 | `sources.<name>.url` | None | Yes | A PostgreSQL connection URL. After its variables are filled in, it must start with `postgres://` or `postgresql://` in any letter case, or the command stops with `BAD_CONFIG` before it signs on. An empty value, such as one that `${URL:-}` gives, counts as no URL, and a socket path is not accepted. The separate fields below win over the matching parts of the URL, and the parts they leave out come from the URL. A URL with the right scheme that cannot be parsed stops the command with `SIGN_ON_FAILED` |
 | `sources.<name>.host`, `port`, `database` | None | Yes | Where the database is |
 | `sources.<name>.user`, `password` | None | Yes | The reading identity. The user and password in `url` belong to this identity only |
@@ -136,7 +136,7 @@ Before this version, notes and saved scripts defaulted to `notes/` and `scripts/
 | `sources.<name>.statementTimeoutMs` | 30000 | Yes | The longest one statement may run. The run's `seconds` budget can make it shorter |
 | `sources.<name>.poolSize` | 4 | Yes | Connections on the read path |
 | `sources.<name>.connectTimeoutMs` | 10000 | Yes | How long to wait for a connection |
-| `sources.<name>.engine` | None | No | For `type: mapepire`, the engine: `db2i` for Db2 for i through jt400, or `postgresql` for PostgreSQL through pgjdbc. Any other value stops the command with `BAD_CONFIG`. See [Db2 for i](dbs/db2i.md) and [JDBC through Mapepire](dbs/jdbc.md) |
+| `sources.<name>.engine` | None | No | For `type: mapepire`, the engine: `db2i` for Db2 for i through jt400, or `postgresql` (experimental) for PostgreSQL through pgjdbc. Any other value stops the command with `BAD_CONFIG`. See [Db2 for i](dbs/db2i.md) and [JDBC through Mapepire](dbs/jdbc.md) |
 | `sources.<name>.host`, `port` (mapepire) | None | Yes | Where the database is. A `postgresql` source also needs `database`. `host` may be left out when `url` is given |
 | `sources.<name>.url` (mapepire) | None | Yes | A JDBC URL instead of `host`, `port` and `database`. It must start with `jdbc:as400:` for `db2i` or `jdbc:postgresql:` for `postgresql`, and must not hold a password, or the command stops with `BAD_CONFIG` |
 | `sources.<name>.user`, `password` (mapepire) | None | Yes | The reading identity. On `db2i`, a user profile and its password |
