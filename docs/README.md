@@ -9,7 +9,7 @@ These pages explain how to use NormalForm, whose command is `nf`. If you are new
 
 ## Databases
 
-PostgreSQL and Db2 for i have native adapters, built into `nf`. Every other way to connect is experimental and may still change.
+PostgreSQL and Db2 for i have native adapters, built into `nf`. Every other way to connect is experimental and may still change, and the ways under "More experimental" are early prototypes.
 
 The level says what `nf` can do on a source:
 
@@ -30,8 +30,13 @@ The level says what `nf` can do on a source:
 
 | Way to connect | Source type | Databases | Level | Guide |
 |---|---|---|---|---|
-| JDBC | `mapepire`, `engine: postgresql` | PostgreSQL only, to exercise the JDBC path | 3 with a writer | [JDBC through Mapepire](dbs/jdbc.md) |
 | MCP Toolbox | `toolbox` | PostgreSQL and MySQL, from a Toolbox `tools.yaml` | 2 | [MCP Toolbox sources](dbs/toolbox.md) |
+
+### More experimental
+
+| Way to connect | Source type | Databases | Level | Guide |
+|---|---|---|---|---|
+| JDBC | `mapepire`, `engine: postgresql` | PostgreSQL only, as a first step toward one way to reach any JDBC database | 3 with a writer | [JDBC through Mapepire](dbs/jdbc.md) |
 
 Any other database needs a [connector](connectors.md), a JavaScript module that you write.
 

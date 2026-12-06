@@ -1,13 +1,15 @@
 # JDBC through Mapepire
 
-`nf` can reach a database through its JDBC driver. It starts a bridge, its own build of the Mapepire server, as a Java process on your machine and talks to it over standard input and output.
+`nf` can reach a database through its JDBC driver. It starts a bridge, [nf-jdbc-bridge](https://github.com/normalform-dev/nf-jdbc-bridge), as a Java process on your machine and talks to it over standard input and output. The bridge is a fork of the Mapepire server.
+
+This is a very experimental way to connect. It explores one standard way for `nf` to reach any database that has a JDBC driver, and today it is tested only on PostgreSQL. Expect its setup and behaviour to change.
 
 | | |
 |---|---|
 | Source type | `type: mapepire` with an `engine` |
 | Engines | `postgresql` only |
 | Level | 3 with a writer identity |
-| Status | Experimental. For PostgreSQL itself, use the native [`type: postgres`](postgres.md) |
+| Status | More experimental. For PostgreSQL itself, use the native [`type: postgres`](postgres.md) |
 
 Not available yet:
 
@@ -18,7 +20,7 @@ Not available yet:
 
 - `nf` built in a clone of this repository, as the [quickstart](../quickstart.md#build-nf) describes.
 - Java 8 or later and Maven 3.
-- Read access to `github.com/normalform-dev/nf-jdbc-bridge`.
+- Read access to [nf-jdbc-bridge](https://github.com/normalform-dev/nf-jdbc-bridge), which is private.
 - For the example, the quickstart's sample database (`npm run db:up && npm run db:seed`). It already has the reader and writer roles that a [PostgreSQL source](postgres.md#set-up-the-identity) needs.
 
 ## Build the bridge
