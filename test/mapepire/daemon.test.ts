@@ -16,18 +16,24 @@ import { loadConfig, resolveSource } from "../../src/cli/config.js";
 
 const JOB = "123456/QUSER/QZDASOINIT";
 
-/** A channel that records each request and answers with `answer`, or waits while `hold` says so. */
+/**
+ * A channel that records each request and answers with `answer`. It answers the rollback the client sends after
+ * each statement, and once at sign-on, itself.
+ */
 function fake(answer: (req: Reply) => Reply | Promise<Reply>) {
   const sent: Reply[] = [];
   const channel: DaemonChannel = {
     async send(req) {
       sent.push(req);
+      if (req.sql === ROLLBACK) return { id: req.id, success: true };
       return { id: req.id, success: true, ...(await answer(req)) };
     },
     async close() {},
   };
   return { sent, channel };
 }
+
+const ROLLBACK = "CALL QSYS2.QCMDEXC('ROLLBACK')";
 
 /** An opener that returns the main channel first and the side channel after. */
 function opener(main: DaemonChannel, side?: DaemonChannel) {
@@ -124,14 +130,15 @@ describe("the client over a Mapepire server on IBM i", () => {
     await c.catalog("primary_keys", { schema: "SAMPLE", table: "EMPLOYEE" });
     await c.catalog("foreign_keys", { schema: "SAMPLE", table: "EMPLOYEE" });
     await c.catalog("schemas");
-    expect(sent.map((r) => r.sql)).toEqual([
+    // The first request is the rollback at sign-on.
+    expect(sent.slice(1).map((r) => r.sql)).toEqual([
       "CALL SYSIBM.SQLTABLES(NULL, ?, ?, ?, ?)",
       "CALL SYSIBM.SQLCOLUMNS(NULL, ?, ?, ?, ?)",
       "CALL SYSIBM.SQLPRIMARYKEYS(NULL, ?, ?, ?)",
       "CALL SYSIBM.SQLFOREIGNKEYS(NULL, NULL, NULL, NULL, ?, ?, ?)",
       "SELECT SCHEMA_NAME FROM QSYS2.SYSSCHEMAS ORDER BY 1",
     ]);
-    const params = sent.map((r) => r.parameters as unknown[]);
+    const params = sent.slice(1).map((r) => r.parameters as unknown[]);
     expect(params[0]!.slice(0, 3)).toEqual(["SAMPLE", "%", "TABLE,VIEW"]);
     expect(params[0]![3]).toContain("DATATYPE='JDBC'");
     // Without IMPORTEDKEY=1 the procedure returns no keys for a foreign key table alone.
@@ -215,6 +222,65 @@ describe("the client over a Mapepire server on IBM i", () => {
     await expect(c.query("SELECT 3")).rejects.toMatchObject({
       reason: "closed",
     });
+  });
+
+  it("fails at sign-on when the profile cannot run the rollback", async () => {
+    const channel: DaemonChannel = {
+      async send(req) {
+        return {
+          id: req.id,
+          success: false,
+          error: "[SQL0551] Not authorized to QCMDEXC.",
+          sql_state: "42501",
+        };
+      },
+      async close() {},
+    };
+    await expect(
+      startDaemon(opener(channel).open, connect),
+    ).rejects.toMatchObject({
+      reason: "exited",
+      message: expect.stringContaining("the profile cannot roll back"),
+    });
+  });
+
+  it("sends the cancel again while the statement still runs, and close waits for it", async () => {
+    let finish!: (r: Reply) => void;
+    const { channel } = fake(
+      () =>
+        new Promise<Reply>((res) => {
+          finish = res;
+        }),
+    );
+    const side = fake(() => {
+      // The statement ends only after the second cancel, as one did on IBM i.
+      if (side.sent.length === 2)
+        setTimeout(
+          () =>
+            finish({
+              success: false,
+              error: "[SQL0952] Processing of the SQL statement ended.",
+              sql_state: "57014",
+            }),
+          10,
+        );
+      return {};
+    });
+    const c = await startDaemon(opener(channel, side.channel).open, connect);
+    const running = c.query("SELECT slow", [], { id: "q1" });
+    running.catch(() => {});
+    await new Promise((r) => setImmediate(r));
+    const cancelling = c.cancel("q1");
+    await c.close();
+    expect(side.sent.map((r) => r.sql)).toEqual([
+      "CALL QSYS2.CANCEL_SQL(?)",
+      "CALL QSYS2.CANCEL_SQL(?)",
+    ]);
+    await expect(cancelling).resolves.toEqual({
+      running: true,
+      executing: true,
+    });
+    await expect(running).rejects.toMatchObject({ cancelled: true });
   });
 });
 

@@ -82,11 +82,11 @@ sources:
 
 `host` must be a name that the server's certificate lists, because `nf` checks the certificate and stops with `SIGN_ON_FAILED` when the name does not match. When a public certificate authority, such as Let's Encrypt, did not sign the certificate, save the certificate as a PEM file and set `ca` under `server` to its path, relative to the folder that holds `nf.yaml`. A source with `server` cannot also set `jar`, `driver`, `java`, `url` or `port`, because the Mapepire server opens the database connection on the IBM i itself.
 
-The standard Mapepire server lacks a few requests that `nf`'s own build of the server adds, so `nf` does the same work in other ways, and runs on either server give the same results:
+The standard Mapepire server lacks a few requests that `nf`'s own build of the server adds, so `nf` does the same work in other ways. A run gives the same result through either server, except that `describe()` gives no `scale` for a decimal column, because the standard server leaves the precision and scale out of a prepared statement's description:
 
 - `nf` reads the catalog through the IBM i catalog procedures, such as `SYSIBM.SQLTABLES` and `SYSIBM.SQLCOLUMNS`.
 - `nf` rolls back after each statement with the CL command `ROLLBACK`, which it runs through `QSYS2.QCMDEXC`, because the reading connection refuses the SQL statement `ROLLBACK`.
-- To stop a statement that passes its deadline, `nf` opens a second connection and calls `QSYS2.CANCEL_SQL` with the reader's database job. If IBM i does not let the profile cancel that statement, the statement runs on until it finishes, because closing the WebSocket does not stop a statement on the IBM i.
+- To stop a statement that passes its deadline, `nf` opens a second connection and calls `QSYS2.CANCEL_SQL` with the reader's database job. `nf` sends the cancel up to three times while the statement still runs. Some statements do not stop for `QSYS2.CANCEL_SQL`, such as a query of `QSYS2.RECORD_LOCK_INFO`, and IBM i refuses the cancel when the profile is not allowed to make it. Such a statement runs on after the run ends, until it finishes or until someone ends its job, because closing the WebSocket does not stop a statement on the IBM i.
 
 ## Run the revenue script
 

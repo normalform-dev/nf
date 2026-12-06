@@ -13,6 +13,7 @@
 // - Cancel: QSYS2.CANCEL_SQL on a second connection, because closing the WebSocket leaves the statement
 //   running on IBM i. The profile needs *JOBCTL, or must own the job, for the cancel to work.
 // - Column types: the server sends only the driver's type name, so the JDBC type code comes from that name.
+//   Its reply to prepare_sql leaves out precision and scale, so describe() gives a decimal column no scale.
 //
 // The standard server sends DECIMAL, NUMERIC and BIGINT values as strings, so they arrive exact.
 import mapepire from "@ibm/mapepire-js";
@@ -76,8 +77,14 @@ export function openDaemon(server: DaemonServer): DaemonOpen {
     return {
       job: typeof info.job === "string" ? info.job : null,
       channel: {
+        // mapepire-js neither rejects nor settles a request sent on a socket that has closed, and rejects a
+        // promise nobody holds instead, so a closed socket is checked first.
         send: (request) =>
-          job.send<Reply>(request as { id: string; type: string }),
+          job.getTransport().isConnected()
+            ? job.send<Reply>(request as { id: string; type: string })
+            : Promise.reject(
+                new Error("the WebSocket to the Mapepire server is closed"),
+              ),
         close: () => job.close(),
       },
     };
@@ -104,14 +111,31 @@ export async function startDaemon(
       { reason: "exited", requestType: "connect" },
     );
   }
-  return new DaemonClient(main.channel, main.job, secrets, async () => {
+  const client = new DaemonClient(main.channel, main.job, secrets, async () => {
     const side = await open({
       ...options,
       application: `${connect.application ?? "normalform"}-cancel`,
     });
     return side.channel;
   });
+  // Every statement is followed by a rollback, so a profile that cannot run it fails here, at sign-on, rather
+  // than after each statement.
+  try {
+    await client.rollback();
+  } catch (e) {
+    await client.close();
+    throw new MapepireError(
+      `the profile cannot roll back, which nf does after each statement with the CL command ROLLBACK through QSYS2.QCMDEXC: ${e instanceof Error ? e.message : String(e)}`,
+      { reason: "exited", requestType: "connect" },
+    );
+  }
+  return client;
 }
+
+// A cancel that QSYS2.CANCEL_SQL accepted does not always stop the statement at once, so it is sent again while
+// the statement still runs, this many times in all, this far apart.
+const CANCEL_TRIES = 3;
+const CANCEL_RETRY_MS = 2000;
 
 export class DaemonClient {
   private n = 0;
@@ -122,8 +146,10 @@ export class DaemonClient {
   >();
   private readonly cancelled = new Set<string>();
   private side: Promise<DaemonChannel> | undefined;
-  /** For each open statement, the positions of its binary columns, whose later blocks carry no column metadata. */
-  private readonly binary = new Map<string, number[]>();
+  /** Cancels still being sent, which close waits for before it closes the second connection. */
+  private readonly cancelling = new Set<Promise<unknown>>();
+  /** For each open statement, the recodings of its columns, because its later blocks carry no column metadata. */
+  private readonly recode = new Map<string, Recode[]>();
 
   constructor(
     private readonly channel: DaemonChannel,
@@ -177,58 +203,89 @@ export class DaemonClient {
   }
 
   async closeQuery(id: string): Promise<void> {
-    this.binary.delete(id);
+    this.recode.delete(id);
     await this.send({ type: "sqlclose", cont_id: id });
   }
 
   /**
-   * The standard server sends a binary value as hex, and the fork as base64, which the adapter takes, so binary
-   * values are recoded here. A block from fetchMore uses the positions its statement's first block found.
+   * Recode the values the standard server sends otherwise than the fork: a binary value comes as hex and leaves as
+   * base64, and a DECFLOAT value comes as a JSON number and leaves as its decimal string. A block from fetchMore
+   * uses the recodings its statement's first block found, because it carries no column metadata.
    */
   private rows(r: MapepireResult): MapepireResult {
-    const at = r.columns.length
-      ? r.columns.flatMap((c, i) => (BINARY.has(c.jdbcType) ? [i] : []))
-      : (this.binary.get(r.id) ?? []);
-    if (r.columns.length) {
-      if (at.length && !r.done) this.binary.set(r.id, at);
-      else this.binary.delete(r.id);
-    } else if (r.done) this.binary.delete(r.id);
-    if (!at.length) return r;
+    const at: Recode[] = r.columns.length
+      ? r.columns.flatMap((c, i): Recode[] =>
+          BINARY.has(c.jdbcType)
+            ? [[i, hexToBase64]]
+            : c.type.trim().toUpperCase() === "DECFLOAT"
+              ? [[i, String]]
+              : [],
+        )
+      : (this.recode.get(r.id) ?? []);
+    if (r.columns.length && at.length && !r.done) this.recode.set(r.id, at);
+    else if (r.done) this.recode.delete(r.id);
     for (const row of r.rows)
-      for (const i of at)
-        if (typeof row[i] === "string")
-          row[i] = Buffer.from(row[i] as string, "hex").toString("base64");
+      for (const [i, f] of at)
+        if (row[i] !== null && row[i] !== undefined) row[i] = f(row[i]);
     return r;
   }
 
   /**
    * Cancel the statement that the request `id` runs, with QSYS2.CANCEL_SQL on a second connection. The
-   * connection runs one statement at a time, so the job's running statement is that request's.
+   * connection runs one statement at a time, so the job's running statement is that request's. QSYS2.CANCEL_SQL
+   * stops whatever the job runs, so each attempt goes only while that request still waits for its reply.
    */
   async cancel(id: string): Promise<{ running: boolean; executing: boolean }> {
     if (!this.pending.has(id) || !this.jobName)
       return { running: false, executing: false };
     this.cancelled.add(id);
+    const attempt = this.cancelUntilDone(id, this.jobName);
+    this.cancelling.add(attempt);
+    try {
+      return await attempt;
+    } finally {
+      this.cancelling.delete(attempt);
+    }
+  }
+
+  private async cancelUntilDone(
+    id: string,
+    job: string,
+  ): Promise<{ running: boolean; executing: boolean }> {
     this.side ??= this.openSide();
     const side = await this.side;
-    const r = await side.send({
-      id: this.newId(),
-      type: "prepare_sql_execute",
-      sql: "CALL QSYS2.CANCEL_SQL(?)",
-      parameters: [this.jobName],
-      rows: 1,
-    });
-    if (r.success !== true)
-      throw new MapepireError(
-        this.mask(`the statement could not be cancelled: ${String(r.error)}`),
-        {
-          reason: "request",
-          requestId: id,
-          requestType: "cancel",
-          ...(typeof r.sql_state === "string" ? { sqlstate: r.sql_state } : {}),
-        },
-      );
+    for (let i = 0; i < CANCEL_TRIES && this.pending.has(id); i++) {
+      if (i > 0 && (await this.settles(id, CANCEL_RETRY_MS))) break;
+      const r = await side.send({
+        id: this.newId(),
+        type: "prepare_sql_execute",
+        sql: "CALL QSYS2.CANCEL_SQL(?)",
+        parameters: [job],
+        rows: 1,
+      });
+      if (r.success !== true)
+        throw new MapepireError(
+          this.mask(`the statement could not be cancelled: ${String(r.error)}`),
+          {
+            reason: "request",
+            requestId: id,
+            requestType: "cancel",
+            ...(typeof r.sql_state === "string"
+              ? { sqlstate: r.sql_state }
+              : {}),
+          },
+        );
+    }
     return { running: true, executing: true };
+  }
+
+  /** Whether the request `id` gets its reply within `ms`. */
+  private async settles(id: string, ms: number): Promise<boolean> {
+    for (let waited = 0; waited < ms; waited += 100) {
+      if (!this.pending.has(id)) return true;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    return !this.pending.has(id);
   }
 
   /** Read the catalog through the SYSIBM catalog procedures, in the column layout of DatabaseMetaData. */
@@ -307,7 +364,9 @@ export class DaemonClient {
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
-    this.binary.clear();
+    // A cancel in flight still needs the second connection, and the statement it is for still needs the first.
+    await Promise.allSettled([...this.cancelling]);
+    this.recode.clear();
     const all = [...this.pending];
     this.pending.clear();
     for (const [id, p] of all)
@@ -420,6 +479,12 @@ function typed(r: Reply): Reply {
   };
 }
 
+/** A column's position and how its values are recoded. */
+type Recode = [number, (v: unknown) => unknown];
+
+const hexToBase64 = (v: unknown) =>
+  Buffer.from(String(v), "hex").toString("base64");
+
 // BINARY, VARBINARY, LONGVARBINARY and BLOB.
 const BINARY = new Set([-2, -3, -4, 2004]);
 
@@ -436,7 +501,8 @@ const TYPE_CODES: Record<string, number> = {
   BIGINT: -5,
   DECIMAL: 3,
   NUMERIC: 2,
-  DECFLOAT: 3,
+  // jt400 reports DECFLOAT as OTHER, so a column has the same type through either server.
+  DECFLOAT: 1111,
   REAL: 7,
   FLOAT: 8,
   DOUBLE: 8,
