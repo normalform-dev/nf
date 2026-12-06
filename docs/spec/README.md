@@ -1,6 +1,6 @@
 # Normal Form: draft specification
 
-**Status: draft 0.2 of 5 December 2026, for outside review; nobody outside the project has reviewed it yet.** Draft 0.2 brings draft 0.1 in step with the code on `main` after field notes became the agent's working memory, the reference host moved its data into one folder, the approved-token warning was added and the MCP surface gained its `guide` tool; [section 20](#20-changes-since-draft-01) lists the changes. The draft is derived from the six contract files in [spec/](../../spec/), from the behaviour of the reference host on `main`, and from what [docs/reference.md](../reference.md), [docs/security.md](../security.md) and the conformance kit in `src/conformance/` describe. Where those sources leave a question open, the draft takes a position, marks it as a draft proposal and lists it under [open questions](#18-open-questions-for-reviewers). Where they disagree, it follows the code on `main` and lists the disagreement under [inconsistencies found](#19-inconsistencies-found). Each section names the contract file it makes normative, and the files remain the authority on field names and shapes.
+**Status: draft 0.2 of 5 December 2026, for outside review; nobody outside the project has reviewed it yet.** Draft 0.2 brings draft 0.1 in step with the project's code on `main`, and [section 20](#20-changes-since-draft-01) lists what changed. The draft is derived from the six contract files in [spec/](../../spec/), from the behaviour of the reference host on `main`, and from what [docs/reference.md](../reference.md), [docs/security.md](../security.md) and the conformance kit in `src/conformance/` describe. Where those sources leave a question open, the draft takes a position, marks it as a draft proposal and lists it under [open questions](#18-open-questions-for-reviewers). Where they disagree, it follows the code on `main` and lists the disagreement under [inconsistencies found](#19-inconsistencies-found). Each section names the contract file it makes normative, and the files remain the authority on field names and shapes.
 
 ## 1. Scope and terms
 
@@ -21,6 +21,8 @@ These terms are used throughout. Each is defined here before any later section r
 | Dialect card | An adapter's description of its engine, as data |
 | Envelope | The one JSON document a run produces, with the answer, the error when there is one, and the evidence |
 | Evidence entry | One record in the envelope for one call, identified by a ref such as `q3` |
+| Trace tag | A comment that a host may add to a statement before it sends it, naming the run and the call, so that the database's own logs can be matched to the evidence |
+| Level | How much of the adapter contract an adapter implements, from 1 (query) to 3 (change), as its dialect card states ([section 10](#10-conformance-levels-and-the-kit)) |
 | Mode | What a run may do to a database: `observe` (read only), `propose` (try a write and roll it back) or `apply` (commit an approved write) |
 | Change token | The identifier, such as `chg_1a2b3c4d5e6f7a8b`, that a `propose` gives a rolled-back write, and that a person approves so that a later run in `apply` mode may commit it. It is unrelated to the tokens of restricted columns ([section 11](#11-restricted-columns)) and to the auth tokens of named tools ([section 14](#14-named-tools-and-toolbox-import)) |
 | Reading identity, writer | The database identity the read path signs on as, and the separate identity that `propose` and `apply` use |
@@ -324,7 +326,7 @@ A host that serves MCP clients MUST offer four fixed tools, and MAY add one tool
 
 These rules are normative:
 
-- **Every tool call is one run**, with the same guard, budgets, restricted columns and run record as any other, and its result is marked as an error when the run did not succeed. The one exception is `describe` without a statement, which reads only the catalog and whose cost grows with the number of tables rather than with the question: its run MAY have no limit on `statements`, `rows` or `resultBytes`, but MUST keep the `seconds` budget.
+- **Every call that starts a run is one run.** A call of `search`, `describe`, `run`, a named tool or a saved script that passes the server's argument checks is one run, with the same guard, budgets, restricted columns and run record as any other, and its result is marked as an error when the run did not succeed. A call of `guide` starts no run: it reads the configuration and returns text, with no run record, budget or envelope. Among the calls that start a run, the one exception to the budgets is `describe` without a statement, which reads only the catalog and whose cost grows with the number of tables rather than with the question: its run MAY have no limit on `statements`, `rows` or `resultBytes`, but MUST keep the `seconds` budget.
 - **The server never applies a change.** `run` allows `observe`, and `propose` only when the operator allows it. `apply` MUST be refused with `REFUSED`, because an agent that could apply a token it had just proposed would approve its own change. A saved script's tool runs in `observe` mode only.
 - **Identity comes from the server's environment**, verified once when it starts, and a claim-filled parameter is left out of the tool's input schema.
 - **Names do not clash.** A named tool or saved script that would take the name of another tool, a fixed tool's included, stops the server with `BAD_CONFIG`.
@@ -397,10 +399,10 @@ These are the places where the contract files disagree with the code on `main`, 
 
 ## 20. Changes since draft 0.1
 
-- [Section 1](#1-scope-and-terms) defines every term the later sections use, including run, mode, change token, caller, operator and person, and says that where a host keeps its data is the host's choice, with the reference host's `.nf/` folder as an informative example.
+- [Section 1](#1-scope-and-terms) defines every term the later sections use, including run, mode, change token, caller, operator, person, trace tag and level, and says that where a host keeps its data is the host's choice, with the reference host's `.nf/` folder as an informative example.
 - [Section 5](#5-the-envelope-and-evidence) describes the error object with its `next` and `see` fields, the owner of each code, and the envelope's warnings, and says that `BAD_ARGS` and `SCRIPT_BAD_STATEMENT` raised during a call end the run.
 - [Section 6](#6-modes-change-tokens-and-approval) adds the warning for an approved token that the run never proposed, and records that a token and the ledger are not bound to the database.
 - [Section 13](#13-catalog-content-and-field-notes) defines a note's statuses and who accepted it, and says how an update is accepted under each policy and that field notes stay optional whatever the default policy.
-- [Section 15](#15-the-mcp-surface) adds the fixed `guide` tool, the shape of a refusal before any run, and the server's instructions.
+- [Section 15](#15-the-mcp-surface) adds the fixed `guide` tool, which starts no run, the shape of a refusal before any run, and the server's instructions, and its rule that each tool call is one run now covers only the calls that start one.
 - [Section 16](#16-how-an-agent-learns-a-host) is new. It describes how an agent learns a host, and records the project's decision that an agent skill is the recommended way to use a host with a coding agent.
 - Sections 16 to 18 of draft 0.1 are now sections 17 to 19, with new open questions 11 to 16 and new inconsistencies 5, 7, 8 and 11. Draft 0.1's eighth inconsistency, that the reference's table of exit codes put a call option of the wrong type under exit 2, is gone, because that table no longer says so.
