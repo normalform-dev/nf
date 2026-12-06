@@ -8,9 +8,9 @@ A `mapepire` source makes `nf` start its own build of the Mapepire server as a J
 |---|---|
 | Source type | `type: mapepire` with an `engine` |
 | Driver | The engine's JDBC driver, loaded by `nf`'s Mapepire server |
-| Engines | `db2i`, the native Db2 for i adapter, which has [its own page](db2i.md), and `postgresql`, which tests the JDBC path |
+| Engines | `db2i`, which reaches Db2 for i with the IBM Toolbox for Java driver (jt400) on your machine, and `postgresql`, which tests the JDBC path |
 | Level | That of the engine: 2 for `db2i`, and 3 for `postgresql` with a writer identity |
-| Status | `db2i` is native. Every other JDBC database, `postgresql` included, is an experimental way to connect; reach PostgreSQL with its native [`type: postgres`](postgres.md) |
+| Status | Experimental. The native ways to reach these databases are [Db2 for i](db2i.md), through the Mapepire server on the IBM i, and [`type: postgres`](postgres.md) |
 
 No other engine has a profile yet, so another JDBC database cannot be a `mapepire` source. Reach it through a [connector](../connectors.md) instead.
 
@@ -57,6 +57,28 @@ sources:
 ```
 
 `nf` builds the JDBC URL from `host`, `port` and `database`, or takes it from `url`. When the jars are somewhere else, set `jar` and `driver` to their paths, and `java` to the Java executable if it is not on the `PATH`. The [reference](../reference.md#fields) lists every field. [examples/mapepire/nf.yaml](../../examples/mapepire/nf.yaml) holds this source and a `db2i` source.
+
+### Add a db2i source
+
+A `db2i` source reaches an IBM i whose database host server is running, which you can start with `STRHOSTSVR SERVER(*DATABASE)`. Nothing else needs to run on the IBM i, because the jt400 driver in `nf`'s server on your machine opens the connection. Put the profile in `DB2i_USER` and `DB2i_PASS` as the [Db2 for i page](db2i.md#add-the-source) shows, and add the source, replacing `ibmi.example.com`:
+
+```yaml
+sources:
+  ibmi:
+    type: mapepire
+    engine: db2i
+    host: ibmi.example.com
+    user: ${DB2i_USER}
+    password: ${DB2i_PASS}
+    library: NFSCRATCH
+    allowWritableReader: true
+    jar: .nf/mapepire/mapepire-server.jar
+    driver: .nf/mapepire/jt400.jar
+```
+
+`jar` and `driver` name the files that the build script wrote, relative to the folder that holds `nf.yaml`, and you can leave both out when `nf.yaml` is in the repository. A source cannot set both these fields and `server`, which connects to the Mapepire server on the IBM i instead. Everything else about the profile, the connection check and the limits is as the [Db2 for i page](db2i.md) describes, except that through this bridge `describe()` gives a decimal column's `scale`.
+
+With the jars built, `node examples/mapepire/seed-ibmi.mjs` loads the sample shop onto the IBM i, so that the example scripts run there. The script reads the host from `DB2i_HOST` and the library from `NF_IBMI_LIBRARY`, which defaults to `NFSCRATCH`, and it drops and recreates the four shop tables in that library, so choose one that holds nothing you want to keep.
 
 ## Check the connection
 
@@ -120,6 +142,6 @@ The reader runs with autocommit off, and `nf` rolls back after every statement, 
 
 ## Next steps
 
-- [Db2 for i](db2i.md) connects to an IBM i, through this bridge or through the Mapepire server on the IBM i.
+- [Db2 for i](db2i.md) connects to an IBM i with `nf`'s native Db2 for i adapter.
 - [Write a connector](../connectors.md) reaches a database that has no engine profile.
 - [Security](../security.md) explains what a run cannot do.

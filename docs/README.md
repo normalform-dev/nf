@@ -18,13 +18,13 @@ Each guide connects `nf` to one kind of database, follows the same steps from th
 | Database | Source type | How `nf` connects | Level | Guide |
 |---|---|---|---|---|
 | PostgreSQL | `postgres` | Its own adapter, built on node-postgres | 3 with a writer identity, 2 without | [PostgreSQL](dbs/postgres.md) |
-| Db2 for i | `mapepire`, `engine: db2i` | Its own adapter, which talks to a Mapepire server on your machine or on the IBM i with the IBM Toolbox for Java driver (jt400). The server on your machine needs Java and is built once from a clone of this repository | 2 | [Db2 for i](dbs/db2i.md) |
+| Db2 for i | `mapepire`, `engine: db2i` | Its own adapter, which connects to the Mapepire server running on the IBM i | 2 | [Db2 for i](dbs/db2i.md) |
 
 ### Experimental ways to connect
 
 | Way to connect | Source type | Databases | Level | Guide |
 |---|---|---|---|---|
-| JDBC through Mapepire | `mapepire`, `engine: postgresql` | PostgreSQL through its JDBC driver. It exists to exercise the path that other JDBC databases will take; for PostgreSQL itself, use `postgres`. No other JDBC database has an engine profile yet | 3 with a writer identity | [JDBC through Mapepire](dbs/jdbc.md) |
+| JDBC through Mapepire | `mapepire`, `engine: postgresql` or `engine: db2i` without `server` | PostgreSQL and Db2 for i through their JDBC drivers, in a Mapepire server that `nf` starts on your machine with Java. It exists to exercise the path that other JDBC databases will take; for these two databases, use their native adapters. No other JDBC database has an engine profile yet | 3 for `postgresql` with a writer identity, 2 for `db2i` | [JDBC through Mapepire](dbs/jdbc.md) |
 | MCP Toolbox sources | `toolbox` | PostgreSQL and MySQL, for a team that already keeps its connections in an MCP Toolbox `tools.yaml`. `nf`'s Toolbox sidecar, which you build once with Go, opens the file's source with Toolbox's own code. It is the only way to reach MySQL | 2 | [MCP Toolbox sources](dbs/toolbox.md) |
 
 ### Other databases
