@@ -901,7 +901,7 @@ This is revision round 1 of the database-agent evaluation, whose first scoring i
 - BIRD's gold for bird-318 is not edited, because the benchmark's gold is not ours to edit, and correcting it adds 3 to every arm and changes no verdict.
 - Discovery keeps counting recovery transcripts, because changing which transcripts discovery counts after seeing the results would move a criterion.
 
-## Database-agent evaluation: revision round 1 results (PR #N)
+## Database-agent evaluation: revision round 1 results (PR #83)
 
 Revision round 1 of the database-agent evaluation ran the skill as PR #80 revised it, at commit `6afbc9d`, and its results are committed in `eval/results/db-agent-round1.json`. [eval/self-explain/RESULTS.md](../eval/self-explain/RESULTS.md) has every figure and the hand check in its section "Database-agent revision round 1". Every model call used `claude-haiku-5-5` at effort `medium`, with three trials and seed 1, and the harness, the framing, `tasks.json` and `nf` were unchanged.
 
