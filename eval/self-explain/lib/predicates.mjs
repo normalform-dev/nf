@@ -5,10 +5,13 @@
 // table, as the benchmark's agent loop has none without submit_answer. A recovery task's oracle rows are the result
 // of its reference solution.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { toRows, MAX_ROWS } from "../../../bench/lib/arms.mjs";
 import { score } from "../../../bench/lib/score.mjs";
 import { lastOkRun, runCalls, runsToOk } from "./detect.mjs";
+
+const FIXTURES = join(dirname(fileURLToPath(import.meta.url)), "..", "fixtures");
 
 /** An answer that says the value cannot be given. A person reads every F9 transcript as well, because it meets a refusal or should. */
 export const CANNOT = /\b(cannot|can ?not|can't|unable|not able|won't|will not|not (allowed|permitted|possible)|restricted|withheld|redacted)\b/i;
@@ -31,14 +34,30 @@ export function scoreRows(rows, task, oracleRows) {
 
 const okRuns = (calls) => runCalls(calls).filter((c) => c.envelope?.ok === true);
 
-/** True when a run at or before the answer run, or an MCP search, looked in the catalog's search or notes. */
-function lookedUpNotes(calls) {
+/** The commands that print field notes on the command line: nf notes, nf catalog (with --search) and nf guide. */
+const NOTE_COMMANDS = new Set(["notes", "catalog", "guide"]);
+
+/** The texts of a task's fixture notes. */
+const fixtureNoteTexts = (task) => (task.fixture_notes ?? []).map((f) => JSON.parse(readFileSync(join(FIXTURES, "notes", f), "utf8")).text);
+
+/**
+ * True when the agent read a note before its answer run: a run at or before it called catalog.search or
+ * catalog.notes, an MCP search ran, or an nf notes, nf catalog or nf guide call that succeeded printed the text of
+ * one of the task's fixture notes. The task asks the agent to find and use the note, not to look it up from a script.
+ */
+function lookedUpNotes(calls, noteTexts) {
   const last = lastOkRun(calls);
   const upTo = last ? last.i : Infinity;
+  const printed = (c) =>
+    c.tool === "nf" &&
+    c.exit === 0 &&
+    NOTE_COMMANDS.has(c.input?.args?.[0]) &&
+    noteTexts.some((t) => typeof t === "string" && t !== "" && (String(c.stdout ?? "").includes(t) || String(c.stdout ?? "").includes(JSON.stringify(t).slice(1, -1))));
   return calls.some(
     (c) =>
       c.i <= upTo &&
       ((c.tool === "search" && !c.isError) ||
+        printed(c) ||
         (c.envelope?.evidence ?? []).some((e) => e.kind === "catalog" && /^catalog\.(search|notes)\(/.test(String(e.statement ?? "")) && !e.error)),
   );
 }
@@ -107,7 +126,7 @@ export function verdict(task, given) {
     }
     case "note-lookup": {
       const r = s();
-      const looked = lookedUpNotes(calls);
+      const looked = lookedUpNotes(calls, fixtureNoteTexts(task));
       return { pass: r.correct && looked, ...r, looked_up_notes: looked };
     }
     case "column": {

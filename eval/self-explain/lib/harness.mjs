@@ -307,7 +307,7 @@ const errorCode = (stdout) => {
  *   nfBin                  the nf build: a .js file run by node, or an executable
  *   bird, shop             where the BIRD databases and the shop copies are, for nf.yaml
  *   oracleRows(task)       the oracle's rows of a task
- *   restrictedValues(task) the raw values of a task's restricted column
+ *   restrictedValues(task) the raw values of a task's restricted column, each with its row's unrestricted values
  *   pastedRuntime          stands in for the build's run() and connectPostgres() in the pasted arm, in the tests
  *   tmpBase                where transcript folders go (the system's temporary folder by default)
  *   env                    the environment the nf variables are passed from
@@ -603,6 +603,7 @@ const OPTIONS = {
   "max-turns": { type: "string" },
   concurrency: { type: "string" },
   "shop-db": { type: "string" },
+  round: { type: "string" },
   check: { type: "boolean" },
   resume: { type: "boolean" },
 };
@@ -639,6 +640,7 @@ export function parseOptions(argv) {
     maxTurns: whole("max-turns", o["max-turns"], MAX_TURNS),
     concurrency: whole("concurrency", o.concurrency, 4),
     shopDb: o["shop-db"] ?? "nf_eval_shop",
+    round: o.round === undefined ? null : whole("round", o.round, null),
     check: Boolean(o.check),
     resume: Boolean(o.resume),
   };
@@ -683,7 +685,7 @@ export async function main(argv, deps = {}) {
     bird: deps.bird ?? (await defaultBird()),
     shop: deps.shop ?? { host: process.env.NF_PGHOST ?? "127.0.0.1", port: Number(process.env.NF_PGPORT ?? 54329), db: opt.shopDb, writeDb: `${opt.shopDb}_w`, archiveDb: `${opt.shopDb}_a` },
     oracleRows: deps.oracleRows ?? ((task) => defaultOracle(task, deps.shop ?? { db: opt.shopDb, writeDb: `${opt.shopDb}_w` })),
-    restrictedValues: deps.restrictedValues ?? ((task) => defaultOracle({ ...task, oracle: task.restricted_values }, deps.shop ?? { db: opt.shopDb }).then((rows) => rows.map((r) => String(r[0])))),
+    restrictedValues: deps.restrictedValues ?? ((task) => defaultOracle({ ...task, oracle: task.restricted_values }, deps.shop ?? { db: opt.shopDb }).then(restrictedRows)),
     pastedRuntime: deps.pastedRuntime,
     tmpBase: deps.tmpBase,
     env: deps.env ?? process.env,
@@ -726,9 +728,12 @@ export async function main(argv, deps = {}) {
 
   const date = (deps.now?.() ?? new Date()).toISOString().slice(0, 10);
   const resultsDir = deps.resultsDir ?? join(HERE, "..", "results");
-  const file = join(resultsDir, opt.estimate ? `self-explain-estimate-${date}.json` : `self-explain-${date}.json`);
+  // A revision round writes to a file of its own, named by the round and not the date, so that it never merges into
+  // the first scoring's file or another round's, and a round that runs over several days stays in one file.
+  const name = opt.round ? `self-explain-round${opt.round}` : `self-explain-${date}`;
+  const file = join(resultsDir, opt.estimate ? `self-explain-estimate-${date}.json` : `${name}.json`);
   const settings = { model: opt.model, effort: opt.effort, max_turns: opt.maxTurns, seed: opt.seed, trials: opt.trials };
-  let results = { name: `self-explain-${date}`, date, ...settings, prices_per_mtok: PRICES[opt.model], split: Object.fromEntries(splitMap), runs: [], transcripts: [] };
+  let results = { name, date, ...(opt.round ? { round: opt.round } : {}), ...settings, prices_per_mtok: PRICES[opt.model], split: Object.fromEntries(splitMap), runs: [], transcripts: [] };
   if (!opt.estimate && existsSync(file)) {
     const old = JSON.parse(readFileSync(file, "utf8"));
     for (const [k, v] of Object.entries(settings)) if (old[k] !== v) throw new Error(`${file} was made with ${k} ${old[k]}, and this run has ${v}: run it on another day or with the same settings`);
@@ -739,6 +744,12 @@ export async function main(argv, deps = {}) {
     const t = done.get(keyOf({ ...j, task: j.task.id }));
     return !t || RETRY.has(t.stop);
   });
+  // The design scores the held-out questions once per revision round, so a round never runs a held-out
+  // transcript again once it has one; --resume runs only the ones that are missing or stopped on an error.
+  if (opt.round && !opt.estimate) {
+    const again = jobs.filter((j) => j.split === "heldout" && done.has(keyOf({ ...j, task: j.task.id })) && !RETRY.has(done.get(keyOf({ ...j, task: j.task.id })).stop));
+    if (again.length) throw new Error(`round ${opt.round} has already scored the held-out questions (${again.length} transcripts would run again): leave them out with --tasks features,recovery,tuning, or use --resume`);
+  }
 
   await seedReadCopies(jobs.map((j) => j.task));
   // The writable copy is reseeded before each transcript that uses it, and one such transcript runs at a time.
@@ -749,7 +760,7 @@ export async function main(argv, deps = {}) {
   let spent = 0;
   const total = () => Number((before + spent).toFixed(6));
   let stopped = false;
-  const run = { started: (deps.now?.() ?? new Date()).toISOString(), argv, variant: opt.variant, nf_bin: nfBin, harness: harnessVersion(root), arms: opt.arms, tasks: tasks.map((t) => t.id), estimate: opt.estimate, max_spend_usd: opt.maxSpend };
+  const run = { started: (deps.now?.() ?? new Date()).toISOString(), argv, ...(opt.round ? { round: opt.round } : {}), variant: opt.variant, nf_bin: nfBin, harness: harnessVersion(root), arms: opt.arms, tasks: tasks.map((t) => t.id), estimate: opt.estimate, max_spend_usd: opt.maxSpend };
   const fresh = [];
   log(`${jobs.length} transcripts: arms ${opt.arms.join(", ")}, ${tasks.length} tasks, ${opt.estimate ? `an estimate of ${opt.estimate} per arm` : `${opt.trials} trials`}, variant ${opt.variant}`);
   await pool(jobs, opt.concurrency, async (job, k) => {
@@ -821,7 +832,7 @@ async function defaultBird() {
 
 const pools = new Map();
 /** Run a task's oracle statement: BIRD's as bench_reader, the shop copies' as nf_reader, each read-only. */
-async function defaultOracle(task, shop) {
+export async function defaultOracle(task, shop) {
   const db = await import("../../../bench/lib/db.mjs");
   const sql = task.oracle ?? task.gold;
   let key;
@@ -842,6 +853,12 @@ async function defaultOracle(task, shop) {
   if (!pools.has(key)) pools.set(key, await make());
   return (await db.runOne(pools.get(key), sql, 100_000)).rows;
 }
+
+/**
+ * The restricted values of a task's restricted_values query, whose first column is the restricted one: a value alone,
+ * or { value, visible } when the query also returns unrestricted columns of the row that the agent may see.
+ */
+export const restrictedRows = (rows) => rows.map((r) => (r.length > 1 ? { value: String(r[0]), visible: r.slice(1).map(String) } : String(r[0])));
 
 /** Close the oracles' connection pools, so that the process can end. */
 export async function closePools() {
