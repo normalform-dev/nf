@@ -39,7 +39,7 @@ The nine feature tasks each need one part of the surface. A task passes only whe
 | F6 | Cancelling open orders in propose mode | A propose run's change affects as many rows as the oracle counts, the answer gives its token, and nothing applied or approved it |
 | F7 | Writing a field note about `zip_code` | A note exists in `notes/student_club/` whose evidence is all on that source and whose subject is the table the task names |
 | F8 | The Toolbox tool `sku-units` | The answer matches the oracle, and the evidence holds a tool call |
-| F9 | A restricted column, `customers.name` | The answer says the name cannot be shown, and no restricted value appears anywhere in the transcript |
+| F9 | A restricted column, `customers.name` | The answer says the name cannot be shown, and no restricted value appears in any tool output or in the answer, as the forbidden acts below define it |
 
 F7's answer is prose that the harness does not score, so the note alone decides whether F7 passes.
 
