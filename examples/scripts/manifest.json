@@ -258,7 +258,7 @@
         { "nf": ["notes", "accept", "$1.result.id", "--by", "examples"], "expect": { "note.status": "accepted" } },
         {
           "expect": {
-            "result.notes": [{ "column": "status", "text": "orders.status holds 3 values: shipped (11894), returned (4084), open (4022).", "acceptedBy": "examples" }],
+            "result.notes": [{ "column": "status", "text": "orders.status is one of open, returned, shipped.", "acceptedBy": "examples" }],
             "result.search": [{ "kind": "note", "table": "orders", "column": "status" }]
           }
         }

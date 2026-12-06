@@ -959,24 +959,147 @@ describe("notes as the agent's working memory (accept: auto)", () => {
     expect(ok(await auto(READ)).result).toHaveLength(1);
   });
 
-  it("writes a proposal over a stale note a person accepted as proposed, so that the person reviews it again", async () => {
-    const id = ok(await auto(NOTE)).result as string;
-    await acceptNote(dir, id, "Ada", ["db"], connect);
+  /** Make the status column a varchar, so that a note about it goes stale; returns a function that changes it back. */
+  const changeStatus = () => {
     const status = table.columns[1]!;
     table.columns[1] = col("status", 2, {
       type: "text",
       nativeType: "varchar",
     });
-    ok(await auto(READ));
-    expect(readNote(id)).toMatchObject({ status: "stale", accepted_by: "Ada" });
-    table.columns[1] = status;
-    const again = ok(await auto(NOTE));
-    expect(again.notes).toEqual([id]);
-    expect(readNote(id)).toMatchObject({
+    return () => {
+      table.columns[1] = status;
+    };
+  };
+
+  for (const back of [false, true])
+    it(`never rewrites, accepts or deletes a stale note a person accepted, when the columns ${back ? "change back" : "stay changed"}: a proposal of the same text is a note of its own`, async () => {
+      const id = ok(await auto(NOTE)).result as string;
+      await acceptNote(dir, id, "Ada", ["db"], connect);
+      const restore = changeStatus();
+      ok(await auto(READ));
+      expect(readNote(id)).toMatchObject({
+        status: "stale",
+        accepted_by: "Ada",
+      });
+      if (back) restore();
+      const ada = readFileSync(fileOf(id), "utf8");
+      const first = ok(await auto(NOTE));
+      const mine = first.result as string;
+      expect(mine).not.toBe(id);
+      expect(first.notes).toEqual([mine]);
+      expect(readNote(mine)).toMatchObject({
+        status: "accepted",
+        accepted_by: `auto:${first.run.id}`,
+      });
+      // A later run confirms the run's own note, and still cannot reach the person's.
+      const again = ok(await auto(NOTE));
+      expect(again.result).toBe(mine);
+      const del = await auto(DELETE, { args: { id } });
+      expect(del.envelope.error).toMatchObject({
+        code: "REFUSED",
+        message: expect.stringMatching(/Ada accepted note/),
+      });
+      expect(readFileSync(fileOf(id), "utf8")).toBe(ada);
+      expect(readNotes(dir).notes).toHaveLength(2);
+    });
+
+  it("refuses to update or delete a person's note in a run that proposed the same text first", async () => {
+    const id = ok(await auto(NOTE)).result as string;
+    await acceptNote(dir, id, "Bob", ["db"], connect);
+    const before = readFileSync(fileOf(id), "utf8");
+    for (const call of [
+      `notes.update(id, { text: "changed", evidence: [rows.ref] })`,
+      `notes.delete(id)`,
+    ]) {
+      const out = await auto(`export default async () => {
+  const rows = await sql\`SELECT status FROM orders GROUP BY status\`;
+  const { id } = await notes.propose({ table: "orders", column: "status", text: "status is open or shipped", evidence: [rows.ref] });
+  return (await ${call}).id;
+}`);
+      expect(out.exit, call).toBe(EXIT.refused);
+      expect(out.envelope.error).toMatchObject({
+        code: "REFUSED",
+        message: expect.stringMatching(/Bob accepted note/),
+      });
+    }
+    expect(readFileSync(fileOf(id), "utf8")).toBe(before);
+  });
+
+  it("writes a run's update of a note on file whatever order it updates and proposes the note in", async () => {
+    const SCRIPT = (calls: string) => `export default async () => {
+  const rows = await sql\`SELECT status FROM orders GROUP BY status\`;
+  const ev = [rows.ref];
+  ${calls}
+  return args.id;
+}`;
+    const P = (text: string) =>
+      `await notes.propose({ table: "orders", column: "status", text: ${JSON.stringify(text)}, evidence: ev });`;
+    const U = (text: string) =>
+      `await notes.update(args.id, { text: ${JSON.stringify(text)}, evidence: ev });`;
+    const A = "status is open or shipped";
+    for (const [calls, texts] of [
+      // An update, then a proposal of the new text.
+      [U("B") + P("B"), ["B"]],
+      // A proposal that confirms the note, then an update.
+      [P(A) + U("B"), ["B"]],
+      // An update, then a proposal of the old text, which is a note of its own beside the updated one.
+      [U("B") + P(A), ["B", A]],
+    ] as const) {
+      rmSync(dir, { recursive: true, force: true });
+      const id = ok(await auto(NOTE)).result as string;
+      const out = ok(await auto(SCRIPT(calls), { args: { id } }));
+      expect(out.warnings ?? [], calls).toEqual([]);
+      expect(readNote(id).text, calls).toBe("B");
+      expect(readNote(id).run).toBe(out.run.id);
+      expect(
+        readNotes(dir)
+          .notes.map((f) => f.note.text)
+          .sort(),
+        calls,
+      ).toEqual([...texts].sort());
+      expect([...(out.notes ?? [])].sort()).toEqual(
+        readNotes(dir)
+          .notes.map((f) => f.note.id)
+          .sort(),
+      );
+    }
+  });
+
+  it("gives a manual proposal its own id when an update left a note with that id saying something else", async () => {
+    const manual = (script: string, extra: Partial<RunOptions> = {}) =>
+      go(script, extra);
+    const first = await manual(NOTE);
+    const id = first.envelope.result as string;
+    ok(await manual(UPDATE, { args: { id, text: "B" } }));
+    expect(readNote(id)).toMatchObject({ text: "B", status: "proposed" });
+    const again = ok(await manual(NOTE));
+    const other = again.result as string;
+    expect(other).not.toBe(id);
+    expect(again.notes).toEqual([other]);
+    expect(again.warnings ?? []).toEqual([]);
+    expect(readNote(other)).toMatchObject({
+      text: "status is open or shipped",
+      status: "proposed",
+    });
+    // Proposing it once more finds that note instead of adding a copy.
+    const third = ok(await manual(NOTE));
+    expect(third.result).toBe(other);
+    expect(readNotes(dir).notes).toHaveLength(2);
+  });
+
+  it("under manual, a proposal of a rejected note's text after its columns change waits as proposed for a person, as before", async () => {
+    const id = (await go(NOTE)).envelope.result as string;
+    rejectNote(dir, id);
+    changeStatus();
+    const again = ok(await go(NOTE));
+    const other = again.result as string;
+    expect(other).not.toBe(id);
+    expect(readNote(id).status).toBe("rejected");
+    expect(readNote(other)).toMatchObject({
       status: "proposed",
       accepted_by: null,
-      run: again.run.id,
     });
+    expect(ok(await go(READ)).result).toEqual([]);
   });
 
   it("refuses an id that is malformed, unknown or of another source, with BAD_ARGS", async () => {
@@ -1049,7 +1172,7 @@ export default async () => (await source("other").notes.delete(args.id)).id;`,
       EXIT.ok,
     );
     expect(replayed.envelope.result).toBe(id);
-    expect(replayed.envelope.notes).toEqual([id]);
+    expect(replayed.envelope.notes).toEqual(first.notes);
     expect(readFileSync(fileOf(id), "utf8")).toBe(before);
   });
 

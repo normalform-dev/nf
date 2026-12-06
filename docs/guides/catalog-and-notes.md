@@ -103,8 +103,9 @@ export const meta = {
 export default async function () {
   const profile = await catalog.profile("orders");
   const status = profile.find((p) => p.column === "status")!;
-  const values = status.top.map((t) => `${t.value} (${t.count})`).join(", ");
-  const text = `orders.status holds ${status.distinct} values: ${values}.`;
+  // Name the values, not their counts: a count is one day's figure, and wrong after the next order.
+  const values = status.top.map((t) => String(t.value)).sort();
+  const text = `orders.status is one of ${values.join(", ")}.`;
   // Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.
   const { id } = await notes.propose({ table: "orders", column: "status", text, evidence: [status.ref] });
   return { id, evidence: status.ref };
@@ -135,7 +136,7 @@ Every ref in `evidence` must name a call of the same run, on the same source as 
 [examples/scripts/read-notes.ts](../../examples/scripts/read-notes.ts) reads the accepted notes about `orders` and searches for the word "returned":
 
 ```ts
-// Question: What have people accepted as true about the orders table, and where does "returned" appear?
+// Question: What have earlier runs and people written down about the orders table, and where does "returned" appear?
 // Uses: catalog.notes, catalog.search
 export const meta = {
   name: "read-notes",
@@ -159,7 +160,7 @@ Run it with the same command as the other examples, changing only the file name.
     "notes": [
       {
         "column": "status",
-        "text": "orders.status holds 3 values: shipped (11894), returned (4084), open (4022).",
+        "text": "orders.status is one of open, returned, shipped.",
         "acceptedBy": "auto:run_84102f7d0573"
       }
     ],
@@ -173,11 +174,11 @@ Run it with the same command as the other examples, changing only the file name.
   },
 ```
 
-An agent reads the notes about a table before it explores the table, and treats them as guidance that it checks against the data, never as the answer to a question. The figures in this note are a warning sign: they are true for one day's data and wrong after the next order, so a useful note says what the data looks like and how to query it instead.
+An agent reads the notes about a table before it explores the table, and treats them as guidance that it checks against the data, never as the answer to a question. The note names the values of `status` and leaves out their counts, because a count is true for one day's data and wrong after the next order: a useful note says what the data looks like and how to query it, not the figures of one question.
 
 ## Fix or delete a note
 
-When a run finds that a note no longer matches the data, it rewrites it with `notes.update`, and when the note no longer holds at all, it removes it with `notes.delete`. [examples/scripts/update-note.ts](../../examples/scripts/update-note.ts) checks the notes about `orders.status` against a fresh profile, rewrites the first one that is out of date without the counts, and deletes its copies:
+When a run finds that a note no longer matches the data, it rewrites it with `notes.update`, and when the note no longer holds at all, it removes it with `notes.delete`. [examples/scripts/update-note.ts](../../examples/scripts/update-note.ts) checks the notes about `orders.status` against a fresh profile, rewrites the first one that does not say what the profile now shows, adding how to filter on the values, and deletes its copies:
 
 ```ts
   for (const n of about) {
@@ -210,7 +211,7 @@ The notes are files, so a person can read them, edit their `text` or delete them
         "table": "orders",
         "column": "status"
       },
-      "text": "orders.status holds 3 values: shipped (11894), returned (4084), open (4022).",
+      "text": "orders.status is one of open, returned, shipped.",
       "evidence": [
         "q5"
       ],
@@ -243,7 +244,7 @@ sources:
 
 ## When a note goes stale
 
-When a table's columns change, its notes go stale, and a stale note is never served until a run confirms it again with `notes.update`, or proposes the same text again, which checks it against the columns as they are now. `npx nf notes check --config examples/nf.yaml` marks every stale note. [Staleness](../reference.md#staleness) in the reference says which changes make which notes stale.
+When a table's columns change, its notes go stale, and a stale note is never served until a run confirms it again with `notes.update`, or proposes the same text again, which checks it against the columns as they are now. A stale note that a person accepted is the exception: no run changes it, so a run that proposes its text again writes a note of its own beside it, and the person's note stays stale until a person rejects it or deletes its file. `npx nf notes check --config examples/nf.yaml` marks every stale note. [Staleness](../reference.md#staleness) in the reference says which changes make which notes stale.
 
 ## Next steps
 

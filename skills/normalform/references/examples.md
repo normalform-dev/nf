@@ -24,7 +24,7 @@ Each example is a tested script on the seeded shop. `nf guide example <name>` pr
 | [plan-first](../../../examples/scripts/plan-first.ts) | What columns would an export of every order line hold, and how many rows, before running it? | sql, query.describe, query.explain, budget.rows |
 | [propose-change](../../../examples/scripts/propose-change.ts) | Can one customer's open 2024 orders be marked shipped, once a person approves the change? | propose, apply, meta.args |
 | [propose-note](../../../examples/scripts/propose-note.ts) | What values does orders.status hold, written down as a field note for the next agent? | catalog.profile, notes, notes.propose |
-| [read-notes](../../../examples/scripts/read-notes.ts) | What have people accepted as true about the orders table, and where does "returned" appear? | catalog.notes, catalog.search |
+| [read-notes](../../../examples/scripts/read-notes.ts) | What have earlier runs and people written down about the orders table, and where does "returned" appear? | catalog.notes, catalog.search |
 | [relations](../../../examples/scripts/relations.ts) | How does an order line lead to its customer's region, column by column? | catalog.columns, catalog.keys |
 | [restricted-tokens](../../../examples/scripts/restricted-tokens.ts) | Which customers placed the most orders, on a source where customer names are restricted? | local.table, local.sql, sql.limit |
 | [revenue](../../../examples/scripts/revenue.ts) | What was the revenue of each region and month in one year, and who were the five largest customers? | sql, sql.id, sql.bucket, sql.decimal, sql.limit, parallel, phase, meta.phases, meta.args, query.opts, rows.ref |

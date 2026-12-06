@@ -365,7 +365,7 @@ declare const catalog: Catalog;
  * it.
  * Throws: BAD_ARGS for a bad argument; REFUSED for a person's note or no notes folder.
  * @example
- * const text = `orders.status holds ${status.distinct} values: ${values}.`;
+ * const text = `orders.status is one of ${values.join(", ")}.`;
  * // Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.
  * const { id } = await notes.propose({ table: "orders", column: "status", text, evidence: [status.ref] });
  */

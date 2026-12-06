@@ -114,7 +114,7 @@ export function columnsDigest(
  * A note's id: a digest of its source, subject, text and columns digest. The same proposal on the same columns
  * gets the same id, so a run that proposes a note again finds the existing file instead of adding a copy, and
  * the same text proposed after the columns changed gets a new id beside the stale one. When the columns change
- * back, the proposal gets the stale note's id again, and writeProposed() replaces the stale note with it.
+ * back, the proposal gets the stale note's id again; placeProposal() says when it keeps that id.
  */
 export function noteId(
   source: string,
@@ -221,8 +221,10 @@ export function writeNote(path: string, note: Note): void {
 /**
  * Recompute the staleness of notes, and write the status stale to the file of each note whose subject's columns
  * no longer match its digest. Only proposed and accepted notes go stale: a rejected note keeps the decision a
- * person made, and a stale note stays stale until a run proposes it again, even if its columns change back. Such a
- * proposal has the stale note's id, and writeProposed() writes it over the stale note as proposed.
+ * person made, and a stale note stays stale, even if its columns change back, until a run updates it or proposes it
+ * again. A run never does either to a stale note that a person accepted when the source accepts notes automatically;
+ * under manual, a proposal on the columns as they were is written over the stale note as proposed, as writeProposed()
+ * says.
  * `columnsOf` reads a table's columns, given as "schema.table"; each table is read once per call.
  * Returns the notes that this call found stale.
  */
@@ -570,27 +572,47 @@ export async function rebuildNote(
 }
 
 /**
- * The id a proposal goes under when its source accepts notes automatically. A known note, on file or written
- * earlier in the run, that says the same text about the same subject gives the proposal its id, so that proposing
- * a note again confirms it instead of adding a copy, also after notes.update changed its text and so left its id no
- * longer the digest of what it says. Otherwise the proposal keeps its own id, unless a note that now says something
- * else holds that id, and then the proposal's id is a digest that also takes in the run's id.
+ * The id a proposal goes under. `known` is the run's view of its source's notes: those it changed, and the others as
+ * they are on file. When the source accepts notes automatically, a known note that says the same text about the same
+ * subject gives the proposal its id, so that proposing a note again confirms it instead of adding a copy, also after
+ * notes.update changed its text and so left its id no longer the digest of what it says. A stale note that a person
+ * accepted never gives its id, because no run changes it: the proposal is a note of its own. Under manual, a proposal
+ * keeps the id it has always had. Either way, when a note that says something else, or a stale note of a person's
+ * under auto, holds the proposal's id, the proposal goes under the first free id of a digest that also takes in a
+ * counter.
  */
-export function placeProposal(note: Note, known: readonly Note[]): Note {
+export function placeProposal(
+  note: Note,
+  known: readonly Note[],
+  accept: AcceptPolicy,
+): Note {
+  const open = known.filter((n) => n.status !== "stale" || !heldByPerson(n));
   const same =
-    known.find((n) => n.id === note.id && sameNote(n, note)) ??
-    known.find((n) => sameNote(n, note));
+    accept === "auto"
+      ? (open.find((n) => n.id === note.id && sameNote(n, note)) ??
+        open.find((n) => sameNote(n, note)))
+      : undefined;
   if (same) return { ...note, id: same.id };
-  if (!known.some((n) => n.id === note.id)) return note;
-  return {
-    ...note,
-    id: noteId(
-      note.source,
-      note.subject,
-      note.text,
-      `${note.columns_digest}:${note.run}`,
-    ),
-  };
+  // Under manual, a note with the same id that says the same keeps it: writeProposed() keeps that note, or replaces
+  // it when it is stale, as it always has. The ids tried after the proposal's own are the same for every run, so a
+  // proposal made again finds the note an earlier run placed there.
+  for (let k = 0; ; k++) {
+    const placed =
+      k === 0
+        ? note
+        : {
+            ...note,
+            id: noteId(
+              note.source,
+              note.subject,
+              note.text,
+              `${note.columns_digest}:${k}`,
+            ),
+          };
+    const holder = known.find((n) => n.id === placed.id);
+    if (!holder || (accept === "manual" && sameNote(holder, placed)))
+      return placed;
+  }
 }
 
 /** A note as nf accepts it on behalf of the run that wrote it, at `now`. */
@@ -620,9 +642,8 @@ function sourceFolder(dir: string, source: string): void {
  * - A proposal on a source whose notes are accepted by a person is written as writeProposed() writes it.
  * - A proposal on a source that accepts notes automatically is written as accepted by "auto:<run id>" at `now`. An
  *   existing file with its id that says the same is written over when a run may change it, which confirms it
- *   again; one that a person accepted is kept, unless it is stale, and then the proposal is written over it as
- *   proposed so that a person reviews it again. A note that a person rejected, with this id or with the same
- *   subject and text, is kept, and so is a file that now says something else.
+ *   again; one that a person accepted, stale or not, is kept. A note that a person rejected, with this id or with
+ *   the same subject and text, is kept, and so is a file that now says something else.
  * - An update is written over its note, accepted as a proposal is, unless the note is gone, a person accepted or
  *   rejected it, or a person rejected a note that says the same.
  * - A delete removes its note's file, unless a person accepted or rejected the note. A note already gone is left so.
@@ -705,9 +726,6 @@ export function writeNotes(
       else if (!heldByPerson(found.note)) {
         writeNote(found.path, accepted);
         written.push(id);
-      } else if (found.note.status === "stale") {
-        writeNote(found.path, c.note);
-        written.push(id);
       } else existing.push(found.note);
     } catch (e) {
       failed.push({ id, problem: (e as Error).message });
@@ -717,7 +735,7 @@ export function writeNotes(
 }
 
 /**
- * Write the notes a run proposed, when it ends. A note is created where no file is. A note with the same id has the
+ * Write the notes a run proposed, when it ends, on a source whose notes a person accepts. A note is created where no file is. A note with the same id has the
  * same subject, text and columns, so an existing proposed, accepted or rejected note, and whatever a person decided
  * about it, is kept. An existing stale note is replaced by the new proposal, because its columns have changed back
  * to the ones the proposal was checked against, and a person reviews it again. Each note is written on its own, so

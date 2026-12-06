@@ -2517,7 +2517,9 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             return { error: { ...err, stop: true } };
           }
           const id = (e!.note as Note).id;
-          if (call !== "notes.delete") replayedNoteIds.add(id);
+          // The original run listed the notes it wrote or kept, so a note it deleted later is not listed either.
+          if (call === "notes.delete") replayedNoteIds.delete(id);
+          else replayedNoteIds.add(id);
           return { id };
         }
         if (!opts.notesDir)
@@ -2529,7 +2531,12 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         const dir = opts.notesDir!;
         const accept = opts.sources[source]?.notesAccept ?? "auto";
         const pending = (id: string) => noteChanges.get(`${source}/${id}`);
-        /** The note an update or a delete names: as this run left it, or else as it is on file. */
+        const onFile = (id: string) =>
+          readNotes(dir, source).notes.find((f) => f.note.id === id)?.note;
+        /**
+         * The note an update or a delete names: as this run left it, or else as it is on file. A note on file that a
+         * person decided about is refused even when this run proposed the same text first.
+         */
         const current = (id: string): Note => {
           const change = pending(id);
           if (change?.op === "delete")
@@ -2537,15 +2544,14 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
               `${call}: this run deleted note ${id} already`,
               "BAD_ARGS",
             );
-          const note =
-            change?.note ??
-            readNotes(dir, source).notes.find((f) => f.note.id === id)?.note;
+          const file = onFile(id);
+          const note = change?.note ?? file;
           if (!note)
             throw new UsageError(
               `${call}: source ${source} has no note ${id}. catalog.notes(table) lists the notes of a table with their ids`,
               "BAD_ARGS",
             );
-          const held = heldByPerson(note);
+          const held = (file && heldByPerson(file)) || heldByPerson(note);
           if (held)
             stop(
               "REFUSED",
@@ -2559,10 +2565,7 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           note = current((p as { id: string }).id);
           const change = pending(note.id);
           // A note that this run proposed and that is not on file is simply not written.
-          if (
-            change?.op === "propose" &&
-            !readNotes(dir, source).notes.some((f) => f.note.id === note.id)
-          )
+          if (change?.op === "propose" && !onFile(note.id))
             noteChanges.delete(`${source}/${note.id}`);
           else
             noteChanges.set(`${source}/${note.id}`, {
@@ -2580,9 +2583,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             runId,
             adapters.get(source)!.catalog,
           );
-          // An update of a note this run proposed is still a proposal: the note may not be on file yet.
+          // An update of a note on file is written over it, even when this run proposed the note first. A note this
+          // run proposed that is not on file is still a proposal.
           noteChanges.set(`${source}/${note.id}`, {
-            op: pending(note.id)?.op === "propose" ? "propose" : "update",
+            op: onFile(note.id) ? "update" : "propose",
             note,
             accept,
           });
@@ -2593,17 +2597,32 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
             runId,
             adapters.get(source)!.catalog,
           );
-          // A source that accepts notes automatically keeps one note per subject and text: proposing a note again
-          // confirms it. A person's sources keep the id a proposal has always had.
-          if (accept === "auto")
-            note = placeProposal(note, [
-              ...[...noteChanges.values()].flatMap((c) =>
-                c.op !== "delete" && c.note.source === source ? [c.note] : [],
-              ),
-              ...readNotes(dir, source).notes.map((f) => f.note),
-            ]);
+          // The proposal is placed among the notes as this run sees them: a note the run changed shadows its file,
+          // and a note it deleted is gone. Under auto, proposing a note again confirms it.
+          const changed = [...noteChanges.values()].filter((c) =>
+            c.op === "delete" ? c.source === source : c.note.source === source,
+          );
+          const ids = new Set(
+            changed.map((c) => (c.op === "delete" ? c.id : c.note.id)),
+          );
+          note = placeProposal(
+            note,
+            [
+              ...changed.flatMap((c) => (c.op === "delete" ? [] : [c.note])),
+              ...readNotes(dir, source)
+                .notes.map((f) => f.note)
+                .filter((n) => !ids.has(n.id)),
+            ],
+            accept,
+          );
+          // A proposal that lands on a note on file that this run already updated or deleted is written over the
+          // file, so the run's last word on the note stands. Any other proposal is checked against the file as it is.
+          const before = pending(note.id);
           noteChanges.set(`${source}/${note.id}`, {
-            op: "propose",
+            op:
+              before && before.op !== "propose" && onFile(note.id)
+                ? "update"
+                : "propose",
             note,
             accept,
           });

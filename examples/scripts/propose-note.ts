@@ -8,8 +8,9 @@ export const meta = {
 export default async function () {
   const profile = await catalog.profile("orders");
   const status = profile.find((p) => p.column === "status")!;
-  const values = status.top.map((t) => `${t.value} (${t.count})`).join(", ");
-  const text = `orders.status holds ${status.distinct} values: ${values}.`;
+  // Name the values, not their counts: a count is one day's figure, and wrong after the next order.
+  const values = status.top.map((t) => String(t.value)).sort();
+  const text = `orders.status is one of ${values.join(", ")}.`;
   // Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.
   const { id } = await notes.propose({ table: "orders", column: "status", text, evidence: [status.ref] });
   return { id, evidence: status.ref };

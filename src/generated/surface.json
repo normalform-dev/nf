@@ -146,7 +146,7 @@
       "summary": "The run's field notes: guidance to check, never the answer.",
       "doc": "The run's field notes: guidance to check, never the answer. Fix or delete a note at once when a run contradicts\nit.\nThrows: BAD_ARGS for a bad argument; REFUSED for a person's note or no notes folder.",
       "examples": [
-        "const text = `orders.status holds ${status.distinct} values: ${values}.`;\n// Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.\nconst { id } = await notes.propose({ table: \"orders\", column: \"status\", text, evidence: [status.ref] });"
+        "const text = `orders.status is one of ${values.join(\", \")}.`;\n// Accepted by auto:<run id>, unless nf.yaml sets notes.accept: manual.\nconst { id } = await notes.propose({ table: \"orders\", column: \"status\", text, evidence: [status.ref] });"
       ],
       "members": [
         {
