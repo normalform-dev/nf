@@ -158,6 +158,8 @@ export interface RunOptions {
   budget?: Partial<Limits>;
   /** Where run folders are kept. null: keep no journal (no resume, no save). */
   runsDir: string | null;
+  /** Keep the script's returned result in result.json. Defaults to true. */
+  storeResult?: boolean;
   /** Ledger files an apply also reads and never writes, such as ~/.nf/runs/ledger.jsonl from before #66. */
   earlierLedgers?: string[];
   /** The advice of NO_SUCH_RUN when --resume or --replay names a run that is not in runsDir. */
@@ -869,7 +871,16 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
           : {}),
       },
     };
-    folder?.write("result.json", JSON.stringify(envelope, null, 2));
+    folder?.write(
+      "result.json",
+      JSON.stringify(
+        opts.storeResult === false
+          ? { ...envelope, result: undefined }
+          : envelope,
+        null,
+        2,
+      ),
+    );
     return { exit, envelope };
   };
   /** End the run with an error. Its exit code comes from the one table of codes in errors.ts. */
@@ -898,12 +909,12 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
     if (opts.replay)
       earlier = readRun(opts.runsDir!, opts.replay, opts.missingRunNext);
     if (opts.resume)
-      earlier = readRun(opts.runsDir!, opts.resume, opts.missingRunNext);
+      earlier = readRun(opts.runsDir!, opts.resume, opts.missingRunNext, false);
     const sourceNames = opts.replay
       ? earlier!.sources.map((s) => s.name)
       : names;
     if (!sourceNames.length) throw new UsageError("no source is configured");
-    // A replay keeps the earlier run's default source, which its sources.json marks; a run recorded before the mark
+    // A replay keeps the earlier run's default source; a run recorded before the mark
     // was kept had its default source first.
     const defaultSource =
       opts.defaultSource ??
@@ -996,11 +1007,10 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
 
     if (opts.replay) {
       for (const s of earlier!.sources) {
-        cards.set(s.name, s.card as DialectCard);
-        const recorded = (s as { envelope?: Envelope["sources"][number] })
-          .envelope;
+        cards.set(s.name, s.card);
+        const recorded = s.envelope;
         // A run recorded before the envelope carried the contract version has it only in its card.
-        const contract = (s.card as Partial<DialectCard> | null)?.contract;
+        const contract = s.card?.contract;
         if (recorded)
           envSources.push(
             recorded.contract || !contract
@@ -1065,18 +1075,13 @@ export async function run(opts: RunOptions): Promise<RunOutcome> {
         });
         semaphores.set(name, new Semaphore(concurrency));
       }
-      folder?.write(
-        "sources.json",
-        JSON.stringify(
-          envSources.map((e) => ({
-            name: e.name,
-            card: cards.get(e.name),
-            envelope: e,
-            ...(e.name === defaultSource ? { default: true } : {}),
-          })),
-          null,
-          2,
-        ),
+      folder?.writeSources(
+        envSources.map((e) => ({
+          name: e.name,
+          card: cards.get(e.name)!,
+          envelope: e,
+          ...(e.name === defaultSource ? { default: true } : {}),
+        })),
       );
     }
 

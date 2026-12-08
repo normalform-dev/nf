@@ -53,6 +53,7 @@ export interface InvokeOptions {
   /** Only a tool of this toolset may be called. */
   toolset?: string;
   runsDir?: string | null;
+  storeResult?: boolean;
   budget?: RunOptions["budget"];
   mode?: Mode;
   progress?: RunOptions["progress"];
@@ -93,6 +94,7 @@ export default async function (args) {
     ...(opts.identity ? { identity: opts.identity } : {}),
     ...(opts.toolset ? { toolset: opts.toolset } : {}),
     runsDir: opts.runsDir ?? null,
+    storeResult: opts.storeResult,
     ...(opts.budget ? { budget: opts.budget } : {}),
     ...(opts.mode ? { mode: opts.mode } : {}),
     ...(opts.progress ? { progress: opts.progress } : {}),

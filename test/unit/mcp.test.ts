@@ -17,7 +17,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { readScriptApi } from "../../scripts/gen-surface.js";
 import { GUIDE_BYTES } from "../../src/cli/guide.js";
-import { listRuns } from "../../src/cli/runs.js";
+import { listRuns, showRun } from "../../src/cli/runs.js";
 import {
   createMcpServer,
   identityAtStart,
@@ -252,6 +252,37 @@ export default async function (args) { return { n: (await sql\`SELECT id FROM re
       ok: false,
       error: { message: expect.stringMatching(/boom/) },
     });
+  });
+
+  it("returns results from scripts and named tools while omitting them from stored runs", async () => {
+    const c = await connect(
+      base({
+        storeResult: false,
+        toolbox: loadToolbox([fixture], {}),
+        sources: {
+          "shop-pg": {
+            connect: async () =>
+              fakeAdapter("shop-pg", [
+                { match: /FROM order_lines/, rows: [{ revenue: 42 }] },
+              ]),
+          },
+        },
+      }),
+    );
+    const script = await call(c, "run", {
+      script:
+        'export const meta = { name: "sum", description: "sum" };\nexport default () => 42;',
+    });
+    const named = await call(c, "revenue-by-region", {
+      region: "Central",
+      year: 2025,
+    });
+    expect(json(script).result).toBe(42);
+    expect(json(named).result).toEqual([{ revenue: 42 }]);
+    for (const response of [script, named]) {
+      const { result: _result, ...stored } = json(response);
+      expect(showRun(runsDir, stored.run.id)).toEqual(stored);
+    }
   });
 
   it("refuses apply and says that a person applies the change from the CLI, before any run", async () => {
