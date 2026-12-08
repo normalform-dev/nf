@@ -446,5 +446,6 @@ describe("finding nf.yaml", () => {
     expect(top).toContain(
       "Without --config or NF_CONFIG, nf reads the nearest nf.yaml or nf.yml from the current folder up to the repository root, and nf mcp reads only the folder it starts in.",
     );
-  });
+    // Eleven nf processes in a row outlast the default 5 s on a busy CI runner.
+  }, 30_000);
 });
