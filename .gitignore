@@ -6,3 +6,5 @@ dist/
 .claude/
 bench/data/
 eval/harness/data/
+bench/data
+eval/harness/data/

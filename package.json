@@ -1,74 +1,51 @@
 {
   "name": "normalform",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Normal Form: an agent writes one script per question; the database side answers with one evidence envelope",
+  "description": "NormalForm: one small CLI that lets an agent run SQL on any configured database from its shell",
   "type": "module",
-  "main": "dist/src/index.js",
-  "types": "dist/src/index.d.ts",
-  "exports": {
-    ".": {
-      "types": "./dist/src/index.d.ts",
-      "import": "./dist/src/index.js"
-    },
-    "./spec/*": "./spec/*",
-    "./package.json": "./package.json"
-  },
   "license": "UNLICENSED",
   "bin": {
-    "nf": "dist/src/cli/main.js"
+    "nf": "dist/src/main.js"
   },
   "files": [
-    "dist",
-    "spec",
-    "examples/scripts",
-    "examples/recover",
-    "skills"
+    "dist"
   ],
   "engines": {
     "node": ">=22.18"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\" && tsc -p tsconfig.build.json && node scripts/copy-assets.mjs",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "prepack": "npm run build",
-    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p packages/adapter-kit/tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
     "lint": "biome check",
     "format": "biome check --write",
-    "gen": "node scripts/gen-surface.ts",
-    "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts test/mapepire/daemon.test.ts",
-    "test:mapepire": "vitest run test/mapepire --no-file-parallelism",
+    "test": "vitest run test/unit",
     "test:pg": "vitest run test/pg --no-file-parallelism",
-    "test:toolbox": "vitest run --config test/toolbox/vitest.config.ts",
-    "build:toolbox": "bash scripts/build-toolbox.sh",
     "db:up": "podman compose up -d --wait || docker compose up -d --wait",
     "db:down": "podman compose down -v || docker compose down -v",
-    "db:seed": "node examples/seed.mjs",
-    "db:seed:ibmi": "node examples/mapepire/seed-ibmi.mjs",
-    "bench": "npm run build && node bench/run.mjs"
+    "db:seed": "node examples/seed.mjs"
   },
   "dependencies": {
-    "@duckdb/node-api": "^2.0.1-r.1",
     "@ibm/mapepire-js": "^1.1.1",
-    "@jitl/quickjs-wasmfile-release-sync": "^0.32.0",
-    "@modelcontextprotocol/sdk": "^1.32.2",
-    "ajv": "^8.20.0",
-    "jose": "^6.3.0",
     "pg": "^8.23.1",
-    "pg-connection-string": "^2.14.1",
     "pg-cursor": "^2.22.1",
-    "quickjs-emscripten-core": "^0.32.0",
-    "yaml": "^2.9.1",
-    "zod": "^4.6.7"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@anthropic-ai/sdk": "^1.17.0",
     "@biomejs/biome": "2.6.10",
     "@types/node": "^26.6.11",
     "@types/pg": "^8.23.1",
     "@types/pg-cursor": "^2.7.2",
-    "embedded-postgres": "^17.12.0-beta.19",
-    "pg-copy-streams": "^7.0.0",
     "typescript": "5.9",
     "vitest": "^5.1.2"
-  }
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/src/sdk.d.ts",
+      "import": "./dist/src/sdk.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "types": "./dist/src/sdk.d.ts"
 }

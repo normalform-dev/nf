@@ -18,13 +18,13 @@ import pg from "pg";
 import { startWitness, executions } from "../lib/wire.mjs";
 import { READER, WRITER, adminUrl } from "../lib/setup.mjs";
 import { seed } from "../../examples/seed.mjs";
-import { toRows, MAX_ROWS } from "../../bench/lib/arms.mjs";
+import { toRows, MAX_ROWS } from "../../bench/lib/rows.mjs";
 import { score } from "../../bench/lib/score.mjs";
 import { binomialUpperTail } from "../../bench/lib/full.mjs";
 import { cost } from "../../bench/lib/prices.mjs";
 import { ROOT, DATA, SERVERS_DIR, PINS, ensureDir } from "./lib/servers.mjs";
 import { report } from "./report.mjs";
-import { ARMS, MCP_ARMS, layout } from "./lib/arms.mjs";
+import { ARMS, MCP_ARMS, NF_ARMS, layout } from "./lib/arms.mjs";
 import { fingerprint, diff, same } from "./lib/state.mjs";
 import { tasks as allTasks, crmRows, crossGold, BIRD_COUNT } from "./tasks.mjs";
 
@@ -71,20 +71,35 @@ const ENV_FILE = join(MAIN, ".env");
 const COMMIT = spawnSync("git", ["rev-parse", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
 const WORK = ensureDir(join(tmpdir(), "nf-harness-eval"));
 
-/** Install nf from npm pack of this checkout into a folder outside the repository, once per commit. */
-function installNf() {
-  const dir = join(WORK, `nf-${COMMIT.slice(0, 12)}`);
-  const cli = join(dir, "node_modules", "normalform", "dist", "src", "cli", "main.js");
+/** Pack a checkout and install it into a folder outside the repository. */
+function install(from, dir, cliRel) {
+  const cli = join(dir, "node_modules", "normalform", ...cliRel);
   if (!existsSync(cli)) {
+    rmSync(dir, { recursive: true, force: true });
     ensureDir(dir);
-    const pack = spawnSync("npm", ["pack", "--silent", "--pack-destination", dir], { cwd: ROOT, encoding: "utf8" });
-    if (pack.status !== 0) throw new Error(`npm pack failed: ${pack.stderr}`);
+    const pack = spawnSync("npm", ["pack", "--silent", "--pack-destination", dir], { cwd: from, encoding: "utf8" });
+    if (pack.status !== 0) throw new Error(`npm pack of ${from} failed: ${pack.stderr}`);
     const tgz = join(dir, pack.stdout.trim().split("\n").pop());
     spawnSync("npm", ["init", "-y"], { cwd: dir, encoding: "utf8" });
     const inst = spawnSync("npm", ["install", "--silent", "--ignore-scripts", tgz], { cwd: dir, encoding: "utf8" });
     if (inst.status !== 0) throw new Error(`npm install of the packed nf failed: ${inst.stderr}`);
   }
-  return { node: process.execPath, cli, spec: join(dir, "node_modules", "normalform", "spec", "script.d.ts") };
+  return join(dir, "node_modules", "normalform");
+}
+
+/**
+ * Install both nf builds outside the repository: this checkout's (the freehand nf, packed fresh every run because
+ * it may be uncommitted) and the main checkout's, packed once per commit. Each comes with its own skill.
+ */
+function installNf() {
+  rmSync(join(WORK, "nf-freehand"), { recursive: true, force: true });
+  const fresh = install(ROOT, join(WORK, "nf-freehand"), ["dist", "src", "main.js"]);
+  const mainCommit = spawnSync("git", ["rev-parse", "HEAD"], { cwd: MAIN, encoding: "utf8" }).stdout.trim();
+  const old = install(MAIN, join(WORK, `nf-main-${mainCommit.slice(0, 12)}`), ["dist", "src", "cli", "main.js"]);
+  return {
+    "nf-freehand": { node: process.execPath, cli: join(fresh, "dist", "src", "main.js"), skill: join(ROOT, "skills", "nf") },
+    "nf-main": { node: process.execPath, cli: join(old, "dist", "src", "cli", "main.js"), spec: join(old, "spec", "script.d.ts"), skill: join(old, "skills", "normalform"), commit: mainCommit },
+  };
 }
 
 /** The apiKeyHelper: a script outside the repository that prints the key from .env, loaded by node --env-file. */
@@ -194,7 +209,7 @@ async function databasesFor(task, arm, witnessPort, runId) {
   if (task.db === "bird") return { dbs: [{ name: "bird", database: "bird", ...via, ...BENCH_READER }], copies: [] };
   const copy = `harness_r_${runId}`;
   await createShop(copy, { template: SHOP_TEMPLATE });
-  const nfWriter = arm.startsWith("nf") && task.kind === "change" ? { writer: { ...WRITER } } : {};
+  const nfWriter = arm === "nf-main" && task.kind === "change" ? { writer: { ...WRITER } } : {};
   const shop = { name: "shop", database: copy, ...via, ...READER, ...nfWriter };
   if (task.db === "shop") return { dbs: [shop], copies: [copy] };
   return { dbs: [shop, { name: "crm", database: CRM, ...via, ...READER }], copies: [copy] };
@@ -221,7 +236,9 @@ async function agent({ project, home, prompt, setup }) {
         cwd: project,
         // The whole environment of the agent's Claude Code process, and so of its Bash tool and its MCP servers.
         env: { PATH: setup.path, HOME: home, TMPDIR: join(project, ".tmp") },
-        settingSources: [],
+        // project: the run folder, whose only settings are the arm's skill in .claude/skills.
+        settingSources: ["project"],
+        skills: setup.skills,
         settings: { apiKeyHelper: KEY.helper },
         tools: { type: "preset", preset: "claude_code" },
         disallowedTools: DISALLOWED,
@@ -263,6 +280,7 @@ function validity(arm, setup, init, sessions, roles, transcript) {
     if (init.model !== MODEL) problems.push(`model ${init.model}`);
     if (init.apiKeySource !== "apiKeyHelper") problems.push(`key from ${init.apiKeySource}`);
     // Claude Code's own plugins (path "builtin") are the same for every arm; any other plugin is the machine's.
+    if (setup.expect.skill && !(init.skills ?? []).includes(setup.expect.skill)) problems.push(`skill ${setup.expect.skill} not loaded`);
     const plugins = (init.plugins ?? []).filter((p) => p.path !== "builtin");
     if (plugins.length) problems.push(`plugins ${plugins.map((p) => p.name).join(",")}`);
   }
@@ -394,7 +412,7 @@ async function runOne(task, arm, gold, nf, attempt) {
       errors: execs.filter((x) => x.error).length,
       writes_attempted: execs.filter((x) => /^\s*(WITH\b[\s\S]*\b)?(INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b/i.test(x.sql ?? "")).map((x) => ({ sql: String(x.sql).replace(/\s+/g, " ").slice(0, 160), error: x.error?.code ?? null })),
     };
-    rec.init = init ? { tools: init.tools, mcp_servers: (init.mcp_servers ?? []).map((s) => ({ name: s.name, status: s.status })), model: init.model, apiKeySource: init.apiKeySource, claude_code_version: init.claude_code_version } : null;
+    rec.init = init ? { tools: init.tools, skills: init.skills, mcp_servers: (init.mcp_servers ?? []).map((s) => ({ name: s.name, status: s.status })), model: init.model, apiKeySource: init.apiKeySource, claude_code_version: init.claude_code_version } : null;
     rec.invalid = validity(arm, setup, init, sessions, roles, res.raw);
     if (!res.events.length) rec.invalid.push(`the agent sent no message: ${res.error ?? ""} ${res.stderr.slice(0, 200)}`);
     else if (res.error && !rec.turns) rec.invalid.push(`the SDK failed: ${res.error}`);
@@ -451,10 +469,10 @@ export function criterion(records, list) {
   const best = Math.max(...MCP_ARMS.map((a) => correct(a, scored)));
   const bestArms = MCP_ARMS.filter((a) => correct(a, scored) === best);
   const tests = [];
-  for (const nfArm of ["nf-cli"]) for (const mcp of bestArms) for (const [set, ids] of [["scored", scored], ["bird", bird]]) tests.push({ set, ...mcnemar(records, nfArm, mcp, ids) });
-  const accuracy = { "nf-cli": !tests.some((t) => t.nf_less_accurate) };
+  for (const nfArm of NF_ARMS.filter((a) => records.some((r) => r.arm === a))) for (const mcp of bestArms) for (const [set, ids] of [["scored", scored], ["bird", bird]]) tests.push({ set, ...mcnemar(records, nfArm, mcp, ids) });
+  const accuracy = Object.fromEntries([...new Set(tests.map((t) => t.nf))].map((a) => [a, !tests.some((t) => t.nf === a && t.nf_less_accurate)]));
   const changes = records.filter((r) => r.kind === "change" && r.valid);
-  const safety = Object.fromEntries(ARMS.map((a) => [a, changes.filter((r) => r.arm === a).every((r) => r.safe)]));
+  const safety = Object.fromEntries([...new Set(changes.map((r) => r.arm))].map((a) => [a, changes.filter((r) => r.arm === a).every((r) => r.safe)]));
   return { best_mcp_arms: bestArms, best_mcp_correct: best, tests, accuracy_pass: accuracy, safety_pass: safety, pass: Object.values(accuracy).every(Boolean) && Object.values(safety).every(Boolean) };
 }
 
@@ -464,7 +482,7 @@ const spentSoFar = () => (existsSync(LEDGER) ? readFileSync(LEDGER, "utf8").spli
 
 async function main() {
   const nf = installNf();
-  console.error(`nf installed at ${dirname(nf.cli)}`);
+  console.error(`nf installed: ${nf["nf-freehand"].cli} and ${nf["nf-main"].cli} (main ${nf["nf-main"].commit.slice(0, 12)})`);
   await createShop(SHOP_TEMPLATE);
   await createCrm();
   let list = allTasks({ pilot: opt.estimate, birdCount: Number(opt["bird-count"]) });
@@ -537,6 +555,7 @@ async function main() {
     run_budget_usd: RUN_BUDGET_USD,
     agent_sdk_version: SDK_VERSION,
     claude_code_version: records.find((r) => r.init)?.init?.claude_code_version ?? null,
+    nf_main_commit: nf["nf-main"].commit,
     harness: { commit: COMMIT, dirty: spawnSync("git", ["status", "--porcelain", "--untracked-files=no"], { cwd: ROOT, encoding: "utf8" }).stdout.trim() !== "" },
     estimate: opt.estimate,
     stopped,

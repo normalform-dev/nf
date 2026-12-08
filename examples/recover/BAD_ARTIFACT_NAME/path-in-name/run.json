@@ -1,3 +1,0 @@
-{
-  "cause": "save() is given a path with a folder and an extension, and it takes a plain name."
-}

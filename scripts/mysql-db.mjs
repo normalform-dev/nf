@@ -1,8 +1,8 @@
 // Seed the sample shop in the local MySQL container, with the same rows as examples/seed.mjs, and create its two
-// accounts: nf_reader, which may only SELECT, and nf_rw, which may also write and is for the conformance kit's
-// read-only case. Development only: the passwords are fixed test values, and the container listens on 127.0.0.1.
+// accounts: nf_reader, which may only SELECT, and nf_rw, which may also write. It gives the README's command-driver
+// example a MySQL to reach. Development only: the passwords are fixed test values, and the container listens on 127.0.0.1.
 //   node scripts/mysql-db.mjs [database]     default database: shop
-// Start the container first, as docs/dbs/toolbox.md#mysql says. NF_MYSQL_CONTAINER names another container.
+// Start a MySQL container named normalform-mysql first; NF_MYSQL_CONTAINER names another container.
 import { spawnSync } from "node:child_process";
 import { generate } from "../examples/seed.mjs";
 

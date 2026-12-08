@@ -1,7 +1,0 @@
-{
-  "cause": "A sql call sends an UPDATE, and every sql call is read-only.",
-  "mode": "observe",
-  "fixed": {
-    "mode": "propose"
-  }
-}

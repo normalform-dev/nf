@@ -1,2 +1,0 @@
-# The log is append-only, so when two branches each add an entry at its end, a merge keeps both.
-docs/V1-LOG.md merge=union

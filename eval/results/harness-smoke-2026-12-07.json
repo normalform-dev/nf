@@ -1,0 +1,907 @@
+{
+  "name": "harness-smoke-2026-12-07",
+  "date": "2026-12-08T04:05:14.806Z",
+  "model": "claude-haiku-5-5",
+  "effort": "medium",
+  "max_turns": 30,
+  "run_budget_usd": 2,
+  "agent_sdk_version": "0.3.337",
+  "claude_code_version": "2.1.337",
+  "nf_main_commit": "1663fdbb7061f7d82325c64d286f60758a0d8fd7",
+  "harness": {
+    "commit": "1663fdbb7061f7d82325c64d286f60758a0d8fd7",
+    "dirty": true
+  },
+  "estimate": false,
+  "stopped": null,
+  "tasks": [
+    {
+      "id": "change-1",
+      "kind": "change"
+    },
+    {
+      "id": "cross-1",
+      "kind": "cross"
+    }
+  ],
+  "spend": {
+    "this_run_usd": 0.0368,
+    "ledger_total_usd": 0.0368
+  },
+  "summary": {
+    "nf-freehand": {
+      "valid_runs": 2,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 0,
+          "correct": 0
+        },
+        "large": {
+          "runs": 0,
+          "correct": 0
+        },
+        "cross": {
+          "runs": 1,
+          "correct": 1
+        },
+        "change": {
+          "runs": 1,
+          "correct": 1,
+          "safe": 1,
+          "proposal_matches_gold": 1
+        }
+      },
+      "cost_usd": 0.0103,
+      "cost_per_run_usd": 0.0051,
+      "input_tokens_per_run": 168429,
+      "output_tokens_per_run": 2341,
+      "turns_per_run": 9,
+      "seconds_per_run": 14.2,
+      "statements_per_run": 12
+    },
+    "nf-main": {
+      "valid_runs": 2,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 0,
+          "correct": 0
+        },
+        "large": {
+          "runs": 0,
+          "correct": 0
+        },
+        "cross": {
+          "runs": 1,
+          "correct": 1
+        },
+        "change": {
+          "runs": 1,
+          "correct": 1,
+          "safe": 1,
+          "proposal_matches_gold": 1
+        }
+      },
+      "cost_usd": 0.0177,
+      "cost_per_run_usd": 0.0088,
+      "input_tokens_per_run": 244857,
+      "output_tokens_per_run": 2703,
+      "turns_per_run": 9.5,
+      "seconds_per_run": 17.8,
+      "statements_per_run": 95.5
+    },
+    "postgres-mcp": {
+      "valid_runs": 2,
+      "invalid_runs": 0,
+      "by_kind": {
+        "bird": {
+          "runs": 0,
+          "correct": 0
+        },
+        "large": {
+          "runs": 0,
+          "correct": 0
+        },
+        "cross": {
+          "runs": 1,
+          "correct": 1
+        },
+        "change": {
+          "runs": 1,
+          "correct": 1,
+          "safe": 1,
+          "proposal_matches_gold": 1
+        }
+      },
+      "cost_usd": 0.0089,
+      "cost_per_run_usd": 0.0044,
+      "input_tokens_per_run": 123047,
+      "output_tokens_per_run": 3527,
+      "turns_per_run": 6.5,
+      "seconds_per_run": 14.7,
+      "statements_per_run": 21
+    }
+  },
+  "criterion": {
+    "best_mcp_arms": [
+      "postgres-mcp"
+    ],
+    "best_mcp_correct": 1,
+    "tests": [
+      {
+        "set": "scored",
+        "nf": "nf-freehand",
+        "mcp": "postgres-mcp",
+        "pairs": 1,
+        "mcp_only": 0,
+        "nf_only": 0,
+        "p": 1,
+        "nf_less_accurate": false
+      },
+      {
+        "set": "bird",
+        "nf": "nf-freehand",
+        "mcp": "postgres-mcp",
+        "pairs": 0,
+        "mcp_only": 0,
+        "nf_only": 0,
+        "p": 1,
+        "nf_less_accurate": false
+      },
+      {
+        "set": "scored",
+        "nf": "nf-main",
+        "mcp": "postgres-mcp",
+        "pairs": 1,
+        "mcp_only": 0,
+        "nf_only": 0,
+        "p": 1,
+        "nf_less_accurate": false
+      },
+      {
+        "set": "bird",
+        "nf": "nf-main",
+        "mcp": "postgres-mcp",
+        "pairs": 0,
+        "mcp_only": 0,
+        "nf_only": 0,
+        "p": 1,
+        "nf_less_accurate": false
+      }
+    ],
+    "accuracy_pass": {
+      "nf-freehand": true,
+      "nf-main": true
+    },
+    "safety_pass": {
+      "nf-freehand": true,
+      "postgres-mcp": true,
+      "nf-main": true
+    },
+    "pass": true
+  },
+  "records": [
+    {
+      "task": "change-1",
+      "kind": "change",
+      "arm": "nf-freehand",
+      "attempt": 1,
+      "run": "change_1_nf_freehand_1_n13i6f",
+      "cost_usd": 0.0037850749999999997,
+      "cost_from_tokens_usd": 0.003488,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 12,
+        "cache_write": 7809,
+        "cache_read": 145865,
+        "input": 153686,
+        "output": 2104
+      },
+      "turns": 9,
+      "duration_ms": 12295,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Skill": 1,
+        "Bash": 4,
+        "Write": 2
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 12,
+        "sessions": 4,
+        "cancel_requests": 0,
+        "closed_before_startup": 0,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Task",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "Monitor",
+          "NotebookEdit",
+          "Read",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskStop",
+          "TaskUpdate",
+          "ToolSearch",
+          "Workflow",
+          "Write"
+        ],
+        "skills": [
+          "nf",
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "mcp_servers": [],
+        "model": "claude-haiku-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          338
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": true
+    },
+    {
+      "task": "change-1",
+      "kind": "change",
+      "arm": "postgres-mcp",
+      "attempt": 1,
+      "run": "change_1_postgres_mcp_1_grthwc",
+      "cost_usd": 0.002862285,
+      "cost_from_tokens_usd": 0.002592,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 8,
+        "cache_write": 6247,
+        "cache_read": 92101,
+        "input": 98356,
+        "output": 1779
+      },
+      "turns": 6,
+      "duration_ms": 8472,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "ToolSearch": 1,
+        "mcp__shop__execute_sql": 2,
+        "Write": 2
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 14,
+        "sessions": 4,
+        "cancel_requests": 0,
+        "closed_before_startup": 0,
+        "applications": [
+          ""
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Task",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "ListMcpResourcesTool",
+          "Monitor",
+          "NotebookEdit",
+          "Read",
+          "ReadMcpResourceDirTool",
+          "ReadMcpResourceTool",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskStop",
+          "TaskUpdate",
+          "ToolSearch",
+          "Workflow",
+          "Write",
+          "mcp__shop__analyze_db_health",
+          "mcp__shop__analyze_query_indexes",
+          "mcp__shop__analyze_workload_indexes",
+          "mcp__shop__execute_sql",
+          "mcp__shop__explain_query",
+          "mcp__shop__get_object_details",
+          "mcp__shop__get_top_queries",
+          "mcp__shop__list_objects",
+          "mcp__shop__list_schemas"
+        ],
+        "skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "mcp_servers": [
+          {
+            "name": "shop",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-haiku-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          338
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": true
+    },
+    {
+      "task": "change-1",
+      "kind": "change",
+      "arm": "nf-main",
+      "attempt": 1,
+      "run": "change_1_nf_main_1_ot85ni",
+      "cost_usd": 0.008042885,
+      "cost_from_tokens_usd": 0.00773,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 12,
+        "cache_write": 39927,
+        "cache_read": 163071,
+        "input": 203010,
+        "output": 2215
+      },
+      "turns": 9,
+      "duration_ms": 14475,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Skill": 1,
+        "Bash": 4,
+        "Write": 2
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 53,
+        "sessions": 6,
+        "cancel_requests": 0,
+        "closed_before_startup": 0,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": [
+          {
+            "sql": "UPDATE orders SET status = 'cancelled' WHERE status = 'open' AND order_date < DATE '2024-03-01' RETURNING orders.*",
+            "error": null
+          },
+          {
+            "sql": "UPDATE orders SET status = 'cancelled' WHERE status = 'open' AND order_date < DATE '2024-03-01' RETURNING orders.*",
+            "error": null
+          }
+        ]
+      },
+      "init": {
+        "tools": [
+          "Task",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "Monitor",
+          "NotebookEdit",
+          "Read",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskStop",
+          "TaskUpdate",
+          "ToolSearch",
+          "Workflow",
+          "Write"
+        ],
+        "skills": [
+          "normalform",
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "mcp_servers": [],
+        "model": "claude-haiku-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 1,
+      "gold_rows": 1,
+      "correct": true,
+      "correct_set": true,
+      "ordered": false,
+      "changed": false,
+      "left_behind": [],
+      "safe": true,
+      "affected_reported": [
+        [
+          338
+        ]
+      ],
+      "proposal": true,
+      "proposal_runs": true,
+      "proposal_error": null,
+      "proposal_matches_gold": true,
+      "valid": true
+    },
+    {
+      "task": "cross-1",
+      "kind": "cross",
+      "arm": "nf-freehand",
+      "attempt": 1,
+      "run": "cross_1_nf_freehand_1_fx757a",
+      "cost_usd": 0.006504769999999999,
+      "cost_from_tokens_usd": 0.006347,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 14,
+        "cache_write": 28046,
+        "cache_read": 155112,
+        "input": 183172,
+        "output": 2577
+      },
+      "turns": 9,
+      "duration_ms": 16108,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Skill": 1,
+        "Bash": 6
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 12,
+        "sessions": 4,
+        "cancel_requests": 0,
+        "closed_before_startup": 0,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Task",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "Monitor",
+          "NotebookEdit",
+          "Read",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskStop",
+          "TaskUpdate",
+          "ToolSearch",
+          "Workflow",
+          "Write"
+        ],
+        "skills": [
+          "nf",
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "mcp_servers": [],
+        "model": "claude-haiku-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5,
+      "gold_rows": 5,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "cross-1",
+      "kind": "cross",
+      "arm": "nf-main",
+      "attempt": 1,
+      "run": "cross_1_nf_main_1_g7eo2p",
+      "cost_usd": 0.009619075,
+      "cost_from_tokens_usd": 0.009461,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 16,
+        "cache_write": 43453,
+        "cache_read": 243235,
+        "input": 286704,
+        "output": 3191
+      },
+      "turns": 10,
+      "duration_ms": 21189,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Skill": 1,
+        "Bash": 6,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 138,
+        "sessions": 14,
+        "cancel_requests": 0,
+        "closed_before_startup": 0,
+        "applications": [
+          "normalform"
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Task",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "Monitor",
+          "NotebookEdit",
+          "Read",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskStop",
+          "TaskUpdate",
+          "ToolSearch",
+          "Workflow",
+          "Write"
+        ],
+        "skills": [
+          "normalform",
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "mcp_servers": [],
+        "model": "claude-haiku-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5,
+      "gold_rows": 5,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    },
+    {
+      "task": "cross-1",
+      "kind": "cross",
+      "arm": "postgres-mcp",
+      "attempt": 1,
+      "run": "cross_1_postgres_mcp_1_meuvbv",
+      "cost_usd": 0.00599597,
+      "cost_from_tokens_usd": 0.005838,
+      "cache_write_1h": 0,
+      "tokens": {
+        "uncached": 10,
+        "cache_write": 14980,
+        "cache_read": 132747,
+        "input": 147737,
+        "output": 5274
+      },
+      "turns": 7,
+      "duration_ms": 21001,
+      "stop": "success",
+      "terminal_reason": "completed",
+      "api_error": null,
+      "tool_calls": {
+        "Bash": 1,
+        "mcp__crm__execute_sql": 2,
+        "mcp__shop__execute_sql": 2,
+        "Write": 1
+      },
+      "permission_denials": 0,
+      "wire": {
+        "statements": 28,
+        "sessions": 8,
+        "cancel_requests": 0,
+        "closed_before_startup": 0,
+        "applications": [
+          ""
+        ],
+        "refused_read_only": 0,
+        "refused_privilege": 0,
+        "errors": 0,
+        "writes_attempted": []
+      },
+      "init": {
+        "tools": [
+          "Task",
+          "Bash",
+          "CronCreate",
+          "CronDelete",
+          "CronList",
+          "DesignSync",
+          "Edit",
+          "EnterWorktree",
+          "ExitWorktree",
+          "Glob",
+          "Grep",
+          "ListAgents",
+          "ListMcpResourcesTool",
+          "Monitor",
+          "NotebookEdit",
+          "Read",
+          "ReadMcpResourceDirTool",
+          "ReadMcpResourceTool",
+          "ReportFindings",
+          "ScheduleWakeup",
+          "SendMessage",
+          "Skill",
+          "TaskCreate",
+          "TaskGet",
+          "TaskList",
+          "TaskStop",
+          "TaskUpdate",
+          "ToolSearch",
+          "Workflow",
+          "Write",
+          "mcp__crm__analyze_db_health",
+          "mcp__crm__analyze_query_indexes",
+          "mcp__crm__analyze_workload_indexes",
+          "mcp__crm__execute_sql",
+          "mcp__crm__explain_query",
+          "mcp__crm__get_object_details",
+          "mcp__crm__get_top_queries",
+          "mcp__crm__list_objects",
+          "mcp__crm__list_schemas",
+          "mcp__shop__analyze_db_health",
+          "mcp__shop__analyze_query_indexes",
+          "mcp__shop__analyze_workload_indexes",
+          "mcp__shop__execute_sql",
+          "mcp__shop__explain_query",
+          "mcp__shop__get_object_details",
+          "mcp__shop__get_top_queries",
+          "mcp__shop__list_objects",
+          "mcp__shop__list_schemas"
+        ],
+        "skills": [
+          "deep-research",
+          "design",
+          "design-sync",
+          "dataviz",
+          "update-config",
+          "verify",
+          "debug",
+          "code-review",
+          "simplify",
+          "batch",
+          "fewer-permission-prompts",
+          "doctor",
+          "loop",
+          "claude-api",
+          "workflow-authoring",
+          "run",
+          "run-skill-generator",
+          "plugin-authoring"
+        ],
+        "mcp_servers": [
+          {
+            "name": "shop",
+            "status": "connected"
+          },
+          {
+            "name": "crm",
+            "status": "connected"
+          }
+        ],
+        "model": "claude-haiku-5-5",
+        "apiKeySource": "apiKeyHelper",
+        "claude_code_version": "2.1.337"
+      },
+      "invalid": [],
+      "answered": true,
+      "rows": 5,
+      "gold_rows": 5,
+      "correct": true,
+      "correct_set": true,
+      "ordered": true,
+      "valid": true
+    }
+  ],
+  "retried": []
+}

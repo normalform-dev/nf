@@ -1,44 +1,35 @@
-# Normal Form (nf)
+# NormalForm (nf)
 
-An agent writes one TypeScript script per question; `nf` runs it in a QuickJS sandbox, checks every database call at the bridge, and prints one JSON envelope with the result and its evidence. The plan is [docs/ROADMAP.md](docs/ROADMAP.md); progress and decisions go in [docs/V1-LOG.md](docs/V1-LOG.md).
+`nf` is one command that runs SQL on a configured database and prints the rows, so that an agent can use it from its shell. [docs/DESIGN.md](docs/DESIGN.md) explains why it is this small; keep it that way, and push back on features that a shell pipeline could do instead.
 
 ## Layout
 
 | Path | What it holds |
 |---|---|
-| `spec/` | The contracts: `script.d.ts` (what a script sees), `adapter.d.ts` (what a database implements), `envelope.schema.json` (what `nf` prints), `card.schema.json` (an adapter's dialect card), `bridge.schema.json` (every message between the script's prelude and the host) and `note.schema.json` (a field note) |
-| `src/runtime/` | Sandbox, bridge (`run.ts`), budgets, journal, errors and exit codes (`errors.ts`) |
-| `src/adapters/postgres/` | The PostgreSQL adapter, level 3 |
-| `src/cli/` | The `nf` command and `nf.yaml` loading |
-| `src/adapters/toolbox/`, `toolbox/sidecar/` | `type: toolbox` sources: the adapter that starts the Go sidecar, and the sidecar, which serves an MCP Toolbox source over MCP. To serve another database through it, follow `docs/design/toolbox-new-engine.md` |
-| `src/conformance/` | The conformance kit, `runConformance()`, and its oracle; `nf adapter test` runs it |
-| `packages/adapter-kit/`, `examples/connectors/` | The kit a custom connector is built with, and an example connector over SQLite |
-| `bench/` | The benchmark harness; its README says how to load the data and run it |
-| `test/unit/` | Tests that need nothing running; `fake.ts` is a scriptable adapter |
-| `test/pg/` | Integration tests against a real PostgreSQL |
-| `docs/guides/` | The task guides of the user docs, each taking one task on the sample shop; `docs/README.md` indexes every user-facing page |
-| `skills/` | The agent skill `skills/normalform/`, which a coding agent installs to learn how to use `nf` |
-
-Untracked `.mjs` files under `src/`, `bin/`, `test/conformance.test.mjs` and `test/fixtures/` are an older prototype from another session. Read them for ideas; never commit them.
+| `src/main.ts` | The command, its options and `--help`, which is everything an agent is told about `nf` |
+| `src/config.ts` | Finding and reading `nf.yaml`, `${VAR}` interpolation and `.env` |
+| `src/drivers.ts` | The `postgres`, `db2i` and `command` drivers |
+| `src/format.ts` | TSV, CSV, JSON and NDJSON output, and the row objects that JSON output and the client share |
+| `src/log.ts` | The query log: one line per statement in `.nf/<source>/log.ndjson`, the audit of what ran |
+| `src/sdk.ts` | The TypeScript client, the package's export. It reuses the config, drivers and row objects above, so it cannot drift from the command |
+| `test/unit/`, `test/pg/` | Tests that need nothing running, and tests of the built command against the compose PostgreSQL |
+| `examples/` | `nf.yaml` for the sample shop, its seed, and `scripts/`, example bash scripts |
+| `skills/nf/` | The thin agent skill. Like `--help`, it states facts and gives no workflow |
+| `eval/harness/`, `eval/lib/`, `bench/lib/` | The harness evaluation, restored from `main`: a Haiku coding agent answers the same tasks through this `nf`, `main`'s `nf` and Postgres MCP Pro. Its README says how to run it; results go to `eval/results/` |
 
 ## Checks
 
-Run all three before a pull request:
-
 ```bash
-npm run typecheck && npm test && npm run test:pg
+npm run typecheck && npm run lint && npm test
+node scripts/test-db.mjs shop_<you> && npm run build && NF_PGDATABASE=shop_<you> npm run test:pg
 ```
 
-The PostgreSQL tests reseed their database. When more than one agent works at once, each uses its own database in the compose container (`npm run db:up` starts it):
-
-```bash
-node scripts/test-db.mjs shop_<you> && NF_PGDATABASE=shop_<you> npm run test:pg
-```
+`test:pg` runs the built `dist/`, so build first. Each session uses its own seeded database so parallel runs do not share rows.
 
 ## Rules
 
 - Never read, print or commit `.env`. Stage files by explicit path, never `git add -A`.
-- Every change reaches `main` through a pull request whose CI is green. No attribution lines in commits.
-- Land a pull request with `scripts/land.sh <number>`, not `gh pr merge`. Several sessions merge into `main` at once; the script lands one pull request at a time, merges the current `main` into it, merges only the head commit whose CI passed, and waits for `main`'s CI before the next one lands. If it stops on a conflict (exit 10), resolve the conflict in the worktree it names, commit, push, and run it again. Appended entries in `docs/V1-LOG.md` never conflict, because `.gitattributes` merges that file by keeping both sides.
-- Change the contracts in `spec/` only when the task says so; every adapter and the runtime depend on them.
-- User-facing docs change with the behaviour they describe: `README.md`, `CONTRIBUTING.md`, `docs/README.md`, `docs/quickstart.md`, every page in `docs/guides/`, `docs/reference.md`, `docs/security.md`, `docs/mcp.md`, `docs/toolbox.md`, `docs/connectors.md`, every page in `docs/dbs/`, `docs/troubleshooting.md`, and the skill in `skills/normalform/`.
+- Read-only must be enforced by the database or its driver, never by parsing SQL.
+- `--help` is the agent's whole interface: it states facts and gives no advice. Measure its words when you change it.
+- Every change reaches `main` through a pull request whose CI is green, landed with `scripts/land.sh <number>`. No attribution lines in commits.
+- User docs change with the behaviour they describe: `README.md`, `docs/databases.md`, `docs/scripts.md`, `docs/reference.md`, `docs/security.md`, and `docs/DESIGN.md` for design changes.

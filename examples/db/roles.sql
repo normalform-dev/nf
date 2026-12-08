@@ -1,5 +1,5 @@
--- Two identities for Normal Form. The reader may only read: it is the floor of read-only mode.
--- The writer is used only on the write path (propose, apply). Development passwords.
+-- Two identities for Normal Form. The reader may only read, which is the real guarantee behind a read-only source.
+-- The writer may also change rows; the tests use it to check that readOnly alone refuses writes. Development passwords.
 CREATE ROLE nf_reader LOGIN PASSWORD 'nf-reader-dev' NOSUPERUSER NOCREATEDB NOCREATEROLE;
 CREATE ROLE nf_writer LOGIN PASSWORD 'nf-writer-dev' NOSUPERUSER NOCREATEDB NOCREATEROLE;
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;

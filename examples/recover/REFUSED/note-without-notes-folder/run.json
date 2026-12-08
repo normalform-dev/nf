@@ -1,4 +1,0 @@
-{
-  "cause": "notes.propose() keeps a note in the notes folder of nf.yaml, and a run configured by an MCP Toolbox file alone has none.",
-  "toolboxOnly": true
-}

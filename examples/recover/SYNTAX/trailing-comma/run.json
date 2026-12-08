@@ -1,3 +1,0 @@
-{
-  "cause": "A comma before FROM leaves the select list unfinished, so the engine cannot parse the statement."
-}
