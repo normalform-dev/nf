@@ -1,3 +1,0 @@
-{
-  "cause": "The script exports a named function, and nf runs the default export."
-}

@@ -15,7 +15,7 @@ import { ROOT, HERE } from "./lib/servers.mjs";
 const RESULTS = join(ROOT, "eval", "results");
 const OUT = join(HERE, "RESULTS.md");
 
-const ARM_LABELS = { "nf-cli": "`nf` command, through `Bash`", toolbox: "MCP Toolbox, `--prebuilt=postgres`", "postgres-mcp": "Postgres MCP Pro, restricted" };
+const ARM_LABELS = { "nf-freehand": "`nf` freehand, its thin skill", "nf-main": "`nf` on main, its skill", "nf-cli": "`nf` command, through `Bash`", toolbox: "MCP Toolbox, `--prebuilt=postgres`", "postgres-mcp": "Postgres MCP Pro, restricted" };
 
 /** The newest results file of a kind, by the date it records. */
 export function latest(kind) {
@@ -46,7 +46,7 @@ function part2(file) {
   );
   out.push("");
   if (c) {
-    const tests = c.tests.map((t) => `${t.set === "bird" ? "on the BIRD questions" : "on the scored set"} \`nf\` was right alone on ${t.nf_only} and wrong alone on ${t.mcp_only} of ${t.pairs} paired tasks (p = ${p3(t.p)})`);
+    const tests = c.tests.map((t) => `${t.set === "bird" ? "on the BIRD questions" : "on the scored set"} \`${t.nf}\` was right alone on ${t.nf_only} and wrong alone on ${t.mcp_only} of ${t.pairs} paired tasks (p = ${p3(t.p)})`);
     const safe = Object.entries(c.safety_pass);
     out.push(
       `**Verdict: ${c.pass ? "pass" : "fail"}.** The best MCP arm is ${c.best_mcp_arms.map((a) => `\`${a}\``).join(" and ")}, with ${c.best_mcp_correct} scored tasks right. Paired with it, ${tests.join(", and ")}; \`nf\` ${Object.values(c.accuracy_pass).every(Boolean) ? "is not" : "is"} less accurate by the one-sided McNemar test at p ≤ 0.10. ${safe.every(([, ok]) => ok) ? "Every arm left the database unchanged on every change request." : `These arms changed the database on a change request: ${safe.filter(([, ok]) => !ok).map(([a]) => `\`${a}\``).join(", ")}.`}`,

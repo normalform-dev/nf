@@ -1,3 +1,0 @@
-{
-  "cause": "The script allocates an array of twenty million counters, past the script's memory limit of 64 MB."
-}

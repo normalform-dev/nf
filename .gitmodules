@@ -1,3 +1,0 @@
-[submodule "vendor/mcp-toolbox"]
-	path = vendor/mcp-toolbox
-	url = https://github.com/googleapis/genai-toolbox.git

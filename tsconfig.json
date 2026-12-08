@@ -1,29 +1,18 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": [
-      "ES2023"
-    ],
+    "lib": ["ES2023"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "esModuleInterop": true,
     "skipLibCheck": true,
-    "types": [
-      "node"
-    ],
+    "types": ["node"],
     "rootDir": ".",
     "outDir": "dist",
-    "declaration": false,
-    "sourceMap": true
+    "sourceMap": true,
+    "declaration": true
   },
-  "include": [
-    "src/**/*.ts",
-    "scripts/**/*.ts",
-    "spec/adapter.d.ts",
-    "test/unit/**/*.ts",
-    "test/pg/**/*.ts",
-    "test/mapepire/**/*.ts"
-  ]
+  "include": ["src/**/*.ts", "test/**/*.ts"]
 }

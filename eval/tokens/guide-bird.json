@@ -1,7 +1,0 @@
-{
-  "command": "node eval/tokens/make-guide.mjs",
-  "commit": "5ccfe5e3d6a475343835c1964879c39b2cfeb293",
-  "node": "v24.15.0",
-  "bytes": 10761,
-  "sha256": "48c2fc1d228505378a10cd6bd0513db49440d7c7a58ef4ac84d1d28adb904b76"
-}

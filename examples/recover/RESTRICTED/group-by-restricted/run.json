@@ -1,4 +1,0 @@
-{
-  "cause": "The statement groups and counts in SQL beside a restricted column, so it returns a column that is not a plain table column.",
-  "source": "archive"
-}
