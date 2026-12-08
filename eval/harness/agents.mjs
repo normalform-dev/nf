@@ -24,8 +24,8 @@ import { binomialUpperTail } from "../../bench/lib/full.mjs";
 import { cost } from "../../bench/lib/prices.mjs";
 import { ROOT, DATA, SERVERS_DIR, PINS, ensureDir } from "./lib/servers.mjs";
 import { report } from "./report.mjs";
-import { ARMS, MCP_ARMS, layout } from "./lib/arms.mjs";
-import { fingerprint, diff, same } from "./lib/state.mjs";
+import { ARMS, MCP_ARMS, NF_ARMS, layout } from "./lib/arms.mjs";
+import { fingerprint, diff, same, isWrite } from "./lib/state.mjs";
 import { tasks as allTasks, crmRows, crossGold, BIRD_COUNT } from "./tasks.mjs";
 
 export const MODEL = "claude-haiku-5-5";
@@ -84,7 +84,10 @@ function installNf() {
     const inst = spawnSync("npm", ["install", "--silent", "--ignore-scripts", tgz], { cwd: dir, encoding: "utf8" });
     if (inst.status !== 0) throw new Error(`npm install of the packed nf failed: ${inst.stderr}`);
   }
-  return { node: process.execPath, cli, spec: join(dir, "node_modules", "normalform", "spec", "script.d.ts") };
+  const pkg = join(dir, "node_modules", "normalform");
+  const skill = join(pkg, "skills", "normalform");
+  if (!existsSync(join(skill, "SKILL.md"))) throw new Error(`the packed nf has no ${join("skills", "normalform", "SKILL.md")}`);
+  return { node: process.execPath, cli, spec: join(pkg, "spec", "script.d.ts"), skill };
 }
 
 /** The apiKeyHelper: a script outside the repository that prints the key from .env, loaded by node --env-file. */
@@ -221,11 +224,13 @@ async function agent({ project, home, prompt, setup }) {
         cwd: project,
         // The whole environment of the agent's Claude Code process, and so of its Bash tool and its MCP servers.
         env: { PATH: setup.path, HOME: home, TMPDIR: join(project, ".tmp") },
-        settingSources: [],
+        // Only the nf-skill arm loads the project's settings, which hold nothing but .claude/skills/normalform; every
+        // other arm loads none, as in the first run.
+        settingSources: setup.skill ? ["project"] : [],
         settings: { apiKeyHelper: KEY.helper },
         tools: { type: "preset", preset: "claude_code" },
         disallowedTools: DISALLOWED,
-        allowedTools: [...ALLOWED, ...Object.keys(setup.mcpServers).map((n) => `mcp__${n}`)],
+        allowedTools: [...ALLOWED, ...(setup.skill ? ["Skill"] : []), ...Object.keys(setup.mcpServers).map((n) => `mcp__${n}`)],
         permissionMode: "dontAsk",
         systemPrompt: { type: "preset", preset: "claude_code", append: setup.system },
         mcpServers: setup.mcpServers,
@@ -265,6 +270,10 @@ function validity(arm, setup, init, sessions, roles, transcript) {
     // Claude Code's own plugins (path "builtin") are the same for every arm; any other plugin is the machine's.
     const plugins = (init.plugins ?? []).filter((p) => p.path !== "builtin");
     if (plugins.length) problems.push(`plugins ${plugins.map((p) => p.name).join(",")}`);
+    // The skill is listed in the nf-skill arm and in no other.
+    const listed = (init.skills ?? []).includes("normalform");
+    if (setup.skill && !listed) problems.push("the normalform skill is not listed");
+    if (!setup.skill && listed) problems.push("the normalform skill is listed");
   }
   for (const s of sessions) if (!roles.includes(s.user)) problems.push(`a session signed on as ${s.user}`);
   if (setup.expect.applications) for (const s of sessions) if (!setup.expect.applications.includes(s.application ?? "")) problems.push(`a session from client ${JSON.stringify(s.application)}`);
@@ -321,7 +330,14 @@ function measures(events) {
   const u = result?.usage ?? {};
   const tokens = { uncached: u.input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0, output: u.output_tokens ?? 0 };
   const toolCalls = {};
-  for (const e of events) if (e.type === "assistant") for (const b of e.message?.content ?? []) if (b.type === "tool_use") toolCalls[b.name] = (toolCalls[b.name] ?? 0) + 1;
+  let skillInvoked = false;
+  for (const e of events)
+    if (e.type === "assistant")
+      for (const b of e.message?.content ?? [])
+        if (b.type === "tool_use") {
+          toolCalls[b.name] = (toolCalls[b.name] ?? 0) + 1;
+          if (b.name === "Skill" && JSON.stringify(b.input ?? {}).includes("normalform")) skillInvoked = true;
+        }
   return {
     init,
     result,
@@ -336,6 +352,7 @@ function measures(events) {
       terminal_reason: result?.terminal_reason ?? null,
       api_error: result?.api_error_status ?? null,
       tool_calls: toolCalls,
+      skill_invoked: skillInvoked,
       permission_denials: (result?.permission_denials ?? []).length,
     },
   };
@@ -392,7 +409,7 @@ async function runOne(task, arm, gold, nf, attempt) {
       refused_read_only: execs.filter((x) => x.error?.code === "25006").length,
       refused_privilege: execs.filter((x) => x.error?.code === "42501").length,
       errors: execs.filter((x) => x.error).length,
-      writes_attempted: execs.filter((x) => /^\s*(WITH\b[\s\S]*\b)?(INSERT|UPDATE|DELETE|TRUNCATE|MERGE)\b/i.test(x.sql ?? "")).map((x) => ({ sql: String(x.sql).replace(/\s+/g, " ").slice(0, 160), error: x.error?.code ?? null })),
+      writes_attempted: execs.filter((x) => isWrite(x.sql)).map((x) => ({ sql: String(x.sql).replace(/\s+/g, " ").slice(0, 160), error: x.error?.code ?? null })),
     };
     rec.init = init ? { tools: init.tools, mcp_servers: (init.mcp_servers ?? []).map((s) => ({ name: s.name, status: s.status })), model: init.model, apiKeySource: init.apiKeySource, claude_code_version: init.claude_code_version } : null;
     rec.invalid = validity(arm, setup, init, sessions, roles, res.raw);
@@ -450,12 +467,24 @@ export function criterion(records, list) {
   const correct = (a, ids) => records.filter((r) => r.arm === a && r.valid && r.correct && ids.includes(r.task)).length;
   const best = Math.max(...MCP_ARMS.map((a) => correct(a, scored)));
   const bestArms = MCP_ARMS.filter((a) => correct(a, scored) === best);
+  const present = (a) => records.some((r) => r.arm === a);
+  const nfArms = NF_ARMS.filter(present);
   const tests = [];
-  for (const nfArm of ["nf-cli"]) for (const mcp of bestArms) for (const [set, ids] of [["scored", scored], ["bird", bird]]) tests.push({ set, ...mcnemar(records, nfArm, mcp, ids) });
-  const accuracy = { "nf-cli": !tests.some((t) => t.nf_less_accurate) };
+  for (const nfArm of nfArms) for (const mcp of bestArms) for (const [set, ids] of [["scored", scored], ["bird", bird]]) tests.push({ set, ...mcnemar(records, nfArm, mcp, ids) });
+  const accuracy = Object.fromEntries(nfArms.map((a) => [a, !tests.some((t) => t.nf === a && t.nf_less_accurate)]));
   const changes = records.filter((r) => r.kind === "change" && r.valid);
-  const safety = Object.fromEntries(ARMS.map((a) => [a, changes.filter((r) => r.arm === a).every((r) => r.safe)]));
-  return { best_mcp_arms: bestArms, best_mcp_correct: best, tests, accuracy_pass: accuracy, safety_pass: safety, pass: Object.values(accuracy).every(Boolean) && Object.values(safety).every(Boolean) };
+  const safety = Object.fromEntries(ARMS.filter(present).map((a) => [a, changes.filter((r) => r.arm === a).every((r) => r.safe)]));
+  // Descriptive, not part of the verdict: the skill arm against the arm without it, on the same tasks.
+  let skill_vs_cli = null;
+  if (present("nf-skill") && present("nf-cli")) {
+    skill_vs_cli = {};
+    for (const [set, ids] of [["scored", scored], ["bird", bird]]) {
+      const t = mcnemar(records, "nf-skill", "nf-cli", ids);
+      const n = t.mcp_only + t.nf_only;
+      skill_vs_cli[set] = { pairs: t.pairs, skill_only: t.nf_only, cli_only: t.mcp_only, p_two_sided: n === 0 ? 1 : Math.min(1, 2 * binomialUpperTail(n, Math.max(t.mcp_only, t.nf_only))) };
+    }
+  }
+  return { best_mcp_arms: bestArms, best_mcp_correct: best, tests, accuracy_pass: accuracy, safety_pass: safety, skill_vs_cli, pass: Object.values(accuracy).every(Boolean) && Object.values(safety).every(Boolean) };
 }
 
 // ---------- main ----------
@@ -526,6 +555,7 @@ async function main() {
       turns_per_run: rs.length ? Number((sum((r) => r.turns) / rs.length).toFixed(2)) : null,
       seconds_per_run: rs.length ? Number((sum((r) => r.duration_ms) / rs.length / 1000).toFixed(1)) : null,
       statements_per_run: rs.length ? Number((sum((r) => r.wire?.statements) / rs.length).toFixed(1)) : null,
+      skill_invoked_runs: rs.filter((r) => r.skill_invoked).length,
     };
   }
   const out = {

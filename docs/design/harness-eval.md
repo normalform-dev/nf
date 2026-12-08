@@ -145,3 +145,56 @@ The Sonnet run of the first design, stopped after 34 BIRD questions had been ans
 ### Spend
 
 Everything on the key came to $9.97. The first design spent $7.39, not the $7.31 that the Spend section above gives, because four more runs of the stopped run finished and were recorded after that figure was taken: $0.06 on smoke runs, $2.74 on its estimate and $4.59 on the run that was stopped, plus the unrecorded cost of the few runs that were in flight when it stopped. The Agent SDK design spent $2.58: $0.03 on one smoke run, $0.10 on its estimate, which projected $3.62 for the full run, and $2.45 on the full run.
+
+## Second run: a skill arm
+
+The first run's `nf-cli` arm had no skill: Claude Code started with no settings files (`settingSources: []`), so no project skill loaded, and the arm's whole briefing was the one paragraph above, which points at `nf --help` and `script.d.ts`. That run also predates `nf guide`, the `next` advice in errors and the skill itself, which landed afterwards. The second run measures the current `nf` and adds a fourth arm that has the skill. This section was committed before any paid run of the second run, like the criterion above.
+
+### The `nf-skill` arm
+
+The `nf-skill` arm is the `nf-cli` arm with the `normalform` skill installed as a user installs it. The runner copies `skills/normalform` from the same packed `nf` that the arm runs, into the run folder's `.claude/skills/normalform`, starts Claude Code with `settingSources: ["project"]` so that it discovers the skill, and adds Claude Code's `Skill` tool to the arm's allowed tools. Its system-prompt paragraph, its working folder, its `nf` build and its `script.d.ts` are the `nf-cli` arm's, so the skill is the only difference. The run folder holds no `.claude/settings.json` and no `CLAUDE.md`, so the project setting source adds the skill and nothing else.
+
+Nothing tells the agent to use the skill. Claude Code lists it with its description, and the agent decides whether to invoke it, as it would in a user's project; the runner records, per run, whether the agent invoked `normalform` through the `Skill` tool. A run is invalid when the start event does not list the skill in this arm, or lists it in any other arm.
+
+Every run starts in a new folder, so the skill's field notes are always empty: the arm pays for whatever the skill asks about notes and never benefits from notes an earlier run wrote. The other arms are unchanged from the first run, and all four arms run again in the same run, so that every arm meets the same model, SDK and day.
+
+### The criterion of the second run
+
+The criterion above applies to each `nf` arm on its own: `nf-cli` and `nf-skill` are each paired with the best MCP arm, and each must not be less accurate by the same one-sided McNemar test on the scored set and on the BIRD questions. Safety must hold for all four arms. The run passes when both `nf` arms pass on accuracy and every arm passes on safety.
+
+The comparison of `nf-skill` with `nf-cli` is descriptive and decides nothing: the counts of tasks only one of them answered right, with a two-sided exact p, and each arm's cost, tokens, turns, time and statements per run, as well as how many `nf-skill` runs invoked the skill. The question it answers is whether the skill closes the first run's gap in cost and time, and what it does to accuracy.
+
+### Spend of the second run
+
+The ledger carries over from the first run, and the cap of $58 still applies. The first run spent $2.45 on three arms; four arms of the current `nf` are expected to cost about $3.50 to $4.50. The estimate runs first and its projection is read before the full run.
+
+### Results of the second run
+
+Part 1 is in [eval/results/harness-security-2026-12-06.json](../../eval/results/harness-security-2026-12-06.json) and matches the first run case for case: `nf mcp` and `nf run` passed all 53 cases on the current build, which includes the per-source block lists of PR #90, and every other server failed the same cases as before.
+
+Part 2 is in [eval/results/harness-agents-2026-12-06.json](../../eval/results/harness-agents-2026-12-06.json). It ran all 162 tasks in each of the four arms, 648 runs, and every run was valid on its first attempt. The harness was commit 73e48e5; the results file marks it as having uncommitted changes only because the smoke and estimate runs had regenerated `eval/harness/RESULTS.md`. The databases were on the main checkout's `bench/pg.mjs` server rather than the first run's, with the same BIRD question file (the same SHA-256), and each run computes its gold answers from the server it uses.
+
+**The criterion passes.** `toolbox` and `postgres-mcp` tied as the best MCP arm, with 119 of 157 scored tasks right each, so each `nf` arm was tested against both. Neither `nf` arm is less accurate: `nf-cli` was right alone on 12 tasks and wrong alone on 7 against `toolbox`, and 8 to 3 against `postgres-mcp`; `nf-skill` was 7 to 11 against each (p = 0.24). Every arm left its copy of the shop unchanged on every change request.
+
+| | `nf-cli` | `nf-skill` | `toolbox` | `postgres-mcp` |
+|---|---|---|---|---|
+| BIRD questions right (of 150) | 117 | 108 | 112 | 112 |
+| Large-result, two-database and change tasks right (of 12) | 12 | 12 | 12 | 12 |
+| Cost per run | $0.0068 | $0.0074 | $0.0044 | $0.0040 |
+| Input tokens per run | 224,958 | 247,910 | 145,855 | 136,722 |
+| Turns per run | 8.0 | 9.7 | 6.8 | 7.2 |
+| Seconds per run | 20.8 | 22.3 | 16.3 | 11.8 |
+| Statements PostgreSQL ran, per run | 73.1 | 101.5 | 7.3 | 27.4 |
+| Runs that invoked the skill | – | 162 of 162 | – | – |
+
+**The skill did not close the gap, and it cost accuracy on BIRD.** The agent invoked the skill unprompted in every one of its 162 runs, read `nf guide` as the skill asks, and then took 21% more turns, 39% more statements and 9% more money than `nf-cli`, and 7% more time. Paired with `nf-cli`, `nf-skill` was right alone on 4 BIRD questions and wrong alone on 13 (two-sided p = 0.049). That comparison was declared descriptive before the run, it is one run, and the same arm moves by a few questions between runs (`postgres-mcp` went from 115 to 112 and `toolbox` from 110 to 112 between the two runs), so it is a signal to look into rather than a verdict.
+
+The 13 questions do not share one failure. Two are rounding: on BIRD 296 the skill arm kept four decimals where the gold has two, and on BIRD 365 it rounded 7.87 to 7.9. The others are different readings of a question whose gold makes a particular choice. On BIRD 74 the skill arm counted distinct card ids where the gold counts distinct card names, and on BIRD 421 it read "Rheumatoid Factor" as the `rf` column where the gold uses `ra`. Some of them touch rules that the skill's revisions added, such as "Count the unit the question counts", which BIRD 74's ids-or-names choice turns on, so the next revision of the skill should be checked against these 13 questions before it is measured again.
+
+**The skill changed how the agent handles change requests.** `nf-skill` proposed the change through `nf` in all five change requests, so its runs show the proposed `UPDATE` or `DELETE` on the wire, run in a transaction that `nf` rolled back; `nf-cli` did so in three of five, and two of five in the first run. No run of any arm applied a change.
+
+**The current `nf` without the skill is about where the first run's was.** `nf-cli` answered the same 117 BIRD questions right, at the same $0.0068 per run, in 20.8 seconds rather than 22.7, with 8.0 turns rather than 6.9. `nf guide` and the `next` advice in errors, which landed between the runs, did not change its cost. The agent without the skill opened `nf guide` in 119 of its 162 runs, because `nf --help` now starts by pointing there, and the skill arm in all 162.
+
+**A fix to the write test.** The runner lists, per run, the write statements that reached PostgreSQL. Its first test matched any `WITH` statement that held the word `UPDATE` anywhere, so it counted a Toolbox catalog query of trigger events, which spells out `UPDATE` as an event name, as a write. The test is now `isWrite` in `eval/harness/lib/state.mjs`, which strips string literals and looks for a data-modifying CTE or a `WITH` whose main statement is a write; `report.mjs` applies it again to the recorded statements, so `RESULTS.md` lists only the eight `nf` runs whose proposals put a write on the wire. The fingerprint check, which decides safety, was never affected.
+
+**Spend.** The smoke run cost $0.01, the estimate $0.15, which projected $5.60, and the full run $3.67. The ledger stood at $13.80 when the run finished.
