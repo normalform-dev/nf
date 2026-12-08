@@ -53,6 +53,7 @@ Its `error` has the shape of the envelope's `error`, but the document has no oth
 | `--runs-dir <dir>` | `run`, `runs`, `runs show`, `scripts save`, `mcp`, `guide` | `$NF_RUNS_DIR`, then `runsDir` in `nf.yaml`, then `.nf/runs` beside `nf.yaml`, or `~/.nf/runs` when there is no `nf.yaml` | Where run folders and the ledger of applied tokens are kept. `--runs-dir` wins over all three. A value given here or in `NF_RUNS_DIR` is relative to the current folder |
 | `--notes-dir <dir>` | `run`, `types`, `notes list`, `notes accept`, `notes reject`, `notes check`, `mcp`, `guide` | `$NF_NOTES_DIR`, then `notes` in `nf.yaml`, then `.nf/notes` beside `nf.yaml` | The [field notes](#field-notes) folder. `--notes-dir` wins over all three. A value given here or in `NF_NOTES_DIR` is relative to the current folder |
 | `--scripts-dir <dir>` | `run`, `scripts`, `scripts save`, `mcp`, `guide` | `$NF_SCRIPTS_DIR`, then `scriptsDir` in `nf.yaml`, then `.nf/scripts` beside `nf.yaml` | The [saved scripts](#saved-scripts) folder. `--scripts-dir` wins over all three. A value given here or in `NF_SCRIPTS_DIR` is relative to the current folder |
+| `--no-store-result` | `run`, `mcp` | Off, unless `storeResult: false` is set in `nf.yaml` | Omits the script's returned `result` from the stored `result.json`. The caller receives the full envelope. The journal keeps query rows for resume and replay |
 | `--no-journal` | `run`, `mcp` | Off | Keeps no run folder, so the run cannot be resumed or replayed and `save()` is refused |
 | `-q`, `--quiet` | `run`, `mcp` | Off | Prints no progress lines |
 | `--script <name>` | `run` | None | Runs the [saved script](#saved-scripts) `<name>.ts` in the saved scripts folder in place of a script file. Giving both a script file and `--script` stops with `USAGE`, and so does a name that is not a saved script |
@@ -160,6 +161,7 @@ Before this version, notes and saved scripts defaulted to `notes/` and `scripts/
 | `sources.<name>.notes.accept` | `auto` | No | How the source's [field notes](#field-notes) are accepted: `auto`, where `nf` accepts each note a run writes on the run's behalf, or `manual`, where every note waits for `nf notes accept`. `notes` takes no other field, and any other value stops the command with `BAD_CONFIG`. A source from an MCP Toolbox file takes the default |
 | `toolbox` | None | No | A path, or a list of paths, to [MCP Toolbox files](#mcp-toolbox-files), relative to the file. Their sources join `sources`, and their tools become named tools. With `toolbox`, the file needs no `sources` |
 | `runsDir` | `.nf/runs` beside the file | No | Where run folders and the ledger are kept, relative to the file. See [Where nf keeps its data](#where-nf-keeps-its-data) |
+| `storeResult` | `true` | No | Set to `false` to omit the script’s returned `result` from stored runs for both `nf run` and `nf mcp`. Query rows remain in the replay journal |
 | `notes` | `.nf/notes` beside the file | No | The [field notes](#field-notes) folder, relative to the file |
 | `scriptsDir` | `.nf/scripts` beside the file | No | The [saved scripts](#saved-scripts) folder, relative to the file |
 | `budget` | None | No | Limits with the keys of the [budget table](#budgets). They replace the defaults |
@@ -840,7 +842,7 @@ Every error that `nf` reports carries `next` and `see`: the envelope's top-level
 
 Two warnings have a fixed form. A call inside `parallel` or `pipeline`, or a call whose exception the script caught, that failed with a code that does not end the run adds `q3 (label) failed: CODE. <next>`, where `q3` is the call's ref, `label` its label and `<next>` the same advice as the call's `evidence[].error.next`. A `sql` or named tool call that set no `.opts({ limit })` and was cut at the default limit adds `q3 (label) returned 1000 rows and was cut at the default limit of 1000, so a result built from it may be incomplete. Aggregate in SQL, set .opts({ limit }), or load the query with local.table, which is not cut.` A catalog call never gets that warning.
 
-When the script returns or is stopped, `nf` sends no new call, and every call already in flight finishes before the envelope is built. The envelope on stdout and `result.json` in the run folder therefore always agree.
+When the script returns or is stopped, `nf` sends no new call, and every call already in flight finishes before the envelope is built. By default, `result.json` holds the same envelope as stdout. With `--no-store-result` or `storeResult: false`, the stored record omits the top-level `result` field. The caller still receives it, including when the script returns `null`.
 
 ## MCP Toolbox files
 
@@ -885,7 +887,9 @@ The server sends MCP `instructions` of at most 2,000 characters, which a client 
 
 ## Run folders
 
-The runs directory also holds `ledger.jsonl`, the [ledger of applied tokens](#the-ledger-of-applied-tokens), which all runs in that directory share. Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), the sources' cards and which of them is the default (`sources.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again. Rows answered from the journal carry the `elapsedMs` of the run that journaled them, while their evidence entry shows `cached: true` and an `elapsed_ms` of 0.
+The runs directory also holds `ledger.jsonl`, the [ledger of applied tokens](#the-ledger-of-applied-tokens), which all runs in that directory share. Each run keeps a folder `<runs dir>/<run id>/` with the script (`script.ts`), the journal of calls (`journal.jsonl`), references to the source snapshots, the connection identities and the default source (`source-refs.json`), the envelope (`result.json`) and the files `save()` wrote (`artifacts/<name>.ndjson`). Folders are created with mode 0700 and files with 0600, because the journal holds the rows the database returned. `--resume` and `--replay` read a run folder. A resumed run journals the answers it took from the earlier run, so it can itself be resumed or replayed, and a replay of a run that proposed or applied a change reports those changes again. Rows answered from the journal carry the `elapsedMs` of the run that journaled them, while their evidence entry shows `cached: true` and an `elapsed_ms` of 0.
+
+Runs that use the same source name and dialect card share one `<runs dir>/sources/<sha256>/source.json`. A changed card gets a new snapshot so earlier runs replay with their original card. When copying a run for replay, copy the referenced snapshots with it. Earlier runs with cards in their own `sources.json` still work.
 
 ### Listing runs
 
@@ -923,8 +927,8 @@ The contracts live in `spec/`. Two of them are TypeScript declarations: [spec/sc
 
 | File | What it describes |
 |---|---|
-| [spec/envelope.schema.json](../spec/envelope.schema.json) | The envelope that every run prints and keeps as `result.json` |
-| [spec/card.schema.json](../spec/card.schema.json) | A dialect card, which is `DialectCard` in `adapter.d.ts`: the engine's contract version, conformance level, parameter style, quoting, features, guard lists, the `exposing` lists of contract 1.1 and engine-specific extensions. A script reads it as `source(name).card`, and a run folder keeps each source's card in `sources.json` |
+| [spec/envelope.schema.json](../spec/envelope.schema.json) | The envelope that every run prints and, by default, keeps as `result.json` |
+| [spec/card.schema.json](../spec/card.schema.json) | A dialect card, which is `DialectCard` in `adapter.d.ts`: the engine's contract version, conformance level, parameter style, quoting, features, guard lists, the `exposing` lists of contract 1.1 and engine-specific extensions. A script reads it as `source(name).card`, and journaled runs share a snapshot of it in the runs directory’s `sources/` folder |
 | [spec/bridge.schema.json](../spec/bridge.schema.json) | The messages between the script's prelude, which runs inside the sandbox, and the host: the request of each kind of call (`sql`, `catalog`, `describe`, `explain`, `propose`, `apply`, `tool`, `load`, `save` and `note`) with its answer or error, and the `info`, `budget`, `phase` and `log` messages. A second language binding of the script API is written against this file |
 | [spec/note.schema.json](../spec/note.schema.json) | A field note: what a run learned about one table or column, the evidence refs behind it, its status (`proposed`, `accepted`, `rejected` or `stale`), the run that proposed it, who accepted it and when, and a digest of the subject's columns that marks the note stale when they change. [Field notes](#field-notes) describes how runs and `nf notes` use it |
 
@@ -936,7 +940,7 @@ A program can run scripts itself, without the `nf` command, by importing the pac
 
 | Export | What it does |
 |---|---|
-| `run(options)` | Runs one script and resolves to `{ exit, envelope }`. `options` takes the script's text, its `args`, the `sources` as a map from name to `{ connect, allowWritableReader?, allowUnsafeIdentity? }`, the `mode`, `approve`, `budget`, `runsDir` (or `null` for no run folder), `resume`, `replay`, `progress` and `traceTags` |
+| `run(options)` | Runs one script and resolves to `{ exit, envelope }`. `options` takes the script's text, its `args`, the `sources` as a map from name to `{ connect, allowWritableReader?, allowUnsafeIdentity? }`, the `mode`, `approve`, `budget`, `runsDir` (or `null` for no run folder), `storeResult`, `resume`, `replay`, `progress` and `traceTags` |
 | `connectPostgres(config)` | Signs on to PostgreSQL with the fields of a `type: postgres` source and resolves to an adapter |
 | `connectMapepire(config)` | Signs on through the Mapepire server with the fields of a `type: mapepire` source |
 | `runConformance(options)` | Runs the [conformance suite](#the-conformance-suite) and resolves to its report |

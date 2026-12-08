@@ -368,6 +368,14 @@ export const OPTIONS = [
       "The [saved scripts](#saved-scripts) folder. `--scripts-dir` wins over all three. A value given here or in `NF_SCRIPTS_DIR` is relative to the current folder",
   },
   {
+    name: "no-store-result",
+    type: "boolean",
+    commands: ["run", "mcp"],
+    default: "Off, unless `storeResult: false` is set in `nf.yaml`",
+    meaning:
+      "Omits the script's returned `result` from the stored `result.json`. The caller receives the full envelope. The journal keeps query rows for resume and replay",
+  },
+  {
     name: "no-journal",
     type: "boolean",
     commands: ["run", "mcp"],

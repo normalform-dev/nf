@@ -70,6 +70,8 @@ export interface Config {
   toolboxOnly?: boolean;
   /** runsDir in nf.yaml, resolved against the folder that holds it. Unset when nf.yaml does not set it. */
   runsDir?: string;
+  /** Include the returned result in stored runs. Defaults to true. */
+  storeResult?: boolean;
   /** notes in nf.yaml, the field notes folder, resolved against the folder that holds it. Unset when nf.yaml does not set it. */
   notesDir?: string;
   /** scriptsDir in nf.yaml, the saved scripts folder, resolved against the folder that holds it. Unset when nf.yaml does not set it. */
@@ -243,6 +245,7 @@ const TOP_FIELDS = [
   "sources",
   "toolbox",
   "runsDir",
+  "storeResult",
   "notes",
   "scriptsDir",
   "budget",
@@ -400,6 +403,7 @@ export function loadConfig(
   const raw = doc as {
     sources?: Record<string, Record<string, unknown>>;
     runsDir?: unknown;
+    storeResult?: unknown;
     notes?: unknown;
     scriptsDir?: unknown;
     budget?: Record<string, number>;
@@ -598,10 +602,16 @@ export function loadConfig(
     }
   }
   const traceTags = (doc as { traceTags?: unknown }).traceTags;
+  if (raw.storeResult !== undefined && typeof raw.storeResult !== "boolean")
+    throw new UsageError(
+      `${path}: storeResult: use true or false`,
+      "BAD_CONFIG",
+    );
   if (traceTags !== undefined && typeof traceTags !== "boolean")
     throw new UsageError(`${path}: traceTags: use true or false`, "BAD_CONFIG");
   return {
     ...cfg,
+    ...(raw.storeResult !== undefined ? { storeResult: raw.storeResult } : {}),
     ...(raw.runsDir !== undefined ? { runsDir: here(raw.runsDir) } : {}),
     ...(raw.notes !== undefined ? { notesDir: here(raw.notes) } : {}),
     ...(raw.scriptsDir !== undefined

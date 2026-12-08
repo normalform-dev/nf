@@ -68,6 +68,7 @@ export interface McpOptions {
   maxMode?: "observe" | "propose";
   /** Where run folders are kept. null keeps none. */
   runsDir: string | null;
+  storeResult?: boolean;
   budget?: Partial<Limits>;
   notesDir?: string | null;
   tokenKeyFile?: string;
@@ -303,6 +304,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
   // What every run of this server shares with nf run.
   const common = (): Omit<RunOptions, "script" | "sources"> => ({
     runsDir: o.runsDir,
+    storeResult: o.storeResult,
     ...(o.budget ? { budget: o.budget } : {}),
     progress: warn,
     ...(o.notesDir !== undefined ? { notesDir: o.notesDir } : {}),
@@ -657,6 +659,7 @@ export async function createMcpServer(o: McpOptions): Promise<McpServer> {
               ...(o.identity ? { identity: o.identity } : {}),
               ...(o.toolset !== undefined ? { toolset: o.toolset } : {}),
               runsDir: o.runsDir,
+              storeResult: o.storeResult,
               ...(c.budget ? { budget: c.budget } : {}),
               progress: warn,
               ...(c.tokenKeyFile ? { tokenKeyFile: c.tokenKeyFile } : {}),
