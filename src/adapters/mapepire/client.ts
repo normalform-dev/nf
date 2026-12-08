@@ -38,6 +38,37 @@ export interface MapepireConnectOptions {
   exactNumbers?: boolean;
   /** The application name the server reports to the database, where the driver supports one. */
   application?: string;
+  /** Ask the driver to make the connection read-only (`Connection.setReadOnly`). A hint: many drivers ignore it. */
+  readOnly?: boolean;
+}
+
+/**
+ * What the driver's `DatabaseMetaData` says about the database, from the server's `dbinfo` request. A fact the
+ * driver cannot give is null.
+ */
+export interface MapepireDbInfo {
+  product: string | null;
+  productVersion: string | null;
+  driver: string | null;
+  driverVersion: string | null;
+  user: string | null;
+  /** `Connection.getSchema()` and `getCatalog()`: where unqualified names resolve. */
+  schema: string | null;
+  catalog: string | null;
+  /** `getIdentifierQuoteString()`; a space means the driver quotes no names. */
+  quote: string | null;
+  /** How the database stores an unquoted name. */
+  unquotedCase: "upper" | "lower" | "mixed" | null;
+  /** Whether a table is named within a schema, and within a catalog. */
+  schemasInTables: boolean | null;
+  catalogsInTables: boolean | null;
+  transactions: boolean | null;
+  readOnly: boolean | null;
+  /** The driver's comma-separated lists of SQL keywords beyond SQL:2003, and of functions. */
+  keywords: string | null;
+  numericFunctions: string | null;
+  stringFunctions: string | null;
+  timeFunctions: string | null;
 }
 
 export interface MapepireConnectInfo {
@@ -109,6 +140,7 @@ export interface MapepireQueryOptions {
 
 export type MapepireCatalogKind =
   | "schemas"
+  | "catalogs"
   | "tables"
   | "columns"
   | "primary_keys"
@@ -157,7 +189,9 @@ export type MapepireSession = Pick<
   | "rollback"
   | "setAutoCommit"
   | "close"
->;
+> &
+  /** Only the client over nf-jdbc-bridge has it; the Mapepire server on IBM i does not. */
+  Partial<Pick<MapepireClient, "dbinfo">>;
 
 /** Every failure this client reports. */
 export class MapepireError extends Error {
@@ -309,6 +343,7 @@ export class MapepireClient {
     if (o.user !== undefined) req.user = o.user;
     if (o.password !== undefined) req.password = o.password;
     if (o.application !== undefined) req.application = o.application;
+    if (o.readOnly) req.read_only = true;
     if (o.props) {
       // The server splits the string on ";" and each pair at its first "=", so neither may appear where it would cut.
       const bad = Object.entries(o.props).find(
@@ -435,6 +470,35 @@ export class MapepireClient {
     for (const k of ["catalog", "schema", "table", "column", "types"] as const)
       if (o[k] !== undefined) req[k] = o[k];
     return result(await this.send(req, o.id));
+  }
+
+  /** What the driver's `DatabaseMetaData` says about the database (nf-jdbc-bridge's `dbinfo` request). */
+  async dbinfo(): Promise<MapepireDbInfo> {
+    const r = await this.send({ type: "dbinfo" });
+    const str = (k: string) =>
+      typeof r[k] === "string" ? (r[k] as string) : null;
+    const bool = (k: string) =>
+      typeof r[k] === "boolean" ? (r[k] as boolean) : null;
+    const c = str("unquoted_case");
+    return {
+      product: str("product"),
+      productVersion: str("product_version"),
+      driver: str("driver"),
+      driverVersion: str("driver_version"),
+      user: str("user"),
+      schema: str("schema"),
+      catalog: str("catalog"),
+      quote: str("quote"),
+      unquotedCase: c === "upper" || c === "lower" || c === "mixed" ? c : null,
+      schemasInTables: bool("schemas_in_tables"),
+      catalogsInTables: bool("catalogs_in_tables"),
+      transactions: bool("transactions"),
+      readOnly: bool("read_only"),
+      keywords: str("keywords"),
+      numericFunctions: str("numeric_functions"),
+      stringFunctions: str("string_functions"),
+      timeFunctions: str("time_functions"),
+    };
   }
 
   /** Commit the connection's transaction. Wait for the reply of every statement it should include first. */

@@ -24,6 +24,10 @@ Each example below is a tested script on the sample shop. `nf guide example <nam
 | An investigation of several steps | `phase`, `meta.phases`, `log` | `investigate-returns` |
 | A change to data | `propose` in propose mode | `propose-change` |
 
+## A jdbc source
+
+A source whose `nf sources` entry shows `"type": "jdbc"` is a database `nf` reached through a JDBC driver it does not know. Its card's `engine` is the product the driver reported, such as `mysql` or `sqlite`, and its notes list the functions and keywords the driver reports: read `source(name).card` before writing SQL, and write that engine's own SQL. Parameters are `?`. `sql.limit` and `sql.bucket` are `nf`'s best guess for the product, so check them on the first run. The source is level 1: `explain` gives no estimate and `propose` is refused.
+
 ## Tools on a Toolbox source
 
 A source whose `nf sources` entry shows `"type": "toolbox"` offers the tools of its MCP Toolbox file as `tools.<name>({ ... })`, which MCP Toolbox runs itself. Their rows come back like a `sql` call's, but each column's type is read off the values, so cast a number you compare or add up in a later `sql` call. A tool may return more rows than the call keeps: check `rows.truncated` as for `sql`. The source has no writer, so `propose` is refused on it. Its engine may be PostgreSQL or MySQL: read `source(name).card` for the parameter style (`$1` or `?`) and the notes.

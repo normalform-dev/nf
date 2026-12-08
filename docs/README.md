@@ -37,6 +37,7 @@ The level says what `nf` can do on a source:
 | Way to connect | Source type | Databases | Level | Guide |
 |---|---|---|---|---|
 | JDBC | `mapepire`, `engine: postgresql` | PostgreSQL, Db2 for i | 3 with a writer | [JDBC through Mapepire](dbs/jdbc.md) |
+| Any JDBC driver | `jdbc` | Any database with a JDBC driver, read-only | 1 | [Any database through its JDBC driver](dbs/jdbc-driver.md) |
 
 Any other database needs a [connector](connectors.md), a JavaScript module that you write.
 

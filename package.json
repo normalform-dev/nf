@@ -35,7 +35,7 @@
     "lint": "biome check",
     "format": "biome check --write",
     "gen": "node scripts/gen-surface.ts",
-    "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts test/mapepire/daemon.test.ts",
+    "test": "vitest run test/unit test/mapepire/client.test.ts test/mapepire/adapter-unit.test.ts test/mapepire/jdbc-unit.test.ts test/mapepire/daemon.test.ts",
     "test:mapepire": "vitest run test/mapepire --no-file-parallelism",
     "test:pg": "vitest run test/pg --no-file-parallelism",
     "test:toolbox": "vitest run --config test/toolbox/vitest.config.ts",

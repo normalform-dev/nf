@@ -11,6 +11,7 @@ import type {
   ErrorCode,
   Transaction,
 } from "../../spec/adapter.js";
+import { connectJdbc } from "../adapters/jdbc/index.js";
 import { connectMapepire } from "../adapters/mapepire/index.js";
 import { connectPostgres } from "../adapters/postgres/index.js";
 import { connectToolbox } from "../adapters/toolbox/index.js";
@@ -75,7 +76,25 @@ export function connectSource(
 ): Promise<Adapter> {
   if (s.type === "module") return connectModule(s, dirname(configPath));
   if (s.type === "mapepire")
-    return connectMapepire({ ...s, engine: s.engine! });
+    return connectMapepire({
+      ...s,
+      engine: s.engine!,
+      driver: s.driver as string | undefined,
+    });
+  if (s.type === "jdbc")
+    return connectJdbc({
+      name: s.name,
+      url: s.url!,
+      driver: s.driver as string[],
+      ...(s.user !== undefined ? { user: s.user } : {}),
+      ...(s.password !== undefined ? { password: s.password } : {}),
+      ...(s.driverClass ? { driverClass: s.driverClass } : {}),
+      ...(s.jar ? { jar: s.jar } : {}),
+      ...(s.java ? { java: s.java } : {}),
+      ...(s.statementTimeoutMs !== undefined
+        ? { statementTimeoutMs: s.statementTimeoutMs }
+        : {}),
+    });
   if (s.type === "toolbox")
     return connectToolbox({
       name: s.name,

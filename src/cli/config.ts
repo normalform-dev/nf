@@ -16,10 +16,11 @@ import { loadToolbox, postgresConfig, type Toolbox } from "../toolbox/load.js";
  * One source. A postgres source uses the PostgreSQL adapter. A mapepire source uses the mapepire adapter over a
  * JDBC driver, with the engine profile that engine names. A module source loads a custom connector, and every
  * field besides type and module goes to the connector's connect(options). A toolbox source is a source of an MCP
- * Toolbox file, which nf's Toolbox sidecar opens with Toolbox's own code (src/adapters/toolbox).
+ * Toolbox file, which nf's Toolbox sidecar opens with Toolbox's own code (src/adapters/toolbox). A jdbc source is
+ * any database through a JDBC driver jar the person names (src/adapters/jdbc), an experimental level 1 source.
  */
 export interface SourceConfig extends PostgresConfig {
-  type: "postgres" | "mapepire" | "module" | "toolbox";
+  type: "postgres" | "mapepire" | "module" | "toolbox" | "jdbc";
   /** For type: toolbox, the MCP Toolbox tools.yaml that defines the source, as a path relative to nf.yaml. */
   file?: string;
   /** For type: toolbox, the source's name in that file. It may be left out when the file has one source. */
@@ -28,10 +29,15 @@ export interface SourceConfig extends PostgresConfig {
   engine?: "db2i" | "postgresql";
   /** For type: mapepire with engine db2i, the library that unqualified names resolve to. */
   library?: string;
-  /** For type: mapepire, the server jar, the JDBC driver jar and the java executable, as paths relative to nf.yaml. */
+  /**
+   * For type: mapepire and jdbc, the server jar, the JDBC driver jar and the java executable, as paths relative to
+   * nf.yaml. A jdbc source's driver may be a list of jars.
+   */
   jar?: string;
-  driver?: string;
+  driver?: string | string[];
   java?: string;
+  /** For type: jdbc, the driver class to load, only for an old driver that does not register itself. */
+  driverClass?: string;
   /**
    * For type: mapepire with engine db2i, a Mapepire server already running on IBM i at host and this port
    * (default 8076), which nf reaches with mapepire-js instead of starting its own; ca is a PEM file to trust.
@@ -42,7 +48,10 @@ export interface SourceConfig extends PostgresConfig {
   allowSpecialAuthorities?: boolean;
   /** For type: module, the connector: a path relative to nf.yaml, or a package name resolved from the folder that holds nf.yaml. */
   module?: string;
-  /** For type: module, a statement that the source's account may only read. A level 1 connector is refused without it. */
+  /**
+   * For type: module and jdbc, a statement that the source's account may only read. A level 1 connector is refused
+   * without it, and a jdbc source always needs it.
+   */
   readOnlyAccount?: boolean;
   /** Columns whose values leave the host only as keyed tokens, each "schema.table.column" as the catalog stores the names. */
   restricted?: string[];
@@ -278,6 +287,21 @@ const SOURCE_FIELDS = {
     "java",
     "server",
     "allowSpecialAuthorities",
+  ],
+  jdbc: [
+    "type",
+    "url",
+    "user",
+    "password",
+    "driver",
+    "driverClass",
+    "jar",
+    "java",
+    "readOnlyAccount",
+    "statementTimeoutMs",
+    "restricted",
+    "notes",
+    "block",
   ],
 } as const;
 const WRITER_FIELDS = ["user", "password"];
@@ -557,9 +581,38 @@ export function loadConfig(
       } as SourceConfig;
       continue;
     }
+    if (v.type === "jdbc") {
+      knownSourceFields(path, name, v, "jdbc");
+      if (typeof v.url !== "string" || !v.url.trim())
+        throw new UsageError(
+          `${path}: sources.${name}.url: give the driver's JDBC URL (jdbc:...)`,
+          "BAD_CONFIG",
+        );
+      const drivers = Array.isArray(v.driver) ? v.driver : [v.driver];
+      if (
+        !drivers.length ||
+        drivers.some((d) => typeof d !== "string" || !d.trim())
+      )
+        throw new UsageError(
+          `${path}: sources.${name}.driver: name the JDBC driver's jar, or a list of jars, as paths relative to this file`,
+          "BAD_CONFIG",
+        );
+      // A jdbc source cannot make the engine refuse a write, so only the account keeps the read path read-only.
+      if (v.readOnlyAccount !== true)
+        throw new UsageError(
+          `${path}: sources.${name}.readOnlyAccount: a jdbc source cannot make the database refuse a write. Sign on as an account that may only read, then set readOnlyAccount: true`,
+          "BAD_CONFIG",
+        );
+      sources[name] = {
+        ...(v as object),
+        name,
+        type: "jdbc",
+      } as SourceConfig;
+      continue;
+    }
     if (v.type !== "postgres")
       throw new UsageError(
-        `${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, toolbox, or module for a custom connector`,
+        `${path}: sources.${name}.type ${JSON.stringify(v.type)}: use postgres, mapepire, jdbc, toolbox, or module for a custom connector`,
         "BAD_CONFIG",
       );
     knownSourceFields(path, name, v, "postgres");
@@ -664,6 +717,20 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
       );
     return out;
   }
+  if (out.type === "jdbc") {
+    const here = (p: string) => resolve(dirname(cfg.path), p);
+    out.driver = (Array.isArray(out.driver) ? out.driver : [out.driver!]).map(
+      here,
+    );
+    if (!out.jar) delete out.jar;
+    else out.jar = here(out.jar);
+    if (!out.java) delete out.java;
+    else if (out.java.includes("/")) out.java = here(out.java);
+    if (!out.driverClass) delete out.driverClass;
+    if (typeof out.statementTimeoutMs === "string")
+      out.statementTimeoutMs = Number(out.statementTimeoutMs);
+    return out;
+  }
   if (typeof out.port === "string") out.port = Number(out.port);
   if (out.type === "mapepire") {
     // Paths are relative to the folder that holds nf.yaml; a bare java is looked up on the PATH. An empty value,
@@ -672,7 +739,7 @@ export function resolveSource(cfg: Config, name: string): SourceConfig {
       const p = out[k];
       if (!p) delete out[k];
       else if (k !== "java" || p.includes("/"))
-        out[k] = resolve(dirname(cfg.path), p);
+        out[k] = resolve(dirname(cfg.path), p as string);
     }
     if (out.server) {
       const server = { ...out.server };
