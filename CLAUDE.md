@@ -10,7 +10,7 @@
 | `src/config.ts` | Finding and reading `nf.yaml`, `${VAR}` interpolation and `.env` |
 | `src/drivers.ts` | The `postgres`, `db2i` and `command` drivers |
 | `src/format.ts` | TSV, CSV, JSON and NDJSON output, and the row objects that JSON output and the client share |
-| `src/log.ts`, `src/learn.ts`, `src/model.ts` | The query log, `nf learn` and the log processor, and the SQLite graph with `nf about` and `nf path`. [docs/source-model.md](docs/source-model.md) explains them |
+| `src/log.ts` | The query log: one line per statement in `.nf/<source>/log.ndjson`, the audit of what ran |
 | `src/sdk.ts` | The TypeScript client, the package's export. It reuses the config, drivers and row objects above, so it cannot drift from the command |
 | `test/unit/`, `test/pg/` | Tests that need nothing running, and tests of the built command against the compose PostgreSQL |
 | `examples/` | `nf.yaml` for the sample shop, its seed, and `scripts/`, example bash scripts |

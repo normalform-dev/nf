@@ -44,8 +44,7 @@ export interface Result<T> {
 
 export interface Source {
   readonly name: string;
-  /** "model" for <source>.model, the source model nf learn builds, which takes SQLite SQL and ? markers. */
-  readonly driver: DriverName | "model";
+  readonly driver: DriverName;
   /** Run one statement written as a template; each ${value} is sent as a bound parameter. Resolves to the rows. T is not checked against the result: it names the shape you expect, so declare a numeric column as string. */
   sql<T = Record<string, unknown>>(
     strings: TemplateStringsArray,
@@ -121,7 +120,7 @@ export function source(name: string, opts: Options = {}): Source {
 
 /** Join a template's strings with the driver's parameter marker. A command source cannot bind, so it gets none. */
 export function placeholders(
-  driver: DriverName | "model",
+  driver: DriverName,
   strings: readonly string[],
 ): string {
   return strings.reduce((text, s, i) => {

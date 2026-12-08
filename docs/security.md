@@ -22,7 +22,7 @@ nf: error: cannot execute UPDATE in a read-only transaction [SQLSTATE 25006]
 - **The credentials.** The agent's shell can read `nf.yaml` and `.env`. If the database user can write, an agent set on writing can connect with those credentials some other way. `readOnly` guards against mistakes, not against intent.
 - **Db2 for i system commands.** `QSYS2.QCMDEXC` gets past `access=read only`, as described above.
 - **Stopped calls on IBM i.** When `nf` is killed (a timeout or Ctrl-C), the statement keeps running on the IBM i. PostgreSQL stops it when it notices the connection is gone.
-- **What `nf` keeps on disk.** `.nf/<source>/` beside `nf.yaml` holds the text of every statement run through `nf` and, after `nf learn`, profiled values: column ranges and the top values of low-cardinality columns. The log never stores row values or parameter values, and keeps an error's message only for SQLSTATE class 42, but a literal written into the SQL text is stored as written. The `.nf` folder ignores itself in git; delete it to remove everything `nf` has learned. `nf learn`, `nf about` and `nf path` query the source on a read-only connection of their own, even when the source sets `readOnly: false`.
+- **The query log.** `.nf/<source>/log.ndjson` beside `nf.yaml` holds the text of every statement run through `nf`. It never stores row values or parameter values, but a literal written into the SQL text is stored as written. The `.nf` folder ignores itself in git; delete it to remove the log.
 - **SQL in command sources.** A `command` source can't bind parameters, so a script that puts user input into its SQL must quote it.
 
 ## Lock a source down

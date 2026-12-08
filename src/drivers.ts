@@ -6,7 +6,6 @@ import mapepire from "@ibm/mapepire-js";
 import pg from "pg";
 import Cursor from "pg-cursor";
 import { type Source, UsageError } from "./config.js";
-import { modelConnection } from "./model.js";
 
 export type Row = unknown[];
 
@@ -43,8 +42,6 @@ export function connect(src: Source): Promise<Connection> {
       return db2i(src);
     case "command":
       return Promise.resolve(command(src));
-    case "model":
-      return modelConnection(src);
   }
 }
 

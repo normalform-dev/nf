@@ -11,9 +11,7 @@ import {
 } from "./config.js";
 import { connect, DbError } from "./drivers.js";
 import { type Format, writer } from "./format.js";
-import { learn, refresh } from "./learn.js";
 import { loggedQuery } from "./log.js";
-import { about, aboutJson, path, pathText } from "./model.js";
 
 const VERSION = "0.2.0";
 
@@ -24,10 +22,6 @@ Usage:
   nf sources                      list the sources: name, driver, read-only
   nf sql <source> [SQL]           run one statement; the SQL comes from the
                                   argument, from -f <file>, or from stdin
-  nf learn <source>               build the source model (postgres, db2i)
-  nf about <source> [table]       print the model: tables, rows, columns,
-                                  joins with cardinality, wrong names seen
-  nf path <source> <from> <to>    print the shortest known join path
 Options:
   -p, --param <value>   bind a parameter, in order ($1, $2 on postgres; ? on db2i)
   --json                print a JSON array of row objects
@@ -57,17 +51,8 @@ package uses the same sources and gets the rows that --json prints:
   import { source } from "normalform";
   const rows = await source("shop").sql\`SELECT * FROM t WHERE id = \${id}\`;
 
-The source model is a graph in .nf/<source>/model.db beside nf.yaml. nf learn
-builds it from the catalog and a profile of the data. nf logs every nf sql
-call (SQL, ok or error, columns, row count, ms; no values) to
-.nf/<source>/log.ndjson; nf about and nf path first add the joins those
-statements used and the wrong names their errors reported. nf sql
-<source>.model runs SQLite SQL on the graph: tables nodes(id, kind, name,
-props) and edges(src, dst, kind, props), props as JSON; views tables, columns,
-joins, misnames, top_values. Node kinds: table, column, value, misname. Edge
-kinds: has_column, has_value, references (declared), joins (observed or
-inferred), same_domain, resolves_to. A join's cardinality N:1 is many from-rows
-per to-row; verified joins carry match fractions and their check SQL.
+nf logs every statement it runs (SQL, ok or SQLSTATE, columns, row count, ms;
+never row or parameter values) to .nf/<source>/log.ndjson beside nf.yaml.
 
 Values keep the driver's types, in --json and in the client alike. On postgres
 a bigint such as COUNT(*) is a number when it fits exactly, a numeric such as
@@ -95,38 +80,6 @@ async function main(argv: string[]): Promise<number> {
   const cfg = () => loadConfig(findConfig(values.config));
 
   if (cmd === "sources") return out(sources(cfg()));
-  if (cmd === "learn" || cmd === "about" || cmd === "path") {
-    const [name, a, b, ...extra] = rest;
-    const want = { learn: 0, about: 1, path: 2 }[cmd];
-    if (!name || extra.length || (cmd === "path" ? !b : b !== undefined))
-      throw new UsageError(
-        `usage: nf ${cmd} <source>${["", " [table]", " <from> <to>"][want]}`,
-      );
-    const src = getSource(cfg(), name);
-    if (src.driver === "model")
-      throw new UsageError(
-        `nf ${cmd} takes the source itself; ${name} is its model, which nf sql reads`,
-      );
-    if (cmd === "learn") {
-      process.stderr.write(await learn(src));
-      return 0;
-    }
-    const db = await refresh(src);
-    try {
-      if (cmd === "about")
-        return out(
-          values.json
-            ? `${JSON.stringify(aboutJson(db, a), null, 1)}\n`
-            : about(db, name, a),
-        );
-      const hops = path(db, a!, b!);
-      return out(
-        values.json ? `${JSON.stringify(hops)}\n` : pathText(hops, a!, b!),
-      );
-    } finally {
-      db.close();
-    }
-  }
   if (cmd !== "sql")
     throw new UsageError(`unknown command "${cmd}"; run nf --help`);
 

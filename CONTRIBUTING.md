@@ -28,7 +28,7 @@ The container listens on `127.0.0.1:54329`. `test:pg` runs `dist/`, so build fir
 ## Before you open a pull request
 
 - A change to what `nf` does also changes the page that describes it: [README.md](README.md) or a page in [docs/](docs/).
-- A change to `nf --help` reports the help's new word count in the pull request, because the help is everything an agent reads. It is 348 words now.
+- A change to `nf --help` reports the help's new word count in the pull request, because the help is everything an agent reads. It is 371 words now.
 
 ## Where to look
 

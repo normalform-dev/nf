@@ -79,22 +79,6 @@ The agent needs nothing beyond `nf --help`. Either add one line to its instructi
 npx skills add normalform-dev/nf --skill nf -g
 ```
 
-## The source model
-
-`nf` logs every statement it runs, without row or parameter values, in `.nf/<source>/` beside `nf.yaml`. `nf learn <source>` reads the catalog and profiles the data into a graph of tables, columns and joins, and each later `nf about` or `nf path` adds the joins the logged statements used and the wrong names their errors reported. Every join that no foreign key declares is checked against the data for its cardinality and how many of its values match.
-
-```console
-$ nf learn shop
-shop: 4 tables, 15 columns, 3 declared joins, 0 learned joins, 0 wrong names, from 0 log records (162 ms)
-$ nf sql shop "SELECT o.customer FROM orders o"
-nf: error: column o.customer does not exist at character 8 (hint: Perhaps you meant to reference the column "o.customer_id".) [SQLSTATE 42703]
-$ nf about shop orders | tail -2
-wrong names:
-  orders.customer does not exist; orders.customer_id does (1x)
-```
-
-The graph is itself a source, so `nf sql shop.model "SELECT * FROM joins"` queries it. [The source model](docs/source-model.md) describes what is learned and how it is verified.
-
 ## Documentation
 
 | Page | Read it to |
@@ -104,6 +88,5 @@ The graph is itself a source, so `nf sql shop.model "SELECT * FROM joins"` queri
 | [Reference](docs/reference.md) | Look up every command, flag, config field, output format and client call |
 | [Security](docs/security.md) | Understand what read-only protects and how to lock a source down |
 | [Design](docs/DESIGN.md) | Learn why `nf` is this small and what was removed |
-| [Source model](docs/source-model.md) | Learn what `nf learn`, `nf about` and `nf path` know about a source, and where it comes from |
 
 To work on `nf` itself, see [CONTRIBUTING.md](CONTRIBUTING.md).

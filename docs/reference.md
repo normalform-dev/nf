@@ -6,10 +6,6 @@
 |---|---|
 | `nf sources` | Lists each source with its driver and access (`read-only`, `read-write`, or `set by the command`) |
 | `nf sql <source> [SQL]` | Runs one statement and prints its rows. The SQL comes from the argument, from `-f <file>`, or from standard input |
-| `nf sql <source>.model [SQL]` | Runs SQLite SQL, read-only, on the source model of `<source>` |
-| `nf learn <source>` | Builds the source model from the catalog, a profile of the data and the query log. Works on `postgres` and `db2i` sources |
-| `nf about <source> [table]` | Prints the source model: every table with its rows and joins, or one table's columns, profile, joins and wrong names |
-| `nf path <source> <from> <to>` | Prints the shortest known chain of joins between two tables, with each hop's cardinality |
 | `nf --help` | Prints the help, which is all an agent needs to use `nf` |
 | `nf --version` | Prints the version |
 
@@ -18,7 +14,7 @@
 | Flag | Meaning |
 |---|---|
 | `-p`, `--param <value>` | Binds a parameter, in order. Repeat it for each one. The marker is `$1`, `$2` on `postgres` and `?` on `db2i`; `command` sources refuse parameters |
-| `--json` | Prints a JSON array of row objects. With `nf about` and `nf path`, prints the model's facts as JSON |
+| `--json` | Prints a JSON array of row objects. |
 | `--ndjson` | Prints one JSON object per line |
 | `--csv` | Prints CSV with a header line |
 | `-f`, `--file <path>` | Reads the SQL from a file |
@@ -63,28 +59,20 @@ $ echo $?
 1
 ```
 
-## Source model
+## Query log
 
-`nf` keeps two files per source in `.nf/<source>/`, beside the `nf.yaml` that defines the source. The `.nf` folder holds a `.gitignore` that ignores it.
+`nf` appends one JSON line for every statement that `nf sql` or the client runs to `.nf/<source>/log.ndjson`, beside the `nf.yaml` that defines the source. The `.nf` folder holds a `.gitignore` that ignores it, and writing the log never fails or slows a query.
 
-| File | Written by | What it holds |
-|---|---|---|
-| `log.ndjson` | Every `nf sql` call and every client call | One JSON object per statement: `t`, `sql`, `ok`, `sqlstate`, `error`, `columns`, `rows`, `ms`. Never a row value or a parameter value; `error` is kept only for SQLSTATE class 42 |
-| `model.db` | `nf learn`, and `nf about` and `nf path` as they read new log records | A SQLite graph of tables, columns, top values, joins and wrong names |
-
-The graph has two tables, `nodes(id, kind, name, props)` and `edges(src, dst, kind, props)`, where `props` is JSON, and these views:
-
-| View | Columns |
+| Field | Meaning |
 |---|---|
-| `tables` | `table_name`, `type`, `row_count`, `estimated`, `pk` |
-| `columns` | `table_name`, `column_name`, `type`, `nullable`, `pk`, `is_unique`, `null_fraction`, `distinct_count`, `min_value`, `max_value` |
-| `joins` | `from_table`, `from_column`, `to_table`, `to_column`, `kind`, `cardinality`, `declared`, `used`, `last_used`, `inferred`, `from_match`, `to_match`, `verified_at`, `check_sql` |
-| `misnames` | `wrong_name`, `kind`, `times`, `last_seen`, `sqlstate`, `nearest` |
-| `top_values` | `table_name`, `column_name`, `value`, `count`, `fraction` |
+| `t` | When the statement started, as an ISO time |
+| `sql` | The statement's text |
+| `ok` | Whether it succeeded |
+| `sqlstate`, `error` | The error's SQLSTATE and message. The message is kept only for SQLSTATE class 42 (syntax and names), because a data error can quote a parameter value |
+| `columns`, `rows` | The result's column names and row count |
+| `ms` | How long it took |
 
-A cardinality of `N:1` means many rows of the `from` table for each row of the `to` table. `from_match` and `to_match` are the fractions of each side's distinct values that exist on the other side. [The source model](source-model.md) lists every node and edge kind and how `nf` learns each one.
-
-`nf about` and `nf path` exit with code 2 when the source has no model yet, and `nf learn` exits with code 2 on a `command` source.
+The log never holds a row value or a parameter value.
 
 ## Value types
 

@@ -14,10 +14,9 @@ const DRIVERS: DriverName[] = ["postgres", "db2i", "command"];
 
 export interface Source {
   name: string;
-  /** "model" is the source model of another source, a SQLite file that `nf sql <source>.model` reads. */
-  driver: DriverName | "model";
+  driver: DriverName;
   readOnly: boolean;
-  /** The folder holding this source's query log and model: .nf/<name> beside nf.yaml. */
+  /** The folder holding this source's query log: .nf/<name> beside nf.yaml. */
   dir: string;
   /** Every other field of the source, with ${VAR} already replaced. */
   conn: Record<string, unknown>;
@@ -65,7 +64,7 @@ export function loadConfig(path: string): Config {
   return { path, raw: doc.sources };
 }
 
-/** Where nf keeps what it learns about a source: beside the nf.yaml that defines it, so it is per project. */
+/** Where nf keeps a source's query log: beside the nf.yaml that defines it, so it is per project. */
 export function sourceDir(cfg: Config, name: string): string {
   return join(dirname(cfg.path), ".nf", name);
 }
@@ -80,15 +79,6 @@ export function ensureDir(dir: string): void {
 
 export function getSource(cfg: Config, name: string): Source {
   const raw = cfg.raw[name];
-  const base = name.endsWith(".model") ? name.slice(0, -6) : "";
-  if (!raw && base && cfg.raw[base])
-    return {
-      name,
-      driver: "model",
-      readOnly: true,
-      dir: sourceDir(cfg, base),
-      conn: {},
-    };
   if (!raw)
     throw new UsageError(
       `no source "${name}" in ${cfg.path}; it has: ${Object.keys(cfg.raw).join(", ")}`,

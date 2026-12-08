@@ -84,11 +84,6 @@ describe("config", () => {
       dir: join(dirname(cfg.path), ".nf", "s"),
       conn: { url: "postgres://u@h/db" },
     });
-    expect(getSource(cfg, "s.model")).toMatchObject({
-      driver: "model",
-      readOnly: true,
-      dir: join(dirname(cfg.path), ".nf", "s"),
-    });
   });
   it("refuses readOnly on a command source, an unknown driver, and a missing variable", () => {
     const cfg = write(

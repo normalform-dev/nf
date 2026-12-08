@@ -1,6 +1,5 @@
 // The query log: one line per statement that `nf sql` or the client runs, appended to .nf/<source>/log.ndjson.
-// It is the raw evidence the source model is derived from, so it records what was asked and how it went, and
-// never a row value or a parameter value. Writing it costs no database round trip, and a failure to write it is
+// It is the audit of what ran: what was asked and how it went, and never a row value or a parameter value. Writing it costs no database round trip, and a failure to write it is
 // ignored, so the log can never break or slow a query.
 import { appendFileSync } from "node:fs";
 import { join } from "node:path";
@@ -54,13 +53,13 @@ export function appendLog(src: Source, rec: LogRecord): void {
     ensureDir(src.dir);
     appendFileSync(path, `${JSON.stringify(rec)}\n`);
   } catch {
-    // The log is evidence for the model, never a reason for a query to fail.
+    // The log is an audit, never a reason for a query to fail.
   }
 }
 
 /**
  * Run one statement on an open connection and log it once its rows are read, or when it fails. Both `nf sql` and
- * the client call this, so both write the same records. The model source is not logged.
+ * the client call this, so both write the same records.
  */
 export async function loggedQuery(
   conn: Connection,
@@ -71,8 +70,7 @@ export async function loggedQuery(
   const started = new Date();
   const t0 = performance.now();
   const log = (outcome: unknown) => {
-    if (src.driver !== "model")
-      appendLog(src, logRecord(sql, started, performance.now() - t0, outcome));
+    appendLog(src, logRecord(sql, started, performance.now() - t0, outcome));
   };
   let res: Result;
   try {

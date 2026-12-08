@@ -46,18 +46,30 @@ Freehand's own harness gives the model:
 
 Across 11 model and benchmark settings it beat each model's first-party harness by 5.1 points on average, at 49% lower cost. The paper puts safety in the environment (permissions, sandboxing) rather than in prompt rules. It also reports that lower-tier models did better with the first-party presets, by 5 to 7 points; this note's author read that part only in summary.
 
-Applied to `nf`, the lesson is that the agent already has the scripting language it needs, which is its shell. The right job for `nf` is to be a good citizen of that shell, with one command, predictable output, the database's own errors, and exit codes. `nf` keeps safety in the connection, as a read-only transaction or a read-only driver setting, rather than in rules the agent must follow.
+## What `nf` is for
+
+`nf` is a way to script SQL. It gives an agent, or a person, one command that runs a statement on a configured database and prints rows that the shell can pipe, format, join and save. It is not a text-to-SQL system, and it does not try to learn what a database means. Business meaning comes from people.
+
+The value of a saved script is not that it makes one answer cheaper or more accurate; the harness evaluation found that the way the agent reaches the database barely moves either. A script's value is that it is:
+
+- **Rerunnable.** Running it again costs no model calls and runs the same logic every time.
+- **Editable.** A follow-up such as "the same report for 2024" is a one-line change, not a new conversation.
+- **Auditable.** The script shows what was meant to run, and the query log shows what did run.
+- **Portable.** A script names a source, such as `shop`, never a server or a password, so anyone can run it against their own `shop` through their own `nf.yaml`.
+
+Applied to `nf`, the Freehand lesson is that the agent already has the scripting language it needs, which is its shell. The right job for `nf` is to be a good citizen of that shell, with one command, predictable output, the database's own errors, and exit codes. `nf` keeps safety in the connection, as a read-only transaction or a read-only driver setting, rather than in rules the agent must follow.
 
 ## What `nf` is now
 
 | Part | What it is |
 |---|---|
-| Commands | `nf sources` lists the sources; `nf sql <source> [SQL]` runs one statement and prints its rows as TSV, CSV, JSON or NDJSON. `nf learn`, `nf about` and `nf path` build and read the [source model](source-model.md) |
+| Commands | `nf sources` lists the sources; `nf sql <source> [SQL]` runs one statement and prints its rows as TSV, CSV, JSON or NDJSON. |
 | Status line | One line on standard error with the row count and time. It plays the role of Freehand's status line |
-| Agent interface | `nf --help`, at 508 words, is the whole of what the agent is told |
+| Agent interface | `nf --help`, at 371 words, is the whole of what the agent is told |
 | Config | A source has a driver, `readOnly`, and the driver's own connection fields, which `nf` passes through without interpreting them |
 | Client | The `normalform` package, for scripts that are easier to write in code than in bash |
-| Size | About 890 lines in `src/` for the command and client, plus about 1,700 for the source model, against about 22,000 before |
+| Query log | Every statement is appended, without row or parameter values, to `.nf/<source>/log.ndjson`: the record of what ran |
+| Size | About 1010 lines in `src/`, against about 22,000 before |
 
 There are three drivers:
 
@@ -76,14 +88,20 @@ The client is a library a project depends on, not a sandbox. A script runs under
 | The QuickJS sandbox, the bridge and the envelope | Bash composes `nf` calls with `&`, pipes and `jq`, and the TypeScript client gives scripts that prefer code the same calls without a sandbox around them |
 | Run modes, propose and apply, and approval tokens | A source is either read-only or not. Writes that need a person's approval belong to the harness's permission system, which already asks before running a command |
 | Budgets on statements, rows, seconds and bytes | The agent sees the row count and time of every call and can add `LIMIT` or a timeout itself; Freehand found that fixed cutoffs cost more than they save |
-| Journal, resume and replay, `nf runs` | Each call is one statement with nothing to resume |
+| Journal, resume and replay, `nf runs` | Each call is one statement with nothing to resume. The query log keeps the one part that matters, a record of what ran |
 | Field notes, `nf guide`, the skill and the MCP server | The agent can keep notes in files with its own shell. The skill was where most of the prescribed workflow lived |
 | Restricted columns | Database grants and views do this at the source, where a script cannot get around them |
 | The JDBC bridge (nf-jdbc-bridge) and MCP Toolbox sidecar | The `command` driver covers other databases without Java, Go or a sidecar process |
 | The conformance kit, connector kit, benchmark and evals | They tested the removed runtime. The harness evaluation was rebuilt against the new command in `eval/harness/` |
 
+## What was tried and set aside
+
+A prototype on this branch built a per-source graph of tables, columns, joins and wrong names, learned from the catalog and from the query log, and read through `nf learn`, `nf about` and `nf path`. It worked on PostgreSQL and Db2 for i, but it tripled the size of `src/`, added 160 words to the help, and showed the core risk of learning from use: it recorded `order_lines.id = orders.id` as a join because a query used it twice, even though its own check found only 33% of the values matched. It was removed because `nf`'s job is scripting SQL, not modelling the database. The prototype is in the first commit of the pull request that introduced this page, for anyone who wants to revisit it.
+
 ## Open questions
 
+- **Evaluating scripts.** The harness evaluation scores single questions, which cannot show what scripts are for. The tests that would are rerunning a question after the data changes, asking variations of a question ("the same for 2024"), and asking a reviewer to find a planted bug in a script against a transcript of separate tool calls.
+- **Grouping a script's statements.** The query log records statements one by one. An environment variable that a script sets once would let the log show each run of a script as a unit.
 - **Haiku.** Every NormalForm evaluation uses Claude Haiku 5.5, and Freehand found that lower-tier models gain from presets. Removing the skill may cost accuracy on Haiku even if it helps larger models. The harness evaluation in `eval/harness/` compares this `nf`, `main`'s `nf` and Postgres MCP Pro to find out.
 - **Connection cost.** Each call opens a connection. That is negligible on a local PostgreSQL and about 600 ms on a remote IBM i. Running calls in parallel hides most of it; if it still matters, a later version could keep one connection open across calls, at the cost of a background process.
 - **Writes.** A source with `readOnly: false` commits each statement as it runs, and there is no longer a dry run of a change. If one is wanted, the smallest version is a flag that runs the statement in a transaction and rolls it back.
