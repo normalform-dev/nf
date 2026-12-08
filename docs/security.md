@@ -132,6 +132,20 @@ The envelope's `sources[].connector` records the package name and version of the
 
 The example SQLite connector opens its file read-only and runs only `SELECT`, `WITH` and `VALUES`, alone or after `EXPLAIN`. It refuses every other statement before SQLite compiles it, because SQLite applies many `PRAGMA` settings, some of them for the whole process, while it compiles them. It runs each statement in a child process, which it kills at the statement's deadline. It reports a file that the `nf` process can write as an identity that may write, so make the file read-only, as [Write a connector](connectors.md) shows.
 
+## JDBC sources
+
+A `type: jdbc` source reaches a database `nf` does not know, through a driver jar you supply. JDBC gives `nf` no portable way to make that database refuse a write or to ask what an account may do, so the account is the guard on the read path, as for a level 1 connector. `nf` refuses a `jdbc` source unless it sets `readOnlyAccount: true`, which is your statement that the account may only read, and the identity it reports rests on that statement alone.
+
+`nf` still narrows the read path where it can, but counts on none of it:
+
+- It asks the driver for a read-only connection. Some drivers enforce this (MySQL Connector/J makes the session read-only), many ignore it, and a few refuse it.
+- It turns autocommit off and rolls back after every statement, which undoes a write on a database with transactions.
+- It refuses more than one statement per call, a JDBC escape clause, and the syntax that common databases are known to read differently from `nf`'s lexer: a backslash in a string, a `/* */` comment (which MySQL may run, and which some databases nest), a `#` or `//` outside a string, a `--` not followed by a space, and a dollar-quoted string. A database with other syntax of its own could still read a statement differently from `nf`, which is one more reason the account must be read-only.
+
+The card's guard lists no routines with side effects, because `nf` does not know the database's. Add the database's own to the source's [block list](reference.md#block-lists) when you know them, such as a routine that runs a system command.
+
+The bridge runs as your user, with the driver jar you name on its classpath, so use a driver from the vendor or from Maven Central.
+
 ## Db2 for i
 
 A [Db2 for i source](dbs/db2i.md) has no role that the engine guarantees can only read, so `nf` puts these layers on its read path instead:

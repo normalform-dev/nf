@@ -306,6 +306,15 @@ export class DaemonClient {
       });
     const schema = o.schema ?? "%";
     switch (kind) {
+      case "catalogs":
+        // Db2 for i names a table within a schema, so the adapter never asks this server for catalogs.
+        throw new MapepireError(
+          "the Mapepire server on IBM i does not list catalogs",
+          {
+            reason: "invalid",
+            requestType: "catalog",
+          },
+        );
       case "schemas":
         return q("SELECT SCHEMA_NAME FROM QSYS2.SYSSCHEMAS ORDER BY 1", []);
       case "tables":

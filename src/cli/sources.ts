@@ -84,7 +84,9 @@ export function configSources(cfg: Config): SourceEntry[] {
               )
             : s.type === "mapepire"
               ? (s.engine ?? null)
-              : null,
+              : s.type === "jdbc"
+                ? "jdbc"
+                : null,
       ...(s.type === "module" && typeof s.module === "string"
         ? { module: s.module }
         : {}),

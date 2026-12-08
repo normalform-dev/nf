@@ -2,7 +2,7 @@
 
 `nf` can reach a database through its JDBC driver. It starts a bridge, [nf-jdbc-bridge](https://github.com/normalform-dev/nf-jdbc-bridge), as a Java process on your machine and talks to it over standard input and output. The bridge is a fork of the Mapepire server (built for Db2 for i).
 
-This is a very experimental way to connect. It explores one standard way for `nf` to reach any database that has a JDBC driver, and today it is tested only on PostgreSQL and Db2 for i. Expect its setup and behaviour to change.
+This is a very experimental way to connect, with built-in profiles for PostgreSQL and Db2 for i only. To read any other database through its own JDBC driver, use a [`jdbc` source](jdbc-driver.md). Expect the setup and behaviour of both to change.
 
 ## What you need
 

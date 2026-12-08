@@ -10,7 +10,7 @@ import type {
   PortableType,
 } from "../../../../spec/adapter.js";
 import { lex } from "../../../runtime/lexer.js";
-import type { MapepireColumn } from "../client.js";
+import type { MapepireColumn, MapepireDbInfo } from "../client.js";
 
 /** The fields of a `type: mapepire` source that a profile reads. */
 export interface ProfileConfig {
@@ -37,10 +37,17 @@ export interface SignOn {
   version: string;
   /** The schema that an unqualified name resolves to. */
   defaultSchema: string;
+  /**
+   * What the catalog calls the level above a table: a schema (the default), a JDBC catalog, as on MySQL, where
+   * a database is a catalog, or nothing, as on SQLite, where every table is in defaultSchema.
+   */
+  namespace?: "schema" | "catalog" | "none";
+  /** What the driver said about the database, for a profile that builds its card from it. */
+  info?: MapepireDbInfo;
 }
 
 export interface EngineProfile {
-  engine: "db2i" | "postgresql";
+  engine: "db2i" | "postgresql" | "jdbc";
   /** The file name of the JDBC driver jar in the folder that scripts/build-mapepire.sh writes. */
   driverJar: string;
   /** The JDBC URL prefix this profile accepts in a source's url. */
@@ -53,13 +60,29 @@ export interface EngineProfile {
   writerProps(cfg: ProfileConfig): Record<string, string | number | boolean>;
   /** INSERT, UPDATE and DELETE ... RETURNING, which propose needs: without it the profile has no write path. */
   returning: boolean;
-  /** Who signed on and what that identity may do. Runs on the read path, before any script call. */
-  signOn(read: ReadRows, cfg: ProfileConfig): Promise<SignOn>;
-  card(version: string, level: 2 | 3): DialectCard;
+  /**
+   * The highest level the profile can reach. A profile that cannot make the engine refuse a write on the read path
+   * is level 1, whatever the source's writer.
+   */
+  maxLevel?: 1;
+  /** Ask the driver to make the read path's connection read-only, on top of the profile's own properties. */
+  readOnlyHint?: boolean;
+  /**
+   * Who signed on and what that identity may do. Runs on the read path, before any script call. `info` reads the
+   * driver's DatabaseMetaData.
+   */
+  signOn(
+    read: ReadRows,
+    cfg: ProfileConfig,
+    info?: () => Promise<MapepireDbInfo>,
+  ): Promise<SignOn>;
+  card(version: string, level: 1 | 2 | 3, signOn?: SignOn): DialectCard;
   fragments: {
     bucket(unit: "year" | "month" | "day", expr: string): string;
     decimal(expr: string, scale: number): string;
   };
+  /** The fragments for the engine that signed on, for a profile whose fragments depend on it. */
+  fragmentsOf?(signOn: SignOn): EngineProfile["fragments"];
   /** The optimizer's estimate, or null with a plan text where the engine gives none cheaply. */
   explain(
     read: ReadRows,
@@ -70,7 +93,10 @@ export interface EngineProfile {
    * Refuse a statement the adapter cannot run safely on this engine. The adapter asks before every statement a
    * script sends, on every path and in every mode. Returns the error to throw, or null.
    */
-  refuse?(text: string): { code: ErrorCode; message: string } | null;
+  refuse?(
+    text: string,
+    quote?: '"' | "`" | "[",
+  ): { code: ErrorCode; message: string } | null;
   /** The name a result column has in a row. */
   columnName(label: string): string;
   /** The common error code of an engine error, given the statement that failed when there was one. */
@@ -78,6 +104,7 @@ export interface EngineProfile {
     sqlstate: string | undefined,
     sqlCode: number | undefined,
     text?: string,
+    message?: string,
   ): ErrorCode;
   /** The position and candidate names an engine writes into its message, when it does. */
   errorDetail?(
@@ -95,8 +122,9 @@ export interface EngineProfile {
 export function jdbcEscape(
   text: string,
   dollarQuotes: boolean,
+  quote: '"' | "`" | "[" = '"',
 ): { code: ErrorCode; message: string } | null {
-  return lex(text, { quote: '"', dollarQuotes }).some(
+  return lex(text, { quote, dollarQuotes }).some(
     (t) => t.kind === "punct" && (t.text === "{" || t.text === "}"),
   )
     ? {

@@ -54,7 +54,7 @@ import {
 export const PROFILES: Record<string, EngineProfile> = { db2i, postgresql };
 
 export interface MapepireConfig extends ProfileConfig {
-  engine: "db2i" | "postgresql";
+  engine: EngineProfile["engine"];
   user?: string;
   password?: string;
   /** The identity of the write path. Only a profile with RETURNING (postgresql) has one; with it the source is level 3. */
@@ -210,6 +210,7 @@ export async function openMapepire(
         password: cfg.password,
         props: profile.readerProps(cfg),
         application,
+        ...(profile.readOnlyHint ? { readOnly: true } : {}),
       });
       await c.setAutoCommit(false);
       return c;
@@ -259,7 +260,7 @@ export async function openMapepire(
     const code =
       e.timedOut || e.cancelled
         ? "TIMEOUT"
-        : profile.errorCode(e.sqlstate, e.sqlCode, text);
+        : profile.errorCode(e.sqlstate, e.sqlCode, text, e.message);
     return new DbError({
       code,
       message: e.message,
@@ -268,7 +269,8 @@ export async function openMapepire(
     });
   };
 
-  const quote = '"';
+  // The card's identifier quote, once sign-on has read it; '"' until then.
+  let quote: '"' | "`" | "[" = '"';
   /** Refuse what must not reach the engine: more than one statement, or what the profile cannot run safely. */
   const check = (text: string) => {
     const tokens = lex(text, { quote, dollarQuotes: false });
@@ -281,7 +283,7 @@ export async function openMapepire(
         code: "SYNTAX",
         message: "one statement per call: nothing may follow a semicolon",
       });
-    const refused = profile.refuse?.(text);
+    const refused = profile.refuse?.(text, quote);
     if (refused) throw new DbError(refused);
   };
 
@@ -365,6 +367,18 @@ export async function openMapepire(
       async (text, params = []) =>
         (await readRaw(text, params, Infinity, cap)).rows,
       cfg,
+      () =>
+        reader
+          .run(undefined, cap, async (c) => {
+            if (!c.dbinfo)
+              throw new Error(
+                "this Mapepire server cannot report the database's metadata",
+              );
+            return c.dbinfo();
+          })
+          .catch((e) => {
+            throw mapError(e);
+          }),
     );
   } catch (e) {
     await reader.close();
@@ -374,18 +388,52 @@ export async function openMapepire(
       `source ${cfg.name}: sign-on failed: ${why}`,
     );
   }
-  const level = writer ? 3 : 2;
-  const card = profile.card(signOn.version, level);
+  const level = profile.maxLevel === 1 ? 1 : writer ? 3 : 2;
+  const card = profile.card(signOn.version, level, signOn);
+  quote = card.identifiers.quote;
+  const close = quote === "[" ? "]" : quote;
   const fold =
     card.identifiers.unquotedFold === "upper"
       ? (s: string) => s.toUpperCase()
       : (s: string) => s.toLowerCase();
 
+  const esc = (c: string) => c.replace(/[[\]]/g, "\\$&");
+  const namePart = new RegExp(
+    `${esc(quote)}(?:[^${esc(close)}]|${esc(close)}${esc(close)})*${esc(close)}|[^.]+`,
+    "g",
+  );
+  /**
+   * How the catalog's rows name the level above a table: a schema, a JDBC catalog (the column before the schema in
+   * every DatabaseMetaData row) or nothing, in which case every table is in signOn.defaultSchema.
+   */
+  const namespace = signOn.namespace ?? "schema";
+  /** The namespace of a catalog row whose schema column is at index i. */
+  const nsOf = (r: unknown[], i: number): string =>
+    namespace === "schema"
+      ? String(r[i])
+      : namespace === "catalog"
+        ? String(r[i - 1])
+        : signOn.defaultSchema;
+  /** The DatabaseMetaData filter for one namespace. */
+  const inNs = (ns: string): MapepireCatalogOptions =>
+    namespace === "schema"
+      ? { schema: ns }
+      : namespace === "catalog"
+        ? { catalog: ns }
+        : {};
+
   /** A schema and a table from "table" or "schema.table": a quoted part as written, an unquoted part folded. */
   const nameOf = (table: string) => {
-    const parts = (table.match(/"(?:[^"]|"")*"|[^.]+/g) ?? []).map((p) =>
-      p.startsWith('"') ? p.slice(1, -1).replaceAll('""', '"') : fold(p.trim()),
+    const parts = (table.match(namePart) ?? []).map((p) =>
+      p.startsWith(quote)
+        ? p.slice(1, -1).replaceAll(close + close, close)
+        : fold(p.trim()),
     );
+    if (namespace === "none")
+      return {
+        schema: signOn.defaultSchema,
+        table: parts[parts.length - 1] ?? "",
+      };
     return parts.length > 1
       ? {
           schema: parts.slice(0, -1).join("."),
@@ -396,7 +444,11 @@ export async function openMapepire(
 
   const catalog = {
     async schemas(): Promise<CatalogSchema[]> {
-      return (await meta("schemas", {})).map((r) => ({
+      if (namespace === "none")
+        return [{ schema: signOn.defaultSchema, default: true }];
+      return (
+        await meta(namespace === "catalog" ? "catalogs" : "schemas", {})
+      ).map((r) => ({
         schema: String(r[0]),
         default: String(r[0]) === signOn.defaultSchema,
       }));
@@ -407,9 +459,12 @@ export async function openMapepire(
           ? signOn.defaultSchema
           : nameOf(`${schema}.x`).schema;
       const out: CatalogTable[] = [];
-      for (const r of await meta("tables", { schema: s })) {
-        if (String(r[1]) !== s) continue;
-        const kind = TABLE_KINDS[String(r[3]).toUpperCase()];
+      for (const r of await meta("tables", inNs(s))) {
+        if (nsOf(r, 1) !== s) continue;
+        const type = String(r[3]).toUpperCase();
+        // Without schemas, the engine's own tables sit beside the person's (SQLite's sqlite_schema).
+        if (namespace !== "schema" && type === "SYSTEM TABLE") continue;
+        const kind = TABLE_KINDS[type];
         if (kind) out.push({ schema: s, name: String(r[2]), kind, rows: null });
       }
       return out.sort((a, b) =>
@@ -424,8 +479,8 @@ export async function openMapepire(
       );
       // JDBC takes patterns, in which _ and % match any character, so the rows are filtered to the exact names.
       const rows = (
-        await meta("columns", { schema: t.schema, table: t.table })
-      ).filter((r) => r[1] === t.schema && r[2] === t.table);
+        await meta("columns", { ...inNs(t.schema), table: t.table })
+      ).filter((r) => nsOf(r, 1) === t.schema && r[2] === t.table);
       return rows
         .map((r) => {
           const type = portableType(Number(r[4]), String(r[5]));
@@ -449,8 +504,8 @@ export async function openMapepire(
       const t = nameOf(table);
       const keys: CatalogKey[] = [];
       const primary = (
-        await meta("primary_keys", { schema: t.schema, table: t.table })
-      ).filter((r) => r[1] === t.schema && r[2] === t.table);
+        await meta("primary_keys", { ...inNs(t.schema), table: t.table })
+      ).filter((r) => nsOf(r, 1) === t.schema && r[2] === t.table);
       if (primary.length) {
         primary.sort((a, b) => Number(a[4]) - Number(b[4]));
         keys.push({
@@ -464,10 +519,10 @@ export async function openMapepire(
       }
       const foreign = new Map<string, unknown[][]>();
       for (const r of await meta("foreign_keys", {
-        schema: t.schema,
+        ...inNs(t.schema),
         table: t.table,
       })) {
-        if (r[5] !== t.schema || r[6] !== t.table) continue;
+        if (nsOf(r, 5) !== t.schema || r[6] !== t.table) continue;
         const name = String(r[11] ?? `${r[1]}.${r[2]}`);
         foreign.set(name, [...(foreign.get(name) ?? []), r]);
       }
@@ -482,7 +537,7 @@ export async function openMapepire(
           name,
           columns: rows.map((r) => String(r[7])),
           references: {
-            schema: String(rows[0]![1]),
+            schema: nsOf(rows[0]!, 1),
             table: String(rows[0]![2]),
             columns: rows.map((r) => String(r[3])),
           },
@@ -513,7 +568,7 @@ export async function openMapepire(
       return reader.job;
     },
     rowKey: (name) => profile.columnName(name),
-    fragments: profile.fragments,
+    fragments: profile.fragmentsOf?.(signOn) ?? profile.fragments,
     describe,
     async execute(
       text,
